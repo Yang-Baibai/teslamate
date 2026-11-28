@@ -1205,6 +1205,11 @@ type BatteryHealth struct {
 	// ⚠️ 客户端**不许自己挑点**（客户端闸门 59 钉住）——
 	//   「哪些点算数」是**口径**（ADR #38），不是排版。
 	TrendPoints []*BatteryTrendPoint `json:"trend_points"`
+	// ⚠️ **v0.203.0**：**同一批**点，按**日期**升序（给用量页那条「横轴是时间」的曲线）。
+	//
+	// ⚠️ 为什么有两份：车况页那条迷你图横轴是**里程**，用量页那条横轴是**时间**
+	// ⇒ 同一批点要两种排序 ⇒ 但**都在服务端排**（客户端只画，不排序）。
+	TrendPointsByDate []*BatteryTrendPoint `json:"trend_points_by_date"`
 	// SeriesNote 趋势图的**口径说明**（服务端唯一一份，ADR #41）。
 	// ⚠️ 走 ⓘ 通道（上限 96）⇒ 不是常驻文案 ⇒ 定义在 api/battery_trend.go。
 	SeriesNote string `json:"series_note"`
@@ -1342,6 +1347,8 @@ type BatteryTrendPoint struct {
 	Km float64 `json:"km"`
 	// Kwh 该次满充实测的**实测可用容量**（度）。
 	Kwh float64 `json:"kwh"`
+	// ⚠️ **v0.203.0**：那一次测量的**时刻**（车况页按里程画、用量页按时间画 ⇒ 两个横轴）。
+	At time.Time `json:"at"`
 }
 
 type BatteryPoint struct {

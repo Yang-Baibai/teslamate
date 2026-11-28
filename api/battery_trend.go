@@ -64,10 +64,20 @@ const batterySeriesNote = "每个点是一次充到 100% 的满充实测：横�
 func batteryTrendPoints(strict []decayPoint) []*BatteryTrendPoint {
 	out := make([]*BatteryTrendPoint, 0, len(strict))
 	for _, p := range strict {
-		out = append(out, &BatteryTrendPoint{Km: p.km, Kwh: p.kwh})
+		out = append(out, &BatteryTrendPoint{Km: p.km, Kwh: p.kwh, At: p.at})
 	}
 	// ⚠️ **按里程升序**：图要按横轴连线 ⇒ 顺序必须对。
 	//   ⇒ **服务端排**（客户端只画、不排序 ⇒ 免得两边各排一次）。
 	sort.Slice(out, func(i, j int) bool { return out[i].Km < out[j].Km })
+	return out
+}
+
+// batteryTrendPointsByDate **同一批**点，按**日期**升序（纯函数，可单测）。
+//
+// ⚠️ **v0.203.0**：用量页那条曲线横轴是**时间**，车况页那条横轴是**里程**
+// ⇒ 同一批点要**两种排序** ⇒ 但**都是服务端排**（客户端只画）。
+func batteryTrendPointsByDate(points []*BatteryTrendPoint) []*BatteryTrendPoint {
+	out := append([]*BatteryTrendPoint(nil), points...)
+	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out
 }

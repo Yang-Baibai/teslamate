@@ -3,7 +3,31 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
+
+// ⚠️ **v0.203.0**：同一批点要**两种排序**（车况页按里程 / 用量页按时间）。
+func TestBatteryTrendPointsByDate(t *testing.T) {
+	// 故意让「日期顺序」与「里程顺序」**不一致**（倒着给）⇒ 才测得出排序。
+	pts := []*BatteryTrendPoint{
+		{Km: 104167.0, Kwh: 65.6, At: time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)},
+		{Km: 91791.3, Kwh: 66.2, At: time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC)},
+		{Km: 96158.3, Kwh: 66.1, At: time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)},
+	}
+	out := batteryTrendPointsByDate(pts)
+	if len(out) != 3 {
+		t.Fatalf("点数不对：%d", len(out))
+	}
+	for i := 1; i < len(out); i++ {
+		if out[i].At.Before(out[i-1].At) {
+			t.Fatalf("没有按日期升序：%v", out)
+		}
+	}
+	// ⚠️ 同一批点（只是排序不同）⇒ **不许**丢点或改值。
+	if out[0].Kwh != 66.2 || out[2].Kwh != 65.6 {
+		t.Errorf("排序后点的值被改了：%v", out)
+	}
+}
 
 // ⚠️ **v0.202.0**：体检报告正文里的**趋势行**（首末两个实测点）。
 func TestBatteryTrendLine(t *testing.T) {

@@ -1067,8 +1067,15 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         // ⚠️ **v0.90.0**：口径 ⓘ **仍然是贴着它解释的那一行**（v0.68.0 起）：
                         // 健康度口径 → 副标题；趋势口径 → 「更多明细」里的「近期趋势」行；
                         // 续航口径 → 「更多明细」里的「满电续航（现在）」行。
-                        val series = b.series.orEmpty().map { it.capacity_kwh?.toFloat() }
-                        if (series.count { it != null } >= 2) {
+                        // ⚠️ **v0.203.0**：曲线改画**服务端挑好的严格档满充点**（按日期升序）。
+                        //
+                        // 原来画的是「**所有**有容量的点」（含 90~98% 的非满充点）⇒
+                        // 图上那些「往下掉」的波动有一部分是**非满充点的偏低值**，不是衰减
+                        // ⇒ 与「历史最好时 / 衰减结论 / 相对首测」**不同源** ⇒ 现在**同源**。
+                        //
+                        // ⚠️ 老服务端没有这个字段 ⇒ **不画**（宁可没有，不要旧口径的那条线）。
+                        val trend = b.trend_points_by_date.map { it.kwh.toFloat() }
+                        if (trend.size >= 2) {
                             // ⚠️ v0.9.2（口径审计 S3-3）：**不再传基准线**。
                             // 原来把「新电池标称 76.8 度」当锚点，Y 轴被撑到 99.8，
                             // 而实际数据只有 65.2–66.7（变化 1.5 度 ≈ 画布高度的 2%）
@@ -1079,10 +1086,10 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                             // （65–67 度），趋势一眼可见；
                             // 基准值由上面副标题里的「新电池标称」承担。
                             LineChart(
-                                values = series,
+                                values = trend,
                                 color = MaterialTheme.colorScheme.secondary,
                                 yUnit = "度",
-                                xLabels = bucketAxisLabels(b.series.orEmpty().map { it.date.fmtDate() }),
+                                xLabels = bucketAxisLabels(b.trend_points_by_date.map { it.at?.fmtDate() ?: "" }),
                                 contentDescription = batteryChartDescription(b),
                             )
                             // ⚠️ **v0.74.0（模拟器实测）：拆两行。**

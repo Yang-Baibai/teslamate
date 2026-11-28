@@ -5641,6 +5641,11 @@ rm -f "$TMP"
 #      ⚠️ 只咬 **100**：行程那边比的是 end_soc <= 15（到站电量偏低）⇒ **另一个口径**，不管。
 #   ② **趋势图那两个文件**不许读 series / end_soc ——
 #      趋势图的点只能来自服务端给的 trend_points。
+#   ③ **客户端不许再读原始序列（.series）** ——
+#      原始序列是服务端挑点前的**原料** ⇒ 客户端碰它就可能自己挑、自己算
+#      （v0.203.0 实测：用量页那条曲线一直画的是「所有有容量的点」，
+#        与「历史最好时 / 衰减结论」**不同源** ⇒ 图上那些跌幅有一部分是非满充点造成的）。
+#      ⚠️ 只扫**读取点**（前面带点）：data class 里的**声明**（val series: …）不算。
 TMP=$(mktemp)
 "$PY" - > "$TMP" <<'PYEOF'
 import pathlib, re, sys
@@ -5657,6 +5662,8 @@ TREND_FILES = [
 CMP100 = re.compile('end_soc[^' + BS + 'n]{0,60}>=[ ]*100|100[^' + BS + 'n]{0,60}>=[ ]*end_soc')
 # ② 读取点（前面带点）；data class 里的**声明**（前面没有点）不算。
 READ = re.compile('r' + BS + '.' + BS + '??(series|end_soc)' + BS + 'b')
+# ③ 读原始序列（词边界 ⇒ series_span_days / series_note 这类不算）。
+RAWSERIES = re.compile(BS + '.' + BS + '??series' + BS + 'b')
 
 problems = []
 for p in sorted(ROOT.rglob('*.kt')):
@@ -5668,6 +5675,9 @@ for p in sorted(ROOT.rglob('*.kt')):
         if CMP100.search(line):
             problems.append('%s 第 %d 行拿 end_soc 与 100 比较 ⇒ 客户端自己挑「满充点」了'
                             '（哪些点算数是口径，服务端给的是严格档那批）' % (p.name, i))
+        # ③ 读原始序列（词边界 ⇒ series_span_days / series_note 不算）
+        if RAWSERIES.search(line):
+            problems.append('%s 第 %d 行读了原始序列 .series ⇒ 客户端在碰服务端挑点前的原料（哪些点算数是口径 ⇒ 原始序列只许服务端用）' % (p.name, i))
 for f in TREND_FILES:
     p = pathlib.Path(f)
     if not p.exists():

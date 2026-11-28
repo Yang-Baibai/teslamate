@@ -641,24 +641,21 @@ fun LineChart(
 
 /** 电池健康曲线的无障碍描述 */
 fun batteryChartDescription(b: com.teslamate.app.BatteryHealth): String {
-    val valid = b.series.orEmpty().filter { it.capacity_kwh != null }
-    if (valid.isEmpty()) return "电池容量曲线：暂无数据"
-    val first = valid.first()
-    val last = valid.last()
-    val maxV = valid.maxOf { it.capacity_kwh!! }
+    // ⚠️ **v0.203.0**：点**由服务端挑**（严格档：充到 100%）⇒ 客户端不碰原始序列。
+    //
+    // 原来这里读的是「所有有容量的点」（含 90~98% 的非满充点）⇒
+    // 而曲线现在画的是严格档 ⇒ 两套数 ⇒ 读屏描述与图**对不上**（R31 复审的老问题）。
+    val pts = b.trend_points_by_date
+    if (pts.isEmpty()) return "电池容量曲线：暂无数据"
+    val first = pts.first()
+    val last = pts.last()
+    val maxV = pts.maxOf { it.kwh }
     val nominal = b.nominal_capacity_kwh
-    // ⚠️ **R31 复审**：原来写「共 N 个满充记录」，但 N 是**所有有容量的点**（29 个），
-    // 真正充到 100% 的只有 17 个 —— 读屏会读错。
-    // ⚠️ **v0.200.0**：**满充点个数**改用服务端那份（§decay.n§ = 严格档点数）
-    //   ⇒ 不再在客户端自己按 §end_soc >= 100§ 数 ——
-    //   「哪些点算数」是**口径**（ADR #38），客户端只透传。
-    val fullCount = b.decay?.n
-    return "电池可用容量曲线：共 ${valid.size} 个测量点，" +
-        (fullCount?.let { "其中 $it 个充到 100%，" } ?: "") +
+    return "电池可用容量曲线：共 ${pts.size} 个满充点，" +
         // ⚠️ v0.14.0（单位审校 P1-4）：无障碍朗读里的 **kWh 改成「度」** ——
         // 屏幕上写的是「现在还能装 65.4 度」，TalkBack 却念「65.4 kWh」，
         // 屏幕阅读器用户拿到一个 App 里其他地方不存在的单位。
-        "从 ${first.capacity_kwh!!.fmt(1)} 度 到 ${last.capacity_kwh!!.fmt(1)} 度，" +
+        "从 ${first.kwh.fmt(1)} 度 到 ${last.kwh.fmt(1)} 度，" +
         "最高 ${maxV.fmt(1)} 度" +
         (nominal?.let { "，新电池标称容量 ${it.fmt(1)} 度，当前健康度 ${b.health_percent?.fmt(1) ?: "未知"}%" } ?: "") +
         "。"

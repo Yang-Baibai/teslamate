@@ -1302,6 +1302,11 @@ data class BatteryTrendPoint(
     val km: Double = 0.0,
     /** 该次满充实测的**实测可用容量**（度）。 */
     val kwh: Double = 0.0,
+    /**
+     * ⚠️ **v0.203.0**：那一次测量的**时刻**——
+     * 车况页那条迷你图横轴是**里程**，用量页那条曲线横轴是**时间** ⇒ 两个横轴。
+     */
+    @Serializable(with = InstantSer::class) val at: Instant? = null,
 )
 
 @Serializable
@@ -1499,6 +1504,14 @@ data class BatteryHealth(
      * ⚠️ 客户端**不许自己挑点**（客户端闸门 59 钉住）——「哪些点算数」是口径。
      */
     val trend_points: List<BatteryTrendPoint> = emptyList(),
+    /**
+     * ⚠️ **v0.203.0**：**同一批**点，按**日期**升序（给用量页那条「横轴是时间」的曲线）。
+     *
+     * ⚠️ 原来那条曲线画的是「**所有**有容量的点」（含 90~98% 的非满充点）
+     * ⇒ 图上那些「往下掉」的波动有一部分是**非满充点的偏低值**，不是衰减
+     * ⇒ 与「历史最好时 / 衰减结论 / 相对首测」**不同源** ⇒ 现在同源。
+     */
+    val trend_points_by_date: List<BatteryTrendPoint> = emptyList(),
     /**
      * ⚠️ **v0.199.0**：趋势图的**口径说明**（服务端唯一一份，ADR #41）。
      *

@@ -103,6 +103,8 @@ type decayPoint struct {
 	kwh   float64
 	tempC float64 // 充电时平均气温（°C）；缺失时为 0 且不参与气温模型
 	hasT  bool
+	// ⚠️ **v0.203.0**：那一刻的**时刻**（date 只有年月日，用量页那条曲线要按时间画横轴）。
+	at time.Time
 }
 
 // ⚠️ **v0.41.0：结论强度**的三档。

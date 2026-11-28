@@ -1892,6 +1892,8 @@ func computeBatteryHealth(carID int) (*BatteryHealth, error) {
 						date: p.Date.Format("2006-01-02"),
 						km:   *p.OdometerKm,
 						kwh:  *p.CapacityKwh,
+						// ⚠️ **v0.203.0**：带上**时刻** ⇒ 用量页那条曲线能按时间画横轴。
+						at: p.Date,
 					}
 					// ⚠️ v0.41.0：带上充电时气温 —— 它是混杂因素，必须能建模。
 					if p.OutsideTempAvg != nil {
@@ -1917,6 +1919,8 @@ func computeBatteryHealth(carID int) (*BatteryHealth, error) {
 	// ⚠️ **v0.199.0**：**趋势图的那批点** = 判定用的**同一批**严格档点
 	//   ⇒ 图上看到的形状就是结论依据的形状（界面与结论不会自相矛盾）。
 	h.TrendPoints = batteryTrendPoints(strictPts)
+	// ⚠️ **v0.203.0**：同一批点，按日期升序的另一份（用量页那条曲线用）。
+	h.TrendPointsByDate = batteryTrendPointsByDate(h.TrendPoints)
 	h.SeriesNote = batterySeriesNote
 	// ⚠️ **时间诚实性**：这个数是**哪一次充电**测的（+ 有多旧）。
 	//
