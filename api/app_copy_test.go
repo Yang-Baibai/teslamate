@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -127,6 +128,12 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyChargeUnavailableAsleep,
 		appCopyChargeUnavailableOffline,
 		appCopyChargeUnavailableNoData,
+		// ⚠️ **v0.204.0**：车况页那两组常驻文案（座舱闷热 / 里程表限定语）。
+		appCopyCabinHeatBothTmpl,
+		appCopyCabinHeatOneTmpl,
+		appCopyOdometerGpsEstimate,
+		appCopyOdometerSourceOnly,
+		appCopyOdometerWithDayTmpl,
 	} {
 		if w := copyVisualWidth(s); w > appCopyWidthLimit {
 			t.Errorf("常驻句子的骨架宽度 %d > %d：%q", w, appCopyWidthLimit, s)
@@ -147,6 +154,38 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		}
 		if w := copyVisualWidth(ev); w > noteLineWidthLimit {
 			t.Errorf("[%s] 依据行宽度 %d > %d：%q", c.name, w, noteLineWidthLimit, ev)
+		}
+	}
+}
+
+// ⚠️ **v0.204.0**：车况页那两组常驻文案**渲染后**也不许超宽。
+//
+// ⚠️ 座舱那句搬进定义处时**实测 47 宽**（超上限 3 ⇒ 字墙风险）⇒ 收短成 39。
+func TestCarStatusResidentCopyWithinWidth(t *testing.T) {
+	inside, outside := 61.5, 34.0
+	s1 := fmt.Sprintf(appCopyCabinHeatBothTmpl,
+		strconv.FormatFloat(inside, 'f', 1, 64), strconv.FormatFloat(outside, 'f', 1, 64))
+	s2 := fmt.Sprintf(appCopyCabinHeatOneTmpl, strconv.FormatFloat(inside, 'f', 1, 64))
+	// ⚠️ 里程表的日期最坏是「2025-11-27」（跨年时会带年份）。
+	s3 := fmt.Sprintf(appCopyOdometerWithDayTmpl, "2025-11-27")
+	for _, c := range []struct {
+		name string
+		s    string
+	}{
+		{"座舱·两个温度", s1},
+		{"座舱·一个温度", s2},
+		{"里程表·带日期", s3},
+		{"里程表·只有来源", appCopyOdometerSourceOnly},
+		{"里程表·GPS 估算", appCopyOdometerGpsEstimate},
+	} {
+		if w := copyVisualWidth(c.s); w > appCopyWidthLimit {
+			t.Errorf("[%s] 宽度 %d > %d：%q", c.name, w, appCopyWidthLimit, c.s)
+		}
+	}
+	// ⚠️ 事实不许丢（收短措辞不许把关键信息删掉）
+	for _, must := range []string{"车内", "车外", "上车前", "开门窗"} {
+		if !strings.Contains(s1, must) {
+			t.Errorf("座舱文案里少了 %q：%q", must, s1)
 		}
 	}
 }

@@ -159,7 +159,7 @@ func renderOdometerNote(odo VehicleOdometer, loc *time.Location, now time.Time) 
 		// 车端读不到 ⇒ 界面只能给 TeslaMate 那份。
 		// ⚠️ 那份**也是车的里程表**（同一个官方字段换算来的），
 		// 但历史上出现过单日跨度 1,143 公里的采样噪声 ⇒ 只能说「估算」。
-		return "（GPS 估算）"
+		return appCopyOdometerGpsEstimate
 	}
 	if loc == nil {
 		loc = serverLocation()
@@ -173,7 +173,7 @@ func renderOdometerNote(odo VehicleOdometer, loc *time.Location, now time.Time) 
 		}
 	}
 	if day == "" {
-		return "（车端）"
+		return appCopyOdometerSourceOnly
 	}
-	return fmt.Sprintf("（车端 · %s 读数）", day)
+	return fmt.Sprintf(appCopyOdometerWithDayTmpl, day)
 }

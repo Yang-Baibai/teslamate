@@ -25,6 +25,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -133,10 +134,13 @@ func cabinHeat(insideC, outsideC *float64, at *time.Time, stale bool) *CabinHeat
 	if !ch.Hot {
 		return ch
 	}
+	// ⚠️ **v0.204.0**：措辞搬进 api/app_copy.go（唯一定义处）⇒
+	//   宽度受闸门 26 约束（原来这句 **47 宽** ⇒ 超上限 ⇒ 字墙风险）。
 	if outsideC != nil {
-		ch.Text = fmt.Sprintf("车内 %.1f℃，车外 %.1f℃ · 上车前先开门窗散热", *insideC, *outsideC)
+		ch.Text = fmt.Sprintf(appCopyCabinHeatBothTmpl,
+			strconv.FormatFloat(*insideC, 'f', 1, 64), strconv.FormatFloat(*outsideC, 'f', 1, 64))
 	} else {
-		ch.Text = fmt.Sprintf("车内 %.1f℃ · 上车前先开门窗散热", *insideC)
+		ch.Text = fmt.Sprintf(appCopyCabinHeatOneTmpl, strconv.FormatFloat(*insideC, 'f', 1, 64))
 	}
 	return ch
 }

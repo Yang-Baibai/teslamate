@@ -80,6 +80,28 @@ const appCopyDecayCiCrossZeroTmpl = "95%% 区间 %s ~ %s，跨过 0"
 
 const appCopyDecayWeakEvidenceTmpl = "测到 %s 度/1000 公里 · 95%% 区间 %s ~ %s"
 
+// ── ⚠️ **v0.204.0**：车况页那两组常驻文案搬进这里（唯一定义处）──────────────
+//
+// ⚠️ **为什么要搬**：ADR #41「界面文案只有一份」+ ADR #83「App 常驻文案受宽度约束」
+//
+//	⇒ 这些句子是**车况页常驻**印出来的 ⇒ 它们的措辞与宽度都该在这里管。
+//	⇒ 搬进来之后，Hermes 闸门 26 的判据②（不许超 44）与判据③（必须有单测）
+//	**自动盖住**它们 —— 以前它们散在模块里，**一个判据都没有**。
+//
+// ⚠️ **搬进来就暴露了一个字墙**：座舱那句原来 **47 宽**（超上限 3）
+//
+//	⇒ 收短成 38 宽（「上车前」这个信息**保住了**：只把「先开门窗散热」换成「上车前开门窗」）。
+const appCopyCabinHeatBothTmpl = "车内 %s℃ · 车外 %s℃ · 上车前开门窗"
+
+const appCopyCabinHeatOneTmpl = "车内 %s℃ · 上车前开门窗"
+
+// ⚠️ 里程表那一行的**限定语**（车况页常驻）。
+const appCopyOdometerGpsEstimate = "（GPS 估算）"
+
+const appCopyOdometerSourceOnly = "（车端）"
+
+const appCopyOdometerWithDayTmpl = "（车端 · %s 读数）"
+
 // ── ⚠️ **v0.198.0**：当前充电状态（官方 charge_state）的文案零件 ───────────────
 //
 // ⚠️ 枚举**只认官方列出来的**（与 api/charge_outcome.go 同一份：
