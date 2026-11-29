@@ -401,5 +401,74 @@ case "$CHG" in
   SKIP)  ok "CHANGELOG 版本段顺序跳过（没有 CHANGELOG.md）" ;;
   *)     fail "CHANGELOG 顺序闸门自身出错（扫描器没有输出）—— 这次没检查成，不算通过" ;;
 esac
+# ── ⑧ .env 格式守卫（少写 KEY= ⇒ compose 拒绝解析 ⇒ 发版静默失败）────────
+#
+# ⚠️ **v0.205.0 实测踩到**：`.env` 里 `APP_RELEASE_NOTES=` 的 **KEY= 前缀被漏掉**，
+#    那一行只剩说明文字 ⇒ docker compose 读 `.env` 直接报
+#    `unexpected character "："` ⇒ **整个 compose 命令失败** ⇒ 容器没重建
+#    ⇒ 线上版本号停在旧值（**发版静默失败**：不报错，只是「没生效」）。
+#
+# ⚠️ 这类坑静态检查抓不到、冒烟也抓不到（冒烟查的是**已经跑起来的**服务），
+#    只有「compose 命令本身能不能解析 .env」这一层 ⇒ 才有这道闸门。
+#
+# 判据：`.env` 与 `teslamate.env` 里**每一行**（非空、非注释）都得形如 `KEY=VALUE`
+#    ⇒ 少写 `KEY=` 就报红并指出**行号** ⇒ 不用再靠「发版后看线上版本号有没有变」
+#    这种间接信号（v0.205.0 那一轮就是这么漏掉的）。
+#
+# ⚠️ 报错**不打印该行内容**（那可能是密钥）⇒ 只报「哪一行、属于哪种毛病」。
+ENVFMT=$(python - <<'PY' 2>/dev/null
+import pathlib, re, sys
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+except Exception:
+    pass
+# ⚠️ 允许 `export KEY=VALUE`（docker compose 的 .env 语法支持 export 前缀）。
+KEY = re.compile(r'^(?:export +)?[A-Za-z_][A-Za-z0-9_]*=')
+FILES = ['.env', 'teslamate.env']
+
+def unbalanced(v):
+    return (v.count('"') % 2 == 1) or (v.count("'") % 2 == 1)
+
+found = False
+problems = []
+for name in FILES:
+    p = pathlib.Path(name)
+    if not p.exists():
+        continue
+    found = True
+    in_quote = False
+    for i, ln in enumerate(p.read_text(encoding='utf-8-sig', errors='replace').splitlines(), 1):
+        s = ln.strip()
+        if in_quote:
+            # 多行引号值的续行 ⇒ 直到引号闭合才恢复检查
+            if unbalanced(s):
+                in_quote = False
+            continue
+        if not s or s.startswith('#'):
+            continue
+        if not KEY.match(s):
+            if '=' not in s:
+                why = '整行没有等号'
+            else:
+                why = '等号前的变量名不合法'
+            problems.append('%s 第 %d 行不是 KEY=VALUE（%s）' % (name, i, why))
+            continue
+        if unbalanced(s.split('=', 1)[1]):
+            in_quote = True
+if not found:
+    print('SKIP'); sys.exit(0)
+if problems:
+    print('HITS:' + ' || '.join(problems))
+else:
+    print('CLEAN')
+PY
+)
+case "$ENVFMT" in
+  HITS:*) fail ".env 格式 —— $(echo "$ENVFMT" | sed 's/^HITS://')"
+          echo "    ⇒ 每行都得写成 KEY=VALUE；少写 KEY= ⇒ compose 直接拒绝解析 .env ⇒ 发版静默失败（线上版本号不更新）" ;;
+  CLEAN) ok ".env 格式（每行都是 KEY=VALUE ⇒ compose 读得动）" ;;
+  SKIP)  ok ".env 格式跳过（本机没有 .env / teslamate.env）" ;;
+  *)     fail ".env 格式闸门自身出错（扫描器没有输出）—— 这次没检查成，不算通过" ;;
+esac
 echo "══ 结果：$PASS 过 / $FAIL 败 ══"
 [ "$FAIL" -eq 0 ]
