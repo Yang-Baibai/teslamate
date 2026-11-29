@@ -109,6 +109,13 @@ fun VehicleControlPanel(
     carId: Int,
     /** 锁车状态；null = 未知（车没醒或没连实时状态源） */
     locked: Boolean?,
+    /**
+     * ⚠️ **v0.205.0**：这个锁车状态是「车断线前的最后已知值」吗（服务端判的）。
+     *
+     * ⇒ **按钮逻辑不变**（stale 时仍按未知处理、两个按钮并列 —— v0.71.0 的底线），
+     *   只有**措辞**与车况页统一（[lockedPhrase]）。
+     */
+    lockedStale: Boolean = false,
     /** 车是否在休眠 */
     carAsleep: Boolean,
     /**
@@ -311,6 +318,7 @@ fun VehicleControlPanel(
                 if (lockCmd != null && unlockCmd != null) {
                     LockHeroTile(
                         locked = locked,
+                        lockedStale = lockedStale,
                         busy = running && (pending?.action == "door_lock" || pending?.action == "door_unlock"),
                         onLock = { request(lockCmd) },
                         onUnlock = { request(unlockCmd) },
@@ -499,11 +507,16 @@ private fun ActionSection(
 @Composable
 private fun LockHeroTile(
     locked: Boolean?,
+    lockedStale: Boolean,
     busy: Boolean,
     onLock: () -> Unit,
     onUnlock: () -> Unit,
 ) {
     val accents = LocalAccentColors.current
+    // ⚠️ **v0.205.0**：**按钮逻辑不变** —— stale 时仍按「未知」处理（两个按钮并列），
+    //   因为 v0.71.0 的底线是「不能用旧值暗示现状」。
+    //   ⇒ 只有**措辞**与车况页统一（[lockedPhrase]）。
+    val effectiveLocked = if (lockedStale) null else locked
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         shape = MaterialTheme.shapes.extraLarge,
@@ -514,37 +527,51 @@ private fun LockHeroTile(
                 Icon(
                     // ⚠️ 未知状态用**空锁**图标 + 灰色 —— 不暗示「未锁」。
                     // （Material 里没有「未知锁」图标，硬凑一个问号反而更费解。）
-                    imageVector = if (locked == true) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    //
+                    // ⚠️ **v0.205.0**：**陈旧**时按**旧值**选图标（锁/未锁）但用**中性色**
+                    //   ⇒ 与车况页那个磁贴**同一个图标**（两边不再一个说锁、一个说空锁）。
+                    imageVector = when {
+                        lockedStale && locked == true -> Icons.Filled.Lock
+                        lockedStale -> Icons.Filled.LockOpen
+                        effectiveLocked == true -> Icons.Filled.Lock
+                        effectiveLocked == false -> Icons.Filled.LockOpen
+                        else -> Icons.Filled.LockOpen
+                    },
                     contentDescription = null,
-                    tint = when (locked) {
-                        true -> accents.energyBlue
-                        false -> MaterialTheme.colorScheme.onSurface
-                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = when {
+                        lockedStale -> MaterialTheme.colorScheme.onSurfaceVariant
+                        effectiveLocked == true -> accents.energyBlue
+                        effectiveLocked == false -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.size(24.dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(
-                        when (locked) {
-                            true -> "已锁"
-                            false -> "未锁"
-                            null -> "锁车状态未知"
-                        },
+                        // ⚠️ **v0.205.0**：措辞**只有一份**（[lockedPhrase]）⇒ 与车况页同一句。
+                        lockedPhrase(locked, lockedStale) ?: "锁车状态未知",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     // ⚠️ **v0.71.0**：删掉「车已经锁好了，需要的话可以再锁一次。」
                     // 那是一句**废话** —— 按钮上已经写着动作名了。
-                    Text(
-                        when (locked) {
-                            true -> "车辆已锁定"
-                            false -> "点下面锁车"
-                            null -> "没读到锁车状态"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // ⚠️ **v0.205.0**：陈旧时**不印副标题** ——
+                    //   「这是旧值」的说法折进 ⓘ（主标题已经说了「上次已知：…」）
+                    //   ⇒ 而且**三句合并**会被啰嗦棘轮当成一条长说明块（那是**三件事**）。
+                    val sub = when {
+                        lockedStale -> ""
+                        effectiveLocked == true -> "车辆已锁定"
+                        effectiveLocked == false -> "点下面锁车"
+                        else -> "没读到锁车状态"
+                    }
+                    if (sub.isNotBlank()) {
+                        Text(
+                            sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 if (busy) {
@@ -556,11 +583,20 @@ private fun LockHeroTile(
                 }
             }
 
-            if (locked == null) {
+            if (effectiveLocked == null) {
                 // ⚠️ v0.71.0：解释**折进 ⓘ**，不占常驻版面。
+                //
+                // ⚠️ **v0.205.0**：**陈旧**与**没读到**是两件事 ⇒ ⓘ 各说一句：
+                //   · 陈旧 ⇒ 我们**读到过**，只是那是断线前的值；
+                //   · 没读到 ⇒ 我们**什么都没拿到**。
                 InfoNote(
-                    text = "没读到锁车状态 —— 车在休眠或没连实时状态源。" +
-                        "这不代表车没锁；下面仍然可以手动锁 / 解锁。",
+                    text = if (lockedStale) {
+                        "上面是上次读到的锁车状态 —— 不是现在的状态；" +
+                            "下面仍然可以手动锁 / 解锁。"
+                    } else {
+                        "没读到锁车状态 —— 车在休眠或没连实时状态源。" +
+                            "这不代表车没锁；下面仍然可以手动锁 / 解锁。"
+                    },
                     label = "为什么读不到？",
                     a11yLabel = "为什么读不到锁车状态",
                 )
@@ -568,7 +604,9 @@ private fun LockHeroTile(
             }
 
             Spacer(Modifier.height(12.dp))
-            when (locked) {
+            // ⚠️ **v0.205.0**：用 effectiveLocked（stale ⇒ 当未知）
+            //   ⇒ **陈旧时不偏袒任何一个按钮**（v0.71.0 的安全底线）。
+            when (effectiveLocked) {
                 // 已锁 → 突出「解锁」（高危 ⇒ 琥珀）
                 true -> HeroButton(
                     label = "解锁车门",

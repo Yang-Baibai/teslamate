@@ -235,10 +235,14 @@ fun ControlScreen(
                 VehicleControlPanel(
                     api = api,
                     carId = settings.carId,
-                    // ⚠️ **v0.193.0（用户反馈 #226）**：**陈旧的锁车状态当「未知」**
-                // ⇒ 磁贴上写「锁车状态未知」，不拿断线前的旧值当现状
-                // （车可能早就锁好了 ⇒ 印「未锁」是安全相关的假事实）。
-                locked = if (status?.locked_stale == true) null else status?.locked,
+                    // ⚠️ **v0.205.0**：**原值传下去** ＋ 另给「是不是旧值」。
+                    //
+                    // 以前这里把 stale 的值**当 null**（v0.193.0）⇒ 磁贴写「锁车状态未知」
+                    // ⇒ 而车况页同一时刻写「上次已知：已上锁」⇒ **同一事实两个说法**。
+                    // ⇒ 现在：**按钮逻辑仍按未知处理**（不暗示现状，安全底线不变），
+                    //   **措辞**由 [lockedPhrase] 统一 ⇒ 两页同一句。
+                    locked = status?.locked,
+                    lockedStale = status?.locked_stale == true,
                     carAsleep = status?.fleet_state == "asleep",
                     refreshSignal = catalogRefresh,
                     // ⚠️ v0.76.0：命令之后立刻把车况读回来 ——

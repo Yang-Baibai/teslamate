@@ -5703,7 +5703,53 @@ print('电池链：客户端只透传服务端挑好的点（没有自己挑满�
 PYEOF
 if [ $? -eq 0 ]; then ok "电池链：客户端只透传（不许自己挑满充点）"; else fail "客户端自己挑满充点了"; cat "$TMP"; fi
 rm -f "$TMP"
+# ── 闸门 60：锁车那一句的说法在客户端**只许出现在一个文件**里 ───────────────────
+#
+# ⚠️ **v0.205.0（实测出来的）**：同一时刻，
+#   · 车况页顶部写「上次已知：已上锁」；
+#   · 车控页的主角块却写「锁车状态未知」
+# ⇒ **同一个事实，两个说法**（用户会以为两页数据打架）。
+# ⇒ 现在措辞收进**一个共享纯函数**（ui/LockedPhrase.kt）⇒ 两页同一句。
+#
+# 判据（**形态无关**：不管写法怎么变，这两句只许在一个文件里）：
+#   扫客户端所有 .kt 的**字符串字面量** ⇒ 含「上次已知：已上锁」或「上次已知：未上锁」
+#   的文件必须**恰好一个**。
+#   ⚠️ **为什么只查这两句、不查「上次已知：」这个前缀**：
+#     前缀在**别的事实上**是**该说的**（车窗 / 车门 / 电池状态各自有旧值提示）
+#     ⇒ 禁掉前缀会误伤正确用法（假红）；禁掉**同一句话**才是真判据。
+#   ⚠️ 只扫**字面量**：注释里提一句不算（那是文档）。
+TMP=$(mktemp)
+"$PY" - > "$TMP" <<'PYEOF'
+import pathlib, re, sys
 
+ROOT = pathlib.Path('app-android/app/src/main/java')
+# ⚠️ **锁车那两句**（不是「上次已知：」这个前缀本身）。
+TOKENS = ('上次已知：已上锁', '上次已知：未上锁')
+LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+hits = set()
+for p in sorted(ROOT.rglob('*.kt')):
+    src = p.read_text(encoding='utf-8', errors='replace')
+    for line in src.splitlines():
+        s = line.strip()
+        if s.startswith('//') or s.startswith('*') or s.startswith('/*'):
+            continue
+        for lit in LIT.findall(line):
+            if any(t in lit for t in TOKENS):
+                hits.add(p.name)
+                break
+
+if len(hits) != 1:
+    print('锁车那两句的说法散在 %d 个文件里（应为 1）——' % len(hits))
+    for h in sorted(set(hits)):
+        print('   ', h)
+    print('   ⇒ 同一件事只有一份说法（客户端闸门 60）')
+    sys.exit(1)
+
+print('锁车那两句只在 %s 一处（车况页与车控页同一句）' % sorted(hits)[0])
+PYEOF
+if [ $? -eq 0 ]; then ok "锁车的说法只许一处（车况页与车控页同一句）"; else fail "锁车的说法散在多处"; cat "$TMP"; fi
+rm -f "$TMP"
 
 
 echo "══ 结果：$PASS 过 / $FAIL 败 ══"

@@ -1329,20 +1329,20 @@ private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: 
         // stale=true ⇒ 这个值是「车断线前的最后已知值」⇒ 车可能早就锁好了
         // ⇒ 印成「未上锁」（还带琥珀色告警）＝ **一个安全相关的假事实**。
         // ⇒ 改成「上次已知：…」+ 中性色 ⇒ 不当现状、也不当告警。
-        stale == true && locked != null -> {
+        // ⚠️ **v0.205.0**：这三个分支的措辞**只有一份**（[lockedPhrase]）
+        // ⇒ 车况页与车控页说**同一句话**（以前两页各写各的 ⇒ 同一事实两个说法）。
+        locked != null -> {
             icon = if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen
-            text = if (locked) "上次已知：已上锁" else "上次已知：未锁"
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        }
-        locked == true -> {
-            icon = Icons.Filled.Lock
-            text = "已上锁"
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        }
-        locked == false -> {
-            icon = Icons.Filled.LockOpen
-            text = "未上锁"
-            tint = accents.warnAmber
+            text = lockedPhrase(locked, stale == true) ?: ""
+            // ⚠️ 陈旧的值**不当现状、也不当告警**（v0.193.0 的规矩）；
+            //   当前状态是「未锁」⇒ 琥珀（提醒该锁上）。
+            tint = if (stale == true) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else if (locked) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                accents.warnAmber
+            }
         }
         fleetState == "disabled" -> {
             icon = Icons.Filled.HelpOutline
