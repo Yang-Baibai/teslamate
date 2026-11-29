@@ -73,6 +73,12 @@ WITH lp AS (
   ) ch ON true
   WHERE cp.car_id = $1 AND cp.end_date IS NULL
   ORDER BY cp.start_date DESC LIMIT 1
+), acl AS (
+  -- ⚠️ **v0.208.0**：库里**最新**一场充电会话的开始时刻。
+  --   「正在充电」的判定拿它当**基准**（见 api/charge_active.go）：
+  --   比它更早的未闭合会话是**残留**（TeslaMate 偶尔漏闭合）⇒ 不算在充。
+  --   ⚠️ 本机实测 2026-11-17 留了 5 条未闭合会话 ⇒ 旧判据 13 天都在说「正在充电」。
+  SELECT max(start_date) AS latest_start FROM charging_processes WHERE car_id = $1
 ), lc AS (
   -- ⚠️ **v0.78.0：最近一次已结束**的充电会话。
   --
@@ -148,6 +154,8 @@ SELECT lp.date, lp.battery_level, lp.usable_battery_level,
        ac.charge_id, ac.start_date, ac.energy_added, ac.charger_power,
        ac.charger_voltage, ac.charger_current, ac.charger_phases,
        ac.fast_charger_present, ac.battery_level,
+       -- ⚠️ **v0.208.0**：库里最新一场会话的开始时刻（「还在充」的判定基准）。
+       acl.latest_start,
        -- ⚠️ v0.78.0：最近一次已结束的充电会话（充电结局判定用）。
        lc.charge_id, lc.end_date, lc.end_battery_level, lc.energy_added, lc.duration_min,
        lc.last_nz_power, lc.peak_power,
@@ -156,6 +164,7 @@ FROM lp
 LEFT JOIN rx ON true
 LEFT JOIN ls ON true
 LEFT JOIN ac ON true
+LEFT JOIN acl ON true
 LEFT JOIN lc ON true
 LEFT JOIN ad ON true
 CROSS JOIN loc`

@@ -56,11 +56,24 @@ ON CONFLICT (charge_id) DO UPDATE
    SET limit_soc = EXCLUDED.limit_soc,
        observed_at = EXCLUDED.observed_at`
 
-// sqlActiveChargeID 找当前**进行中**的充电会话。
-const sqlActiveChargeID = `
-SELECT id FROM charging_processes
- WHERE car_id = $1 AND end_date IS NULL
- ORDER BY start_date DESC LIMIT 1`
+// sqlActiveChargeFacts 取「正在充电」判定所需的**两个事实**：
+//
+//	· 那条**没闭合**的会话（id ＋ 开始时刻）
+//	· 库里**最新**一场会话的开始时刻
+//
+// ⚠️ **v0.208.0**：原来这里只查「end_date IS NULL 的那条」⇒ TeslaMate 的**残留**会话
+//
+//	（本机实测 2026-11-17 留了 5 条）会被当成「正在充电的那场」
+//	⇒ 「当时的上限」会记到**错的会话**上 ⇒ 结局判定拿不到精确判据。
+//
+// ⇒ 现在只取**事实**，由 api/charge_active.go 的**同一份**纯函数判定。
+const sqlActiveChargeFacts = `
+SELECT c.id AS charge_id, c.start_date, l.latest_start
+FROM (SELECT id, start_date FROM charging_processes
+       WHERE car_id = $1 AND end_date IS NULL
+       ORDER BY start_date DESC LIMIT 1) c
+LEFT JOIN (SELECT max(start_date) AS latest_start
+             FROM charging_processes WHERE car_id = $1) l ON true`
 
 // sqlCarIDByVID 用 Fleet API 的数字车 id 找本项目用的 car_id。
 //
@@ -153,8 +166,15 @@ func recordChargeLimitIfCharging(ctx context.Context, fleetVID string, limitSoc 
 			return // 找不到车 ⇒ 不记（不是错误）
 		}
 		var chargeID int
-		if err := db.QueryRow(c, sqlActiveChargeID, carID).Scan(&chargeID); err != nil {
-			return // 没有进行中的会话 ⇒ 这轮不用记（不是错误）
+		var unclosedStart, latestStart *time.Time
+		if err := db.QueryRow(c, sqlActiveChargeFacts, carID).
+			Scan(&chargeID, &unclosedStart, &latestStart); err != nil {
+			return // 没有未闭合的会话 ⇒ 这轮不用记（不是错误）
+		}
+		// ⚠️ **v0.208.0**：用**同一份**判定 ⇒ 残留会话不算在充
+		//    ⇒ 不把「当时的上限」记到错的会话上（那会让结局判定拿不到精确判据）。
+		if !IsChargeActive(ChargeActiveFacts{UnclosedStart: unclosedStart, LatestStart: latestStart}) {
+			return
 		}
 		if _, err := db.Exec(c, sqlUpsertChargeLimit, chargeID, carID, *limitSoc); err != nil {
 			log.Printf("⚠️  记当时充电上限失败（会话 %d，上限 %d%%）：%v", chargeID, *limitSoc, err)

@@ -734,6 +734,33 @@ else
   echo "$CTF" | grep -E "✗|不合规" | head -10
 fi
 
+# 20. 「正在充电」必须与**最近一场会话**自洽（v0.208.0）
+#
+# ⚠️ 为什么加这条：TeslaMate 偶尔留下**没闭合**的会话（本机实测 2026-11-17 留了 5 条）
+#    ⇒ 旧判据一直说「正在充电」⇒ App 显示充电绿、飞书「充电完成」提醒 13 天没响过，
+#    而车端明明说「未插枪」⇒ **同一件事两个说法**。
+# ⇒ 可观测形式：**active_charge 若存在，它必须就是最近一场会话**（/charges 的第一条）。
+SA_ST=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/status")
+SA_CH=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/charges?limit=1")
+SA_OUT=$(SA_ST="$SA_ST" SA_CH="$SA_CH" python -c "
+import json, os
+st = json.loads(os.environ['SA_ST'])
+ch = json.loads(os.environ['SA_CH'])
+items = ch if isinstance(ch, list) else (ch.get('charges') or [])
+assert items, 'charges 列表为空 ⇒ 判据没法跑'
+ac = st.get('active_charge')
+if ac:
+    assert ac.get('charge_id') == items[0].get('id'), (
+        'active_charge 的会话 %s 不是最近一场（%s）⇒ 它是被漏闭合的残留会话'
+        % (ac.get('charge_id'), items[0].get('id')))
+" 2>&1)
+if [ $? -eq 0 ]; then
+  ok "「正在充电」与最近一场会话自洽（残留会话不算在充）"
+else
+  fail "「正在充电」与最近一场会话不自洽（残留会话冒充在充）"
+  echo "$SA_OUT" | tail -1 | sed 's/^/    /'
+fi
+
 echo "══ 结果：$PASS 过 / $FAIL 败 ══"
 [ "$FAIL" -eq 0 ] && echo "✅ 冒烟通过" || echo "❌ 有失败项，禁止发版"
 exit "$FAIL"

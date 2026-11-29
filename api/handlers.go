@@ -119,6 +119,9 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		chargePhase *int
 		chargeFast  *bool
 		chargeSoc   *int
+		// ⚠️ **v0.208.0**：库里**最新**一场充电会话的开始时刻
+		//   （「还在充」的判定基准 ⇒ 用来识别 TeslaMate 的残留会话）。
+		latestChargeStart *time.Time
 		// ⚠️ v0.78.0：最近一次**已结束**的充电会话（充电结局判定用）。
 		lastChargeID      *int
 		lastChargeEndedAt *time.Time
@@ -145,6 +148,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		&s.LocationName,
 		&s.State, &s.StateSince,
 		&chargeID, &chargeStart, &chargeAdded, &chargePower, &chargeVolt, &chargeAmps, &chargePhase, &chargeFast, &chargeSoc,
+		&latestChargeStart,
 		// ⚠️ v0.78.0：最近一次**已结束**的充电会话（充电结局判定用）。
 		&lastChargeID, &lastChargeEndedAt, &lastChargeEndSoc, &lastChargeEnergy, &lastChargeMinutes,
 		&lastChargeLastPower, &lastChargePeakPower,
@@ -168,7 +172,15 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if chargeID != nil {
+	// ⚠️ **v0.208.0**：「还在充」用**唯一一份**判定（api/charge_active.go）。
+	//   旧判据是「有 end_date IS NULL 的会话就是」⇒ 被 TeslaMate 的**残留**会话骗了 13 天
+	//   （本机实测：2026-11-17 留了 5 条未闭合会话；之后每场都正常闭合
+	//   ⇒ App 显示「正在充电」、飞书「充电完成」提醒不响，而车端说「未插枪」）。
+	activeCharging := IsChargeActive(ChargeActiveFacts{
+		UnclosedStart: chargeStart,
+		LatestStart:   latestChargeStart,
+	})
+	if activeCharging && chargeID != nil {
 		s.ActiveCharge = &ActiveCharge{
 			ChargeID: *chargeID, StartedAt: *chargeStart, EnergyAdded: chargeAdded,
 			ChargerPower: chargePower, ChargerVolt: chargeVolt, CurrentAmps: chargeAmps,
@@ -193,7 +205,6 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// 判不出来就说「判不出来」，**不编**（见 charge_outcome.go）。
 	{
 		fleetCharge, hasFleet := teslaChargeContext()
-		activeCharging := chargeID != nil
 		if activeCharging || lastChargeID != nil {
 			// ⚠️ 那场会话**当时**的充电上限（v0.79.0 起才有记录）。
 			//    查不到就当没有 —— 判定会退回「近似」或「不知道」，**不拿现在的上限顶替**。
