@@ -167,6 +167,11 @@ bash scripts/start-emulator.sh -Stop
 
 ⚠️ 改了 `.env` 之后 `docker compose restart` **不算数**（容器持有创建时的快照），
 必须 `docker compose up -d --force-recreate api`。
+**然后必须回读线上，确认它真的生效了** ⇒ `bash scripts/verify-release.sh`（v0.207.0 加）：
+读线上 `/api/v1/app/latest` 的 `version_code`，与 `.env` 的 `APP_VERSION_CODE` 比对 ⇒ 不一致就报红。
+⚠️ **v0.205.0 实测踩到**：`.env` 里少写一个 `KEY=` ⇒ compose 拒绝解析 ⇒ **容器没重建**
+⇒ 线上版本号停在旧值 ⇒ **发版静默失败**（不报错、不中断，只是「没生效」）
+⇒ 冒烟抓不到（它只断言 version_code 是个数字）⇒ **必须有这道回读**。
 ⚠️ **轮换口令 ⇒ 必须同步所有消费方**（2026-11-13 实测踩到，崩了两个容器）：
 本项目有**两份** env 文件 —— `.env`（compose 的 `${VAR}` 引用源）与
 `teslamate.env`（teslamate 容器的 `env_file`）—— 两者**互不同步**

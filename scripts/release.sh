@@ -15,7 +15,7 @@ echo "══ 前置：用户反馈闸门 ══"
 bash scripts/release-feedback-gate.sh
 
 APP_DIR=/c/tm-app/teslamate-app   # ASCII 构建目录（Gradle 拒绝中文路径；原因见 README）
-echo "══ 1/6 构建 App ══"
+echo "══ 1/7 构建 App ══"
 # ⚠️ **v0.131.0**：构建前**先从仓库同步**到构建目录 ——
 #    构建目录只是一份**会被写旧的副本**（2026-11-04 实测：仓库 v0.130.0，副本还停在 v0.103.0）。
 #    不同步 ⇒ 构建的就是 17 个版本前的源码。
@@ -30,12 +30,12 @@ NEW_CODE=$(grep versionCode app/build.gradle.kts | grep -oE '[0-9]+')
 NEW_NAME=$(grep versionName app/build.gradle.kts | grep -oE '"[^"]+"' | tr -d '"')
 echo "   构建产物：v$NEW_NAME (code $NEW_CODE)"
 
-echo "══ 2/6 部署 APK（先放包再改元数据，顺序不能反）══"
+echo "══ 2/7 部署 APK（先放包再改元数据，顺序不能反）══"
 ROOT="${TESLAMATE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 cp app/build/outputs/apk/debug/app-debug.apk "$ROOT/apk/teslamate-app.apk"
 echo "   APK 已就位 $(stat -c%s "$ROOT/apk/teslamate-app.apk") bytes"
 
-echo "══ 3/6 确认构建目录与仓库一致 ══"
+echo "══ 3/7 确认构建目录与仓库一致 ══"
 # ⚠️ **v0.131.0：这一步原来是「把构建目录 robocopy 回仓库」** ——
 #    那正是把**旧副本覆盖回仓库**的那一刀（17 个版本的改动会凭空消失，且不报错）。
 #    ⇒ 现在**只保留一个方向**：仓库 → 构建目录（第 1 步前已同步过）。
@@ -45,7 +45,7 @@ diff -q "$APP_DIR/app/build.gradle.kts" app-android/app/build.gradle.kts >/dev/n
   && echo "   ✓ 构建目录与仓库的版本配置一致（$(grep -oE 'versionCode = [0-9]+' app-android/app/build.gradle.kts | grep -oE '[0-9]+')）" \
   || { echo "   ❌ 构建目录与仓库不一致 —— 请先跑 scripts/sync-app-build-dir.sh"; exit 1; }
 
-echo "══ 4/6 升 .env 元数据 ══"
+echo "══ 4/7 升 .env 元数据 ══"
 # ⚠️ **v0.91.0**：原来用 `sed "s/.../.../"` 改这三行 ——
 # **更新说明里只要出现一个 `/`（太常见了：「标题/告警文案/轮子颜色」），
 # sed 就把替换文本里的 `/` 当成自己的分隔符** ⇒ `unknown option to 's'`，
@@ -68,7 +68,7 @@ cat "$ENV_TMP" > .env
 rm -f "$ENV_TMP"
 grep "^APP_VERSION" .env
 
-echo "══ 5/6 重启 API（先重建镜像）══"
+echo "══ 5/7 重启 API（先重建镜像）══"
 # ⚠️ **v0.90.0**：`docker compose up -d api` **不会**重建已存在的镜像 ——
 # 它只是拿旧镜像重新起一个容器。本机实测：改了 api/*.go 跑完整个发版流程，
 # 线上**仍然**在返回旧文案（容器是新的，镜像还是 6 小时前那版）——
@@ -86,7 +86,13 @@ docker compose build api 2>&1 | tail -1
 docker compose up -d --force-recreate api 2>&1 | tail -1
 sleep 3
 
-echo "══ 6/6 冒烟验证 ══"
+echo "══ 6/7 验证线上版本号（.env 说的 = 线上真的是）══"
+# ⚠️ **v0.207.0**：v0.205.0 发版时踩到过 —— `.env` 里少写一个 `KEY=`
+#    ⇒ docker compose 直接拒绝解析 `.env` ⇒ **整个 compose 命令失败** ⇒ 容器没重建
+#    ⇒ 线上版本号停在旧值 ⇒ **发版静默失败**（不报错、不中断，只是「没生效」）。
+#    ⇒ 冒烟抓不到（它只断言 version_code 是个数字）⇒ 这里补上那道缝。
+bash scripts/verify-release.sh
+echo "══ 7/7 冒烟验证 ══"
 bash scripts/smoke.sh
 
 echo
