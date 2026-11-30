@@ -400,6 +400,7 @@ func windowsFromRaw(raw map[string]any) []string {
 	}
 	open := []string{}
 	saw := 0
+	var bad []string
 	for _, f := range windowFields {
 		v, present := vs[f.key]
 		if !present {
@@ -410,8 +411,10 @@ func windowsFromRaw(raw map[string]any) []string {
 			// ⚠️ v0.83.0：取值**不在这套编码里**（实测见过 32）⇒
 			// 它不表示任何已知状态 ⇒ 当成「**没读到**」，不是「关着」。
 			// 否则「非 0 即开」会把一个无意义的值说成「开着」。
-			log.Printf("⚠️ 车窗字段 %s 取值 %v（%T）不在 legacy 编码 {0,1,2} 内 ⇒ 该字段按「没读到」处理",
-				f.key, v, v)
+			//
+			// ⚠️ **v0.209.0**：这一类是**结构性**的（中国区实测出过 3、32）
+			// ⇒ 原来每次请求都记一条 ⇒ 改成**同一批只记一次**。
+			bad = append(bad, fmt.Sprintf("%s=%v（%T）", f.key, v, v))
 			continue
 		}
 		saw++
@@ -419,6 +422,10 @@ func windowsFromRaw(raw map[string]any) []string {
 			open = append(open, f.name)
 		}
 	}
+	// ⚠️ **v0.209.0**：本轮读到的无效字段**合并成一条**记（原来一条一个字段）。
+	diagEvents.report("车窗字段编码", strings.Join(bad, "、"),
+		"⚠️ 车窗字段 %s 不在 legacy 编码 {0,1,2} 内 ⇒ 这些字段按「没读到」处理",
+		strings.Join(bad, "、"))
 	// 有一扇开着 = **确定**开着（哪怕只读到一部分字段）。
 	if len(open) > 0 {
 		return open

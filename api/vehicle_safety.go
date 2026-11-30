@@ -27,6 +27,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strconv"
 	"strings"
@@ -178,6 +179,7 @@ func doorsFromRaw(raw map[string]any) []string {
 	}
 	open := []string{}
 	saw := 0
+	var bad []string
 	for _, f := range doorFields {
 		v, present := vs[f.key]
 		if !present {
@@ -185,8 +187,9 @@ func doorsFromRaw(raw map[string]any) []string {
 		}
 		isOpen, valid := pollOpenFlagChecked(v)
 		if !valid {
-			log.Printf("⚠️ 门位字段 %s 取值 %v（%T）不在 legacy 编码 {0,1,2} 内 ⇒ 该字段按「没读到」处理",
-				f.key, v, v)
+			// ⚠️ **v0.209.0**：这一类「取值不合法」是**结构性**的（中国区实测出过 8、32）
+			// ⇒ 原来每次请求都记一条（6 小时 136 条）⇒ 改成**同一批只记一次**。
+			bad = append(bad, fmt.Sprintf("%s=%v（%T）", f.key, v, v))
 			continue
 		}
 		saw++
@@ -194,6 +197,10 @@ func doorsFromRaw(raw map[string]any) []string {
 			open = append(open, f.name)
 		}
 	}
+	// ⚠️ **v0.209.0**：本轮读到的无效字段**合并成一条**记（原来一条一个字段）。
+	diagEvents.report("门位字段编码", strings.Join(bad, "、"),
+		"⚠️ 门位字段 %s 不在 legacy 编码 {0,1,2} 内 ⇒ 这些字段按「没读到」处理",
+		strings.Join(bad, "、"))
 	// 有一个开着 = **确定**开着（哪怕只读到一部分字段）。
 	if len(open) > 0 {
 		return open
@@ -528,22 +535,30 @@ func continuousStateStale(source string, freshnessStale bool, carOnline bool) bo
 //     （不能因为「读不到」就当成「全关」）
 //   - 返回的第二个值是来源（telemetry / poll / 空）。
 func pickNewerDoors(poll []string, pollAt *time.Time, tel []string, telAt *time.Time) ([]string, string) {
+	out, src, detail := pickNewerDoorsValue(poll, pollAt, tel, telAt)
+	// ⚠️ **v0.209.0**：分歧**只记「开始」与「结束」**（原来每次请求都记一条
+	// ⇒ 实测 6 小时 273 条噪音 ⇒ 真错误会被淹没）。
+	diagEvents.report("车门口径", detail, "⚠️ 车门口径冲突：%s ⇒ 以遥测（官方 message Doors）为准", detail)
+	return out, src
+}
+
+// pickNewerDoorsValue 取值本身（纯逻辑，不记日志）—— 分歧内容交给调用方报。
+func pickNewerDoorsValue(poll []string, pollAt *time.Time, tel []string, telAt *time.Time) ([]string, string, string) {
 	switch {
 	case poll == nil && tel == nil:
-		return nil, ""
+		return nil, "", ""
 	case tel == nil:
-		return poll, "poll"
+		return poll, "poll", ""
 	case poll == nil:
-		return tel, "telemetry"
+		return tel, "telemetry", ""
 	}
 	if !sameOpenSet(poll, tel) {
-		log.Printf("⚠️ 车门口径冲突：轮询=%v 遥测=%v ⇒ 以遥测（官方 message Doors）为准", poll, tel)
-		return tel, "telemetry"
+		return tel, "telemetry", fmt.Sprintf("轮询=%v 遥测=%v", poll, tel)
 	}
 	if telAt != nil && (pollAt == nil || telAt.After(*pollAt)) {
-		return tel, "telemetry"
+		return tel, "telemetry", ""
 	}
-	return poll, "poll"
+	return poll, "poll", ""
 }
 
 // pickNewerSentry 在「轮询」与「遥测」两份哨兵结论里挑**更有信息、且更新**的那份。

@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -633,23 +634,34 @@ func pickNewerLocked(
 	poll *bool, pollAt *time.Time,
 	tel *bool, telAt *time.Time,
 ) (locked *bool, at *time.Time, source string) {
+	locked, at, source, detail := pickNewerLockedValue(poll, pollAt, tel, telAt)
+	// ⚠️ **v0.209.0**：分歧**只记「开始」与「结束」**（原来每次请求都记一条
+	// ⇒ 实测 6 小时 273 条噪音 ⇒ 真错误会被淹没）。
+	diagEvents.report("锁车口径", detail, "⚠️ 锁车口径冲突：%s ⇒ 取采集时刻更新的那个", detail)
+	return locked, at, source
+}
+
+// pickNewerLockedValue 取值本身（纯逻辑，不记日志）—— 分歧内容交给调用方报。
+func pickNewerLockedValue(
+	poll *bool, pollAt *time.Time,
+	tel *bool, telAt *time.Time,
+) (locked *bool, at *time.Time, source string, detail string) {
 	switch {
 	case poll == nil && tel == nil:
-		return nil, nil, "unknown"
+		return nil, nil, "unknown", ""
 	case tel == nil:
-		return poll, pollAt, "poll"
+		return poll, pollAt, "poll", ""
 	case poll == nil:
-		return tel, telAt, "telemetry"
+		return tel, telAt, "telemetry", ""
 	}
 	// 两边都有 ⇒ 取采集时刻更晚的那个（有一边没有时刻就当它更旧）。
 	if *poll != *tel {
-		log.Printf("⚠️ 锁车口径冲突：轮询=%v 遥测=%v ⇒ 取采集时刻更新的那个（轮询 %v / 遥测 %v）",
-			*poll, *tel, pollAt, telAt)
+		detail = fmt.Sprintf("轮询=%v 遥测=%v（轮询时刻 %v / 遥测时刻 %v）", *poll, *tel, pollAt, telAt)
 	}
 	if telAt != nil && (pollAt == nil || telAt.After(*pollAt)) {
-		return tel, telAt, "telemetry"
+		return tel, telAt, "telemetry", detail
 	}
-	return poll, pollAt, "poll"
+	return poll, pollAt, "poll", detail
 }
 
 // pickNewerWindows 在「轮询」与「遥测」两份车窗结论里挑一份。
@@ -663,13 +675,22 @@ func pickNewerLocked(
 //
 // ⚠️ 返回的第二个值是来源（telemetry / poll / 空），供 /status 标出来。
 func pickNewerWindows(poll []string, pollAt *time.Time, tel []string, telAt *time.Time) ([]string, string) {
+	out, src, detail := pickNewerWindowsValue(poll, pollAt, tel, telAt)
+	// ⚠️ **v0.209.0**：分歧**只记「开始」与「结束」**（原来每次请求都记一条
+	// ⇒ 实测 6 小时 273 条噪音 ⇒ 真错误会被淹没）。
+	diagEvents.report("车窗口径", detail, "⚠️ 车窗口径冲突：%s ⇒ 以遥测（官方 WindowState 枚举）为准", detail)
+	return out, src
+}
+
+// pickNewerWindowsValue 取值本身（纯逻辑，不记日志）—— 分歧内容交给调用方报。
+func pickNewerWindowsValue(poll []string, pollAt *time.Time, tel []string, telAt *time.Time) ([]string, string, string) {
 	switch {
 	case poll == nil && tel == nil:
-		return nil, ""
+		return nil, "", ""
 	case tel == nil:
-		return poll, "poll"
+		return poll, "poll", ""
 	case poll == nil:
-		return tel, "telemetry"
+		return tel, "telemetry", ""
 	}
 	// ⚠️ **v0.83.0**：与 pickNewerDoors 同规则 —— 两边**语义不一致**时，
 	// 以**遥测**为准（而不是取更新的那个）。
@@ -685,14 +706,13 @@ func pickNewerWindows(poll []string, pollAt *time.Time, tel []string, telAt *tim
 	// ⚠️ 比较的是**语义**（「开着哪几扇」），不是原始编码值 ——
 	//    两边中文名同源（telemetryWindowFields ↔ windowFields）。
 	if !sameOpenSet(poll, tel) {
-		log.Printf("⚠️ 车窗口径冲突：轮询=%v 遥测=%v ⇒ 以遥测（官方 WindowState 枚举）为准", poll, tel)
-		return tel, "telemetry"
+		return tel, "telemetry", fmt.Sprintf("轮询=%v 遥测=%v", poll, tel)
 	}
 	// 语义一致时，才按采集时刻取更新的那个。
 	if telAt != nil && (pollAt == nil || telAt.After(*pollAt)) {
-		return tel, "telemetry"
+		return tel, "telemetry", ""
 	}
-	return poll, "poll"
+	return poll, "poll", ""
 }
 
 // telemetryEverConnected 这台车**曾经**接上过遥测吗。

@@ -103,7 +103,7 @@ package main
 // --------------------------------------------------------------------------
 
 import (
-	"log"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -517,22 +517,30 @@ func cabinFloatFromText(raw string) (float64, bool) {
 //
 // 返回：结论 / 出处（telemetry / poll / 空）/ 该结论的采集时刻。
 func pickNewerClimate(poll *bool, pollAt *time.Time, tel *bool, telAt *time.Time) (on *bool, source string, at *time.Time) {
+	on, source, at, detail := pickNewerClimateValue(poll, pollAt, tel, telAt)
+	// ⚠️ **v0.209.0**：分歧**只记「开始」与「结束」**（原来每次请求都记一条
+	// ⇒ 实测 6 小时 273 条噪音 ⇒ 真错误会被淹没）。
+	diagEvents.report("空调口径", detail, "⚠️ 空调口径冲突：%s ⇒ 以遥测（官方 HvacPowerState 枚举）为准", detail)
+	return on, source, at
+}
+
+// pickNewerClimateValue 取值本身（纯逻辑，不记日志）—— 分歧内容交给调用方报。
+func pickNewerClimateValue(poll *bool, pollAt *time.Time, tel *bool, telAt *time.Time) (on *bool, source string, at *time.Time, detail string) {
 	switch {
 	case poll == nil && tel == nil:
-		return nil, "", nil
+		return nil, "", nil, ""
 	case tel == nil:
-		return poll, "poll", pollAt
+		return poll, "poll", pollAt, ""
 	case poll == nil:
-		return tel, "telemetry", telAt
+		return tel, "telemetry", telAt, ""
 	}
 	if *poll != *tel {
-		log.Printf("⚠️ 空调口径冲突：轮询=%v 遥测=%v ⇒ 以遥测（官方 HvacPowerState 枚举）为准", *poll, *tel)
-		return tel, "telemetry", telAt
+		return tel, "telemetry", telAt, fmt.Sprintf("轮询=%v 遥测=%v", *poll, *tel)
 	}
 	if telAt != nil && (pollAt == nil || telAt.After(*pollAt)) {
-		return tel, "telemetry", telAt
+		return tel, "telemetry", telAt, ""
 	}
-	return poll, "poll", pollAt
+	return poll, "poll", pollAt, ""
 }
 
 // pollSnapshotStale 轮询快照是不是「车睡着前的最后已知值」。

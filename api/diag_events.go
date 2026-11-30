@@ -1,0 +1,102 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"sync"
+	"time"
+)
+
+// ⚠️ **v0.209.0**：诊断事件日志 —— 同一件事**只记「开始」与「结束」**。
+//
+// ## 为什么（2026-11-30 实测）
+//
+// 「两个来源口径不一致」这类诊断信息**每次请求**都会重算一遍
+// ⇒ App 每 15 秒轮询一次 ⇒ 每 15 秒就有一条同样的日志。
+// 本机实测（回读 api 容器 6 小时的日志）：
+//
+//	车窗口径冲突 105 条 ＋ 车门口径冲突 32 条 ＋ 锁车口径冲突 21 条
+//	＋「门位字段取值不在 legacy 编码内」136 条
+//	= **273 条**同一件事的重复
+//
+// ⇒ 真正的异常会被**淹没**在里面（出事了翻日志，先看到两百多条噪音）。
+//
+// ⚠️ 而这些分歧是**结构性**的：中国区轮询侧的门位编码**不透明**
+// （实测出现过 8、32 这种不在 legacy {0,1,2} 里的值）⇒ 分歧**必然**反复发生。
+//
+// ## 规矩
+//
+//   - 同一件事（kind ＋ 内容）**开始时**记一条；
+//   - **持续中不记**（哪怕重复了一千次）；
+//   - **内容变了** ⇒ 旧的记「已恢复（持续 X）」、新的记「开始」
+//     （口径变了本身就是信息）；
+//   - 消失 ⇒ 记一条「已恢复（持续 X）」⇒ **持续时长留在日志里**。
+//
+// ⚠️ 这只改**诊断日志的节奏**，**不改变任何判定**：
+// 冲突时仍然以官方编码那份为准（ADR #24）。
+type diagEventRecorder struct {
+	mu     sync.Mutex
+	active map[string]map[string]time.Time // kind → 内容 → 开始时刻
+}
+
+// diagEvents 全局唯一的那一个记录器（按 kind 分开计数）。
+var diagEvents = newDiagEventRecorder()
+
+func newDiagEventRecorder() *diagEventRecorder {
+	return &diagEventRecorder{active: map[string]map[string]time.Time{}}
+}
+
+// report 报本轮某个 kind 的事件。
+//
+//   - key 非空且**没报过** ⇒ 记一条 format 拼出来的日志（事件的「开始」）；
+//   - key 非空但**报过** ⇒ 持续中，**不记**；
+//   - key 为空 ⇒ 本轮没有该事件 ⇒ 之前活跃的记「已恢复（持续 X）」。
+func (r *diagEventRecorder) report(kind, key, format string, args ...any) {
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active == nil {
+		r.active = map[string]map[string]time.Time{}
+	}
+	cur := r.active[kind]
+	if cur == nil {
+		cur = map[string]time.Time{}
+		r.active[kind] = cur
+	}
+	// ① 本轮没有这个事件 ⇒ 之前活跃的都算「已恢复」
+	if key == "" {
+		for k, started := range cur {
+			log.Printf("✅ %s 分歧已恢复（持续 %s）", kind, humanDuration(now.Sub(started)))
+			delete(cur, k)
+		}
+		return
+	}
+	// ② 内容变了 ⇒ 旧的算「已恢复」（口径变了本身就是信息）
+	for k, started := range cur {
+		if k != key {
+			log.Printf("✅ %s 分歧已恢复（持续 %s）", kind, humanDuration(now.Sub(started)))
+			delete(cur, k)
+		}
+	}
+	// ③ 持续中 ⇒ 不重复记
+	if _, ok := cur[key]; ok {
+		return
+	}
+	cur[key] = now
+	log.Printf(format, args...)
+}
+
+// humanDuration 把时长说成人话（诊断日志要能一眼看出「持续了多久」）。
+func humanDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d 秒", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d 分钟", int(d.Minutes()))
+	default:
+		return fmt.Sprintf("%d 小时 %d 分钟", int(d.Hours()), int(d.Minutes())%60)
+	}
+}
