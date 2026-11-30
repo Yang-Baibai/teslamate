@@ -48,8 +48,12 @@ func newDiagEventRecorder() *diagEventRecorder {
 
 // report 报本轮某个 kind 的事件。
 //
-//   - key 非空且**没报过** ⇒ 记一条 format 拼出来的日志（事件的「开始」）；
-//   - key 非空但**报过** ⇒ 持续中，**不记**；
+//   - key 非空且**这一类分歧还没在报** ⇒ 记一条 format 拼出来的日志（事件的「开始」）；
+//   - key 非空但**这一类分歧已经在报** ⇒ **不记**
+//     （⚠️ **v0.210.0**：分歧是「一件事」，**内容变只是它的样子** ——
+//     实测车开着窗时两边反复跳（内容每分钟换一次）⇒ 旧规则会每分钟记一条
+//     ⇒ 15 分钟 11 条噪音。⇒ **持续期间内容怎么变都不再记**，
+//     只在**彻底结束**时记一条「已恢复（持续 X）」）；
 //   - key 为空 ⇒ 本轮没有该事件 ⇒ 之前活跃的记「已恢复（持续 X）」。
 func (r *diagEventRecorder) report(kind, key, format string, args ...any) {
 	now := time.Now()
@@ -71,17 +75,11 @@ func (r *diagEventRecorder) report(kind, key, format string, args ...any) {
 		}
 		return
 	}
-	// ② 内容变了 ⇒ 旧的算「已恢复」（口径变了本身就是信息）
-	for k, started := range cur {
-		if k != key {
-			log.Printf("✅ %s 分歧已恢复（持续 %s）", kind, humanDuration(now.Sub(started)))
-			delete(cur, k)
-		}
-	}
-	// ③ 持续中 ⇒ 不重复记
-	if _, ok := cur[key]; ok {
+	// ② 这一类分歧**已经在报** ⇒ 持续中（内容变不算新事）⇒ 不记
+	if len(cur) > 0 {
 		return
 	}
+	// ③ 第一次出现 ⇒ 记「开始」
 	cur[key] = now
 	log.Printf(format, args...)
 }

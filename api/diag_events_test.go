@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -36,18 +37,39 @@ func TestDiagEventSameThingLoggedOnce(t *testing.T) {
 	}
 }
 
-// ⚠️ **v0.209.0**：内容变了 ⇒ 旧的记「已恢复」、新的记「开始」。
-func TestDiagEventContentChanged(t *testing.T) {
+// ⚠️ **v0.210.0**：内容变了 ⇒ **不记新的**（分歧是「一件事」，内容变只是它的样子）。
+//
+// ⚠️ 起因（2026-11-30 实测）：车开着窗时两边反复跳（内容每分钟换一次）
+// ⇒ 旧规则「内容变了就另记一条」⇒ 15 分钟刷了 11 条 ⇒ 噪音照旧。
+func TestDiagEventContentChangedDoesNotLogAgain(t *testing.T) {
 	buf := captureLogs(t)
 	r := newDiagEventRecorder()
 	r.report("车窗口径", "轮询=[] 遥测=[左前窗]", "⚠️ 车窗口径冲突：%s", "A")
-	r.report("车窗口径", "轮询=[] 遥测=[右前窗]", "⚠️ 车窗口径冲突：%s", "B")
+	for i := 0; i < 10; i++ {
+		r.report("车窗口径", fmt.Sprintf("轮询=%v 遥测=%v", i, i), "⚠️ 车窗口径冲突：%s", "B")
+	}
+	got := buf.String()
+	if n := strings.Count(got, "车窗口径冲突"); n != 1 {
+		t.Fatalf("持续期间内容变了 10 次仍只该记 1 条，实际 %d 条：%q", n, got)
+	}
+	if strings.Contains(got, "已恢复") {
+		t.Fatalf("分歧还在持续 ⇒ 不该记「已恢复」：%q", got)
+	}
+}
+
+// ⚠️ **v0.210.0**：**彻底结束**才记「已恢复」，且带上持续时长。
+func TestDiagEventResolvedOnlyWhenGone(t *testing.T) {
+	buf := captureLogs(t)
+	r := newDiagEventRecorder()
+	r.report("车窗口径", "A", "⚠️ 车窗口径冲突：%s", "A")
+	r.report("车窗口径", "B", "⚠️ 车窗口径冲突：%s", "B")
+	r.report("车窗口径", "", "")
 	got := buf.String()
 	if !strings.Contains(got, "已恢复") {
-		t.Fatalf("内容变了 ⇒ 旧的那条应该记「已恢复」，实际：%q", got)
+		t.Fatalf("分歧彻底结束 ⇒ 应该记「已恢复」，实际：%q", got)
 	}
-	if !strings.Contains(got, "B") {
-		t.Fatalf("新的内容应该记一条，实际：%q", got)
+	if n := strings.Count(got, "已恢复"); n != 1 {
+		t.Fatalf("「已恢复」应该只记一条，实际 %d 条：%q", n, got)
 	}
 }
 
