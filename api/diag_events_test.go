@@ -146,3 +146,27 @@ func TestPickNewerWindowsConflictIsLoggedOnceAndStillPrefersTelemetry(t *testing
 		t.Fatalf("三次同样的冲突应该只记一条，实际 %d 条：%q", n, buf.String())
 	}
 }
+
+// ⚠️ **v0.211.0**：心跳式诊断 ⇒ 同一个 kind 在冷却期内**只记一条**。
+func TestDiagEventNoteThrottled(t *testing.T) {
+	buf := captureLogs(t)
+	r := newDiagEventRecorder()
+	for i := 0; i < 5; i++ {
+		r.note("记当时上限", "ℹ️ 第 %d 次", i)
+	}
+	if n := strings.Count(buf.String(), "ℹ️"); n != 1 {
+		t.Fatalf("冷却期内 5 次只该记 1 条，实际 %d 条：%q", n, buf.String())
+	}
+}
+
+// ⚠️ **v0.211.0**：不同 kind 互不干扰（车窗的诊断不会被车门的顶掉）。
+func TestDiagEventNoteKindsIndependent(t *testing.T) {
+	buf := captureLogs(t)
+	r := newDiagEventRecorder()
+	r.note("记当时上限", "ℹ️ 甲")
+	r.note("别的", "ℹ️ 乙")
+	got := buf.String()
+	if !strings.Contains(got, "甲") || !strings.Contains(got, "乙") {
+		t.Fatalf("两个 kind 都该记到：%q", got)
+	}
+}

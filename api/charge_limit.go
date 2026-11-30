@@ -140,7 +140,20 @@ var limitRecorder = &chargeLimitRecorder{}
 // ⚠️ 只在**有进行中的会话**时记录 —— 上限只有绑到某场会话上才有意义。
 // ⚠️ 不阻塞轮询：写库失败只记日志，绝不让车况采集因为它失败。
 func recordChargeLimitIfCharging(ctx context.Context, fleetVID string, limitSoc *int) {
-	if db == nil || limitSoc == nil || *limitSoc <= 0 {
+	// ⚠️ **v0.211.0**：这条路径以前**全程静默** —— 每个失败出口都直接 return，
+	// 一句日志都不留 ⇒ 「当时的上限」从 v0.79.0 至今**一次都没记上**
+	//（表 tm_charge_limits 一直是空的 ⇒ 结局判定永远退回「曲线」近似），
+	// 而**没有任何报错**。⇒ 现在每个出口都留一句诊断（心跳式，5 分钟一条）。
+	if db == nil {
+		diagEvents.note("记当时上限", "⚠️ 记当时充电上限：还没连上数据库 ⇒ 这轮不记")
+		return
+	}
+	if limitSoc == nil {
+		diagEvents.note("记当时上限", "⚠️ 记当时充电上限：车端没读到 charge_limit_soc ⇒ 这轮不记")
+		return
+	}
+	if *limitSoc <= 0 {
+		diagEvents.note("记当时上限", "⚠️ 记当时充电上限：读到上限 %d（不合理）⇒ 这轮不记", *limitSoc)
 		return
 	}
 	limitRecorder.mu.Lock()
@@ -159,25 +172,41 @@ func recordChargeLimitIfCharging(ctx context.Context, fleetVID string, limitSoc 
 
 		vid, err := strconv.ParseInt(fleetVID, 10, 64)
 		if err != nil {
+			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：车 id 不是数字（%q）⇒ 这轮不记", fleetVID)
 			return
 		}
 		var carID int
 		if err := db.QueryRow(c, sqlCarIDByVID, vid).Scan(&carID); err != nil {
+			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：查不到这台车（%v）⇒ 这轮不记", err)
 			return // 找不到车 ⇒ 不记（不是错误）
 		}
 		var chargeID int
 		var unclosedStart, latestStart *time.Time
 		if err := db.QueryRow(c, sqlActiveChargeFacts, carID).
 			Scan(&chargeID, &unclosedStart, &latestStart); err != nil {
+			diagEvents.note("记当时上限", "ℹ️ 记当时充电上限：库里没有未闭合的会话 ⇒ 这轮不记")
 			return // 没有未闭合的会话 ⇒ 这轮不用记（不是错误）
 		}
 		// ⚠️ **v0.208.0**：用**同一份**判定 ⇒ 残留会话不算在充
 		//    ⇒ 不把「当时的上限」记到错的会话上（那会让结局判定拿不到精确判据）。
 		if !IsChargeActive(ChargeActiveFacts{UnclosedStart: unclosedStart, LatestStart: latestStart}) {
+			diagEvents.note("记当时上限",
+				"ℹ️ 记当时充电上限：候选会话 %d（%s）不是最新那场（%s）⇒ 它是「残留」⇒ 这轮不记",
+				chargeID, fmtTime(unclosedStart), fmtTime(latestStart))
 			return
 		}
 		if _, err := db.Exec(c, sqlUpsertChargeLimit, chargeID, carID, *limitSoc); err != nil {
-			log.Printf("⚠️  记当时充电上限失败（会话 %d，上限 %d%%）：%v", chargeID, *limitSoc, err)
+			diagEvents.note("记当时上限", "⚠️ 记当时充电上限失败（会话 %d，上限 %d%%）：%v", chargeID, *limitSoc, err)
+			return
 		}
+		diagEvents.note("记当时上限", "✅ 已记当时充电上限（会话 %d，上限 %d%%）", chargeID, *limitSoc)
 	}()
+}
+
+// fmtTime 把一个可空时刻说成人话（诊断日志里「什么时候」最要紧）。
+func fmtTime(t *time.Time) string {
+	if t == nil {
+		return "（没有）"
+	}
+	return t.UTC().Format("2006-01-02 15:04:05Z")
 }

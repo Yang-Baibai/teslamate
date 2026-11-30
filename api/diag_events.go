@@ -37,7 +37,11 @@ import (
 type diagEventRecorder struct {
 	mu     sync.Mutex
 	active map[string]map[string]time.Time // kind → 内容 → 开始时刻
+	noted  map[string]time.Time            // kind → 上次「note」的时刻（心跳式限流）
 }
+
+// diagNoteCooldown 同一 kind 的「心跳式」诊断至少隔这么久才记一条。
+const diagNoteCooldown = 5 * time.Minute
 
 // diagEvents 全局唯一的那一个记录器（按 kind 分开计数）。
 var diagEvents = newDiagEventRecorder()
@@ -81,6 +85,25 @@ func (r *diagEventRecorder) report(kind, key, format string, args ...any) {
 	}
 	// ③ 第一次出现 ⇒ 记「开始」
 	cur[key] = now
+	log.Printf(format, args...)
+}
+
+// note 记一条**周期性**诊断（心跳式）。
+//
+// ⚠️ 与 report 的区别：report 记的是「事件的开始与结束」（同一件事只说一次），
+// 而 note 记的是「**每轮都在发生**的状态」（例如某条静默路径的每一步结论）
+// ⇒ 同一个 kind 最多每 [diagNoteCooldown] 一条 ⇒ 安静但一直能看出「它还活着、在哪一步」。
+func (r *diagEventRecorder) note(kind, format string, args ...any) {
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.noted == nil {
+		r.noted = map[string]time.Time{}
+	}
+	if last, ok := r.noted[kind]; ok && now.Sub(last) < diagNoteCooldown {
+		return
+	}
+	r.noted[kind] = now
 	log.Printf(format, args...)
 }
 
