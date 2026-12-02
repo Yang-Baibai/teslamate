@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"log"
-	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -75,11 +75,32 @@ FROM (SELECT id, start_date FROM charging_processes
 LEFT JOIN (SELECT max(start_date) AS latest_start
              FROM charging_processes WHERE car_id = $1) l ON true`
 
-// sqlCarIDByVID 用 Fleet API 的数字车 id 找本项目用的 car_id。
+// sqlCarIDByVIN 按 **VIN** 找本项目用的 car_id。
 //
-// ⚠️ 两者不是一回事：Fleet 的 id 是 16 位大整数（如 1126241815185179），
-// 而 `cars.id` 是 TeslaMate 的 smallint（1）。
-const sqlCarIDByVID = `SELECT id FROM cars WHERE vid = $1`
+// ⚠️ **v0.212.0（修一个一个月没被发现的问题）**：
+// 原来这里叫 sqlCarIDByVID，用的是「Fleet API 的车辆 id」去查 `cars.vid` ——
+// 而 **那两个是不同 id 空间**（实测：Fleet 车辆列表里的 id = <fleet车辆ID>，
+// 而 cars.vid = <TeslaMate存的车辆id>）⇒ 那条查询**永远查不到**（no rows）
+// ⇒ 「记当时充电上限」**一次都没成功过** ⇒ `tm_charge_limits` 表一直是空的
+// ⇒ 「结束电量 vs 当时的上限」这个**唯一精确**的判据从来没生效（一直退回曲线近似）。
+//
+// ⇒ 现在改按 **VIN** 找：VIN 是**两边都有**的车的唯一标识（17 位，不会变）。
+const sqlCarIDByVIN = `SELECT id FROM cars WHERE vin = $1`
+
+// vinFromRaw 从车端原始 vehicle_data 里取 VIN（纯函数 ⇒ 可单测）。
+//
+// ⚠️ **v0.212.0**：VIN 是两边都有的车的唯一标识；Fleet 的车辆 id 与 TeslaMate
+// 存的 `cars.vid` 是**不同的 id 空间** ⇒ 不能拿来互查。
+func vinFromRaw(raw map[string]any) string {
+	if raw == nil {
+		return ""
+	}
+	v, ok := raw["vin"].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
 
 // sqlSessionChargeLimit 取某场会话**当时**记录的充电上限。
 const sqlSessionChargeLimit = `
@@ -139,7 +160,7 @@ var limitRecorder = &chargeLimitRecorder{}
 //
 // ⚠️ 只在**有进行中的会话**时记录 —— 上限只有绑到某场会话上才有意义。
 // ⚠️ 不阻塞轮询：写库失败只记日志，绝不让车况采集因为它失败。
-func recordChargeLimitIfCharging(ctx context.Context, fleetVID string, limitSoc *int) {
+func recordChargeLimitIfCharging(ctx context.Context, vin string, limitSoc *int) {
 	// ⚠️ **v0.211.0**：这条路径以前**全程静默** —— 每个失败出口都直接 return，
 	// 一句日志都不留 ⇒ 「当时的上限」从 v0.79.0 至今**一次都没记上**
 	//（表 tm_charge_limits 一直是空的 ⇒ 结局判定永远退回「曲线」近似），
@@ -170,14 +191,13 @@ func recordChargeLimitIfCharging(ctx context.Context, fleetVID string, limitSoc 
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		vid, err := strconv.ParseInt(fleetVID, 10, 64)
-		if err != nil {
-			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：车 id 不是数字（%q）⇒ 这轮不记", fleetVID)
+		if vin == "" {
+			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：没有 VIN ⇒ 这轮不记")
 			return
 		}
 		var carID int
-		if err := db.QueryRow(c, sqlCarIDByVID, vid).Scan(&carID); err != nil {
-			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：查不到这台车（%v）⇒ 这轮不记", err)
+		if err := db.QueryRow(c, sqlCarIDByVIN, vin).Scan(&carID); err != nil {
+			diagEvents.note("记当时上限", "⚠️ 记当时充电上限：按 VIN 查不到这台车（%v）⇒ 这轮不记", err)
 			return // 找不到车 ⇒ 不记（不是错误）
 		}
 		var chargeID int

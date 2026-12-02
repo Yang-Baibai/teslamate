@@ -890,7 +890,16 @@ func (c *teslaClient) pollOnce(ctx context.Context) error {
 		// 结束电量 vs **当时**的上限。而现在的上限推不出当时的
 		// （上限会变且方向不确定）⇒ 必须在充电期间把上限记下来。
 		if fc, ok := chargeContextFromRaw(st.Raw); ok {
-			recordChargeLimitIfCharging(ctx, vid, fc.LimitSoc)
+			// ⚠️ **v0.212.0**：**按 VIN 找车**，不再拿 Fleet 的车辆 id 去查
+			// `cars.vid` —— 那两个是**不同的 id 空间**（实测 Fleet 列表里的 id
+			// 与 cars.vid 不一样）⇒ 原来那条查询**永远查不到** ⇒
+			// 「当时的上限」一个月来**一次都没记上**。
+			vin := vinFromRaw(st.Raw)
+			if vin == "" {
+				diagEvents.note("记当时上限", "⚠️ 记当时充电上限：车端没给 VIN ⇒ 这轮不记")
+			} else {
+				recordChargeLimitIfCharging(ctx, vin, fc.LimitSoc)
+			}
 		}
 	}
 	return nil
