@@ -155,6 +155,28 @@ const appCopyChargeUnavailableOffline = "车离线，读不到充电状态"
 
 const appCopyChargeUnavailableNoData = "还没拿到实时数据"
 
+// ── ⚠️ **v0.213.0**：**充电结局**的结论词（App 结局卡**常驻印**的那一句）──────
+//
+// ⚠️ 为什么搬进来（ADR #115 的规矩）：
+//
+//	App 车况页的「上次充电」结局卡把 **verdict** 当**粗体标题**常驻印
+//	（客户端 StatusScreen：Text(oc.verdict.ifBlank { oc.detail })）
+//	⇒ 它是**服务端下发、App 常驻**的文案 ⇒ 属于「唯一定义处」的管辖范围。
+//
+// ⚠️ 之前它们在 api/charge_outcome.go 里 ⇒ **不受** appCopyWidthLimit（44）
+// 与「必须有单测」两条判据保护 ⇒ 万一哪天某句变长 ⇒ 字墙（v0.142.0 的老坑）。
+//
+// ⚠️ **措辞只此一份**（ADR #41）⇒ App 与飞书（推送侧读同一份 outcome）同一句。
+const (
+	appCopyOutcomeCharging    = "正在充电"
+	appCopyOutcomeComplete    = "充到上限了"
+	appCopyOutcomeTapered     = "充到上限附近"
+	appCopyOutcomeEndedEarly  = "没充到上限就结束了"
+	appCopyOutcomeInterrupted = "枪还插着，但充不了了"
+	appCopyOutcomeNoPower     = "充电桩没有供电"
+	appCopyOutcomeUnknown     = "结束方式判断不了"
+)
+
 // copyVisualWidth 视觉宽度（与客户端 vwidth 同一口径：汉字/全角=2，半角=1，空格不计）。
 func copyVisualWidth(s string) int {
 	w := 0

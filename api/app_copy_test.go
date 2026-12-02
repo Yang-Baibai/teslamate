@@ -128,6 +128,14 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyChargeUnavailableAsleep,
 		appCopyChargeUnavailableOffline,
 		appCopyChargeUnavailableNoData,
+		// ⚠️ **v0.213.0**：充电结局的 8 条结论词（App 结局卡常驻印的那一句）。
+		appCopyOutcomeCharging,
+		appCopyOutcomeComplete,
+		appCopyOutcomeTapered,
+		appCopyOutcomeEndedEarly,
+		appCopyOutcomeInterrupted,
+		appCopyOutcomeNoPower,
+		appCopyOutcomeUnknown,
 		// ⚠️ **v0.204.0**：车况页那两组常驻文案（座舱闷热 / 里程表限定语）。
 		appCopyCabinHeatBothTmpl,
 		appCopyCabinHeatOneTmpl,

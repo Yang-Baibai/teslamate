@@ -251,17 +251,6 @@ type ChargeOutcomeInput struct {
 	SessionLimitSoc *int
 }
 
-// 结论短语（不含数字）。⚠️ 文案只此一份，下游只读不写。
-const (
-	verdictCharging    = "正在充电"
-	verdictComplete    = "充到上限了"
-	verdictTapered     = "充到上限附近"
-	verdictEndedEarly  = "没充到上限就结束了"
-	verdictInterrupted = "枪还插着，但充不了了"
-	verdictNoPower     = "充电桩没有供电"
-	verdictUnknown     = "结束方式判断不了"
-)
-
 // EvaluateChargeOutcome 判定「这次充电到底怎么了」（纯函数，可单测）。
 //
 // 判定顺序（每一步都只认事实，判不出来就降级，**不猜**）：
@@ -324,7 +313,7 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		//    EndSoc / EnergyAdded / DurationMin 都是**上一场**的，
 		//    当成本次显示就是另一种假事实。
 		out.Outcome = OutcomeCharging
-		out.Verdict = verdictCharging
+		out.Verdict = appCopyOutcomeCharging
 		out.EndSoc = nil
 		out.EnergyAdded = nil
 		out.DurationMin = nil
@@ -337,7 +326,7 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		if in.ActiveEnergy != nil {
 			out.EnergyAdded = in.ActiveEnergy
 		}
-		out.Detail = chargeDetail(out, verdictCharging)
+		out.Detail = chargeDetail(out, appCopyOutcomeCharging)
 		return out
 	}
 
@@ -347,14 +336,14 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		case ChargeStateStopped:
 			out.Outcome = OutcomeInterrupted
 			out.ReachedLimit = taper
-			out.Verdict = verdictInterrupted
-			out.Detail = chargeDetail(out, verdictInterrupted)
+			out.Verdict = appCopyOutcomeInterrupted
+			out.Detail = chargeDetail(out, appCopyOutcomeInterrupted)
 			return out
 		case ChargeStateNoPower:
 			out.Outcome = OutcomeNoPower
 			out.ReachedLimit = taper
-			out.Verdict = verdictNoPower
-			out.Detail = chargeDetail(out, verdictNoPower)
+			out.Verdict = appCopyOutcomeNoPower
+			out.Detail = chargeDetail(out, appCopyOutcomeNoPower)
 			return out
 		}
 	}
@@ -363,10 +352,10 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 	if out.ReachedLimit != nil {
 		if *out.ReachedLimit {
 			out.Outcome = OutcomeComplete
-			out.Verdict = verdictComplete
+			out.Verdict = appCopyOutcomeComplete
 		} else {
 			out.Outcome = OutcomeEndedEarly
-			out.Verdict = verdictEndedEarly
+			out.Verdict = appCopyOutcomeEndedEarly
 		}
 		out.Detail = chargeDetail(out, out.Verdict)
 		return out
@@ -380,7 +369,7 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 	//    会话 2(94%)、28(94%)、54(96%) 就落在高比值侧 ⇒ 这方向有反例。
 	if taper != nil && *taper {
 		out.Outcome = OutcomeTapered
-		out.Verdict = verdictTapered
+		out.Verdict = appCopyOutcomeTapered
 		out.Detail = chargeDetail(out, out.Verdict)
 		return out
 	}
@@ -388,8 +377,8 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 	// ⑥ 车端说「充满了」（车端亲口说的，可信）。
 	if in.HasFleet && in.Fleet.State == ChargeStateComplete {
 		out.Outcome = OutcomeComplete
-		out.Verdict = verdictComplete
-		out.Detail = chargeDetail(out, verdictComplete)
+		out.Verdict = appCopyOutcomeComplete
+		out.Detail = chargeDetail(out, appCopyOutcomeComplete)
 		return out
 	}
 
@@ -399,8 +388,8 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 	//    只是「怎么结束的」还说不准。v0.78.0 这里只回了结论词，
 	//    等于白丢了一堆已知事实。
 	out.Outcome = OutcomeUnknown
-	out.Verdict = verdictUnknown
-	out.Detail = chargeDetail(out, verdictUnknown)
+	out.Verdict = appCopyOutcomeUnknown
+	out.Detail = chargeDetail(out, appCopyOutcomeUnknown)
 	return out
 }
 
