@@ -3,7 +3,13 @@
 # 前置：代码已改完并构建过一次（本脚本不负责写代码）。
 # 用法：bash scripts/release.sh "更新说明一句话"
 set -euo pipefail
-cd "$(dirname "$0")/.."
+# ⚠️ **v0.214.0（实测踩到）**：`$0` 可能是**相对路径**（文档写的就是 `bash scripts/release.sh`），
+#    而第 1 步会 `cd` 到构建目录 ⇒ 之后 `dirname "$0"` 就失效了
+#    ⇒ 第 2 步报「cd: scripts/..: No such file or directory」⇒ 发版在第 2 步崩。
+#    ⇒ 开头就把脚本自己解析成**绝对路径**，ROOT 只在这里算一次（后面不再重算）。
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${TESLAMATE_ROOT:-$(cd "$SELF_DIR/.." && pwd)}"
+cd "$ROOT"
 MSG="${1:-}"
 [ -z "$MSG" ] && { echo "用法: bash scripts/release.sh \"更新说明\""; exit 1; }
 
@@ -21,8 +27,13 @@ echo "══ 1/7 构建 App ══"
 #    不同步 ⇒ 构建的就是 17 个版本前的源码。
 bash scripts/sync-app-build-dir.sh
 cd "$APP_DIR"
+# ⚠️ **v0.214.0（实测踩到）**：原来这里是 `/c/Users/$USER/...`，而**非交互的 Git Bash 里没有 USER**
+#    ⇒ 撞上本脚本的 `set -u` ⇒ 发版流程在**第 1 步**就退出（`.env` / apk / 容器都还没动，
+#    但整轮发版白跑，且**没有任何一步报错给用户看**）。
+#    ⇒ 现在与 unit-tests.sh 一样**优先用 LOCALAPPDATA**（Windows 原生、一定有），
+#      再退到 USER / USERNAME，且都带 `:-` 兜底 ⇒ 任何环境都不会再因未定义变量崩掉。
 export JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot' \
-       ANDROID_HOME="${ANDROID_HOME:-/c/Users/$USER/AppData/Local/Android/Sdk}" \
+       ANDROID_HOME="${ANDROID_HOME:-${LOCALAPPDATA:-/c/Users/${USER:-${USERNAME:-}}/AppData/Local}/Android/Sdk}" \
        GRADLE_USER_HOME='C:\gradle\gradle-home'
 cmd //c "C:\gradle\gradle-8.10.2\bin\gradle.bat assembleDebug --console=plain" | tail -2
 
@@ -31,7 +42,7 @@ NEW_NAME=$(grep versionName app/build.gradle.kts | grep -oE '"[^"]+"' | tr -d '"
 echo "   构建产物：v$NEW_NAME (code $NEW_CODE)"
 
 echo "══ 2/7 部署 APK（先放包再改元数据，顺序不能反）══"
-ROOT="${TESLAMATE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+# ⚠️ ROOT 已在开头算好（**绝对路径**）—— 这里**不许**再用 `dirname "$0"` 重算（见开头注释）。
 cp app/build/outputs/apk/debug/app-debug.apk "$ROOT/apk/teslamate-app.apk"
 echo "   APK 已就位 $(stat -c%s "$ROOT/apk/teslamate-app.apk") bytes"
 

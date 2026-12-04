@@ -223,8 +223,14 @@ func currentWeatherRisk(lat, lng *float64) *WeatherRisk {
 	if r == nil {
 		return nil
 	}
-	now := time.Now()
-	r.At = &now
+	// ⚠️ **v0.214.0**：`At` 是**这份预报的取数时刻**，不是「渲染这一刻」。
+	//
+	// 原来填 `time.Now()` ⇒ 预报缓存 30 分钟（weatherCacheTTL）期间，
+	// 每一轮 /status 都会把 `at` 刷成「此刻」⇒ 消费方读到的「这份天气有多新」是**假的**
+	// （实际可能是 30 分钟前取的）。本项目其它 `*_at` 字段一律是**采集/取数时刻**
+	// （ADR #41 的时间诚实性）⇒ 这里统一成同一口径。
+	at := weatherCastAt.UTC()
+	r.At = &at
 	return r
 }
 
@@ -270,6 +276,11 @@ func amapAdcodeLocked(lng, lat float64) (string, string, bool) {
 }
 
 // amapForecastLocked adcode → 未来几天预报（**调用方必须已持 weatherMu**）。
+//
+// ⚠️ **v0.214.0**：缓存命中还要**跨过一道日期判据** ——
+// 高德给的 `casts[0]` 是**取数那天**；跨过午夜后它就成了昨天 ⇒
+// 「今天 + 明天」的判定窗口会变成「昨天 + 今天」：
+// 结论里会印一个**已经过去**的日子（`what` 直接带日期），还会**漏掉明天**。
 func amapForecastLocked(adcode string) ([]WeatherCast, bool) {
 	if adcode == "" {
 		return nil, false
@@ -278,7 +289,17 @@ func amapForecastLocked(adcode string) ([]WeatherCast, bool) {
 	if !weatherCastOK {
 		ttl = weatherFailTTL
 	}
-	if adcode == weatherCastKey && time.Since(weatherCastAt) < ttl {
+	// ⚠️ weatherCastAt 既是「这份数据的取数时刻」，也是「上一次真取的时刻」
+	//    （成功与失败两条路都会盖它）⇒ 下面第二道判据靠它防打爆。
+	sameCity := adcode == weatherCastKey
+	since := time.Since(weatherCastAt)
+	if sameCity && since < ttl && forecastWindowCurrent(weatherCasts, todayLocal()) {
+		return weatherCasts, weatherCastOK
+	}
+	// ⚠️ **防把上游打爆**：窗口已过期但**刚刚才取过**（上游返回的日期一直对不上、
+	//    或时区配错）⇒ 先给手上这份，别每 15 秒打一次高德
+	//    （实测连打 4 次就撞 CUQPS_HAS_EXCEEDED_THE_LIMIT）。
+	if sameCity && since < weatherFailTTL {
 		return weatherCasts, weatherCastOK
 	}
 
@@ -353,6 +374,32 @@ func amapGetJSON(base string, params url.Values, out any) error {
 		return fmt.Errorf("高德返回 HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// todayLocal 服务端时区下的「今天」（YYYY-MM-DD）。
+//
+// ⚠️ 必须走**服务端时区**（serverLocation()：时区的唯一事实源）——
+// 高德给的日期是北京时间；按 UTC 算会在北京时间 00:00~08:00 把「今天」判成昨天
+// ⇒ 缓存**每轮都被判过期**，白打上游。
+func todayLocal() string {
+	return time.Now().In(serverLocation()).Format("2006-01-02")
+}
+
+// forecastWindowCurrent 缓存里那批预报的判定窗口还成立吗（**纯函数** ⇒ 可单测）。
+//
+// ⚠️ 只在「第一天**明显早于**今天」时判否：
+//
+//	· 没有数据 / 日期认不出来（空、长度不对）⇒ 算成立 —— 否则会**永远重取**，把上游打爆；
+//	· 第一天是**明天**（有的上游深夜给的就是明天）⇒ 也算成立 —— 宁可不重取。
+func forecastWindowCurrent(casts []WeatherCast, today string) bool {
+	if len(casts) == 0 {
+		return true
+	}
+	d := strings.TrimSpace(casts[0].Date)
+	if len(d) != len("2006-01-02") {
+		return true
+	}
+	return d >= today
 }
 
 // atoiSafe 把高德的温度字符串安全地转成整数（转不了就 0 ⇒ 不会因为一个脏值把判定带歪）。
