@@ -5,7 +5,7 @@
     "id": "稳定标识（不要改）",
     "结论": "App 界面上用户能看到的那个数 / 判断",
     "界面": "在哪个页面",
-    "服务端": "服务端的判定来源（端点或字段）；null = 客户端本地算",
+    "服务端": "服务端的判定来源（端点或字段）；null = 客户端本地算。⚠️ v0.215.0：只写 App 真的读了的那几个标识符（Hermes 闸门 35 逐个机检 —— 写进来的每一个都必须能在 App 源码里找到）",
     "client_source": "**客户端这个数实际从哪来**（v0.180.0 新增，Hermes 闸门 34 机检）：写「服务端 <端点>」⇒ App 读服务端；写「客户端本地（<文件>）」⇒ App 自己在客户端算 ⇒ **不许标 covered**；写「服务端 <端点> ＋ 客户端本地兜底」⇒ 两份都有 ⇒ 标 gap 或 local-only，不许标 covered。留空 = 还没查（不报错，只统计待补齐条数 ⇒ 逐轮补齐）",
     "mcp": "能取到它的 MCP 工具名（数组）；空 = 取不到",
     "状态": "covered（Hermes 能取） / gap（该取但取不到 ⇒ 欠账） / local-only（本来就只该在本地）",
@@ -118,12 +118,17 @@
     {
       "id": "sentry_state",
       "结论": "哨兵模式状态（开 / 关）",
-      "界面": "车况页 / 车控页",
-      "服务端": "/status fleet_state",
+      "界面": "车况页",
+      "服务端": "/status sentry_state / sentry_text / sentry_stale",
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status sentry_state / sentry_text / sentry_stale",
+      "理由": [
+        "⚠️ **v0.215.0 订正（两处都写错了）**：原来「服务端」写的是 `/status fleet_state` —— 那是 **Fleet 实时状态**（disabled / asleep / unauthorized …），**不是哨兵**；哨兵结论在 /status 的 `sentry_state`（归一化状态词）/ `sentry_text`（服务端给的中文）/ `sentry_stale`（是不是断线前的最后已知）。",
+        "⚠️ 原来「界面」写「车况页 / 车控页」—— 实测车控页（ui/ControlScreen.kt）只从 /status 读 `locked` / `locked_stale` / `fleet_state`，哨兵磁贴只印**短标签**：服务端命令目录的 spec（api/tesla_command.go:156-195）**没有当前状态字段**、目录本身是**静态**的（api/tesla_command.go:572-578）；App 侧的 VehicleCommand（Api.kt:2757-2780）同样没有状态字段，磁贴只印 commandButtonLabel（ui/VehicleControlCard.kt:732）⇒ 车控页**不显示**哨兵当前状态 ⇒ 「哨兵开没开」只在车况页印（ui/StatusScreen.kt:1589-1602）。"
+      ]
     },
     {
       "id": "low_battery",
@@ -138,12 +143,17 @@
     {
       "id": "weather_risk",
       "结论": "天气风险（结冰 / 暴雨 / 极端高温）",
-      "界面": "车况页",
+      "界面": "未在 App 展示（飞书推送 ＋ MCP 读）",
       "服务端": "/status weather_risk",
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "App 未读（服务端 /status weather_risk；只有 scripts/watch-car.ps1 与 MCP 读它）",
+      "理由": [
+        "⚠️ **v0.215.0 订正**：原来「界面」写的是「车况页」—— **假的**。实测 App 源码（app-android/app/src/main，114 万字符）里**一个 weather / 天气 字样都没有** ⇒ App 从来没渲染过天气风险，只有飞书推送（scripts/watch-car.ps1）与 MCP 读它。",
+        "⇒ 「界面」改成实话；状态仍是 covered（Hermes 真的取得到）。App 侧要不要加一张天气卡是**欠账**：没有用户反馈要求，且车况页刚因「啰嗦冗长」被要求瘦身（反馈 #153）⇒ 本轮不做，留给用户决定。"
+      ]
     },
     {
       "id": "fault_codes",
