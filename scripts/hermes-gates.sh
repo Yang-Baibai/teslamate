@@ -2392,13 +2392,28 @@ rm -f "$TMP"
 # ⚠️ **判据是形态无关的**：它查的是「这个数是不是客户端自己算的」这个**事实**
 #   （client_source 里写了「客户端本地」），不查任何代码写法 ⇒ 改名/换写法都盖得住。
 #
-# ⚠️ **渐进收紧**：client_source 为空的条目**不报错**（否则一次性要补 22 条），
-#   只统计「待补齐」条数 ⇒ 逐轮补齐，补一条钉一条。
+# ⚠️ **v0.216.0 收紧**：client_source **不许再留空**。
+#   v0.180.0 时是「只统计待补齐条数」（因为当时一次性补不完）
+#   ⇒ v0.216.0 已把 36 条**逐条核过** ⇒ 空 = 没查 = 红。
+#
+# ⚠️ **v0.216.0 也把判据从「关键词」换成「受控形态」**：
+#   原来只要 client_source 里**含有**「客户端本地」或「本地兜底」就红
+#   ⇒ 但「**优先服务端 + 本地兜底**」也被误伤
+#   ⇒ v0.216.0 实测有三条正是这种情况（range_estimate / range_floor / maintenance：
+#   App 优先用服务端结论，服务端取不到才用本地兜底 —— ui/RangeModel.kt /
+#   ui/Maintenance.kt）⇒ 那**不是** v0.180.0 那类「总是自己算」的两份口径。
+#
+# ⇒ 现在 client_source 是**受控写法**（清单「_字段」栏里有说明）：
+#   ① 以「服务端 …」开头 ⇒ App 读服务端（可带兜底 ⇒ 必须写明兜底出处）；
+#   ② 以「客户端本地 …」开头 ⇒ App **总是**自己算 ⇒ 状态不许是 covered（v0.180.0 那条不变）；
+#   ③ 以「App 未读」开头 ⇒ App 根本不展示这条（「界面」栏必须写明「未在 App 展示」）。
+#   形态不合规 ⇒ 红（不许靠换措辞绕过去）；兜底形态还必须给出**真实存在**的 .kt 出处。
 TMP=$(mktemp)
 "$PY" - > "$TMP" <<'PYEOF'
-import json, pathlib, sys
+import json, pathlib, re, sys
 
 MAN = pathlib.Path('docs/app-conclusions.json')
+PKG = pathlib.Path('app-android/app/src/main/java/com/teslamate/app')
 if not MAN.exists():
     print('找不到 docs/app-conclusions.json')
     sys.exit(1)
@@ -2409,36 +2424,74 @@ except Exception as e:
     sys.exit(1)
 
 items = data.get('结论清单') or []
+if not items:
+    print('清单是空的 —— 那等于没查')
+    sys.exit(1)
+
+# App 源码里真实存在的 .kt（用来核对「兜底出处」不是编的）
+kt_names = set()
+if PKG.is_dir():
+    for p in PKG.rglob('*.kt'):
+        kt_names.add(p.name)
+else:
+    print('找不到 %s —— 这道闸门要跟着改' % PKG)
+    sys.exit(1)
+
+FORMS = ('服务端', '客户端本地', 'App 未读')
 problems = []
-todo = 0
+covered_n = 0
 for it in items:
-    src = (it.get('client_source') or '').strip()
+    cid = it.get('id') or '(无 id)'
     state = it.get('状态')
+    src = (it.get('client_source') or '').strip()
     if not src:
-        if state == 'covered':
-            todo += 1
+        problems.append('%s 的 client_source 是空的 ⇒ 「这个数实际从哪来」还没查' % cid)
         continue
-    # ⚠️ 核心判据：客户端本地算的 ⇒ 不许标 covered。
-    if ('客户端本地' in src or '本地兜底' in src) and state == 'covered':
+    if not src.startswith(FORMS):
         problems.append(
-            '%s 标成 covered，但 client_source 写着「客户端本地算」' % it.get('id')
-            + '（%s）⇒ 飞书取到的与 App 显示的不是同一份' % src)
+            '%s 的 client_source 不是受控写法（%r）'
+            ' ⇒ 必须以「服务端 …」/「客户端本地 …」/「App 未读 …」开头' % (cid, src))
+        continue
+    # ⚠️ 核心判据（v0.180.0 那条）：App **总是**自己算的 ⇒ 不许标 covered。
+    if src.startswith('客户端本地') and state == 'covered':
+        problems.append(
+            '%s 标成 covered，但 client_source 写着「客户端本地算」（%s）'
+            ' ⇒ 飞书取到的与 App 显示的不是同一份' % (cid, src))
+    if src.startswith('App 未读'):
+        ui = str(it.get('界面') or '')
+        if not any(k in ui for k in ('未在 App', '未展示', '不在 App')):
+            problems.append(
+                '%s 的 client_source 说「App 未读」，但「界面」栏写的是「%s」'
+                ' ⇒ 两栏自相矛盾' % (cid, ui))
+    if '兜底' in src:
+        files = re.findall(r'[A-Za-z0-9_./-]+\.kt', src)
+        if not files:
+            problems.append('%s 写了本地兜底，却没给出兜底出处（.kt 文件）⇒ 读者没法核对' % cid)
+        else:
+            for f in files:
+                if f.split('/')[-1] not in kt_names:
+                    problems.append('%s 的兜底出处 %s 在 App 源码里不存在 ⇒ 兜底声明是假的'
+                                    % (cid, f))
+    if state == 'covered':
+        covered_n += 1
     if state == 'gap':
         reason = it.get('理由')
         has_reason = bool(reason) if isinstance(reason, str) else bool(reason)
         if not has_reason:
-            problems.append('%s 是 gap ⇒ 必须写理由（不许默默漏）' % it.get('id'))
+            problems.append('%s 是 gap ⇒ 必须写理由（不许默默漏）' % cid)
 
 if problems:
-    print('清单里的 covered 名不副实 —— %d 处：' % len(problems))
+    print('清单的 client_source 有问题 —— %d 处：' % len(problems))
     for pr in problems:
         print('   ', pr)
-    print('   ⇒ 客户端自己算的结论，Hermes 取不到 ⇒ 状态必须是 gap（并写理由）')
+    print('   ⇒ client_source 必须写清「这个数实际从哪来」，且用受控写法；')
+    print('     客户端自己算的结论不许标 covered；有本地兜底的必须给出真实存在的出处')
     sys.exit(1)
 
-print('清单的 covered 名副其实（%d 条已核 client_source；%d 条 covered 待补 client_source）' % (len(items) - todo, todo))
+print('清单的 client_source 全部核过（%d 条，covered %d 条）：形态受控、'
+      '客户端本地算的不许标 covered、兜底出处都真实存在' % (len(items), covered_n))
 PYEOF
-if [ $? -eq 0 ]; then ok "清单的 covered 名副其实（客户端本地算的不许标 covered）"; else fail "清单里有假 covered（客户端本地算的却标 covered）"; cat "$TMP"; fi
+if [ $? -eq 0 ]; then ok "清单的 client_source 全部核过（客户端本地算的不许标 covered、兜底出处真实存在）"; else fail "清单的 client_source 有问题（留空 / 形态不合规 / 假 covered / 兜底出处不存在）"; cat "$TMP"; fi
 rm -f "$TMP"
 # ── 闸门 60：MCP 不许自己挑「满充点」（哪些点算数 = 口径）────────────────────
 #
@@ -2508,11 +2561,18 @@ rm -f "$TMP"
 #     「不在 App」/「App 未」），否则一律按「声称在 App 展示」处理；
 #   · 一条都不剩（全被声明成「未在 App 展示」）⇒ 报红（护栏不许是空壳）。
 #
+#   · **v0.216.0 加**：「服务端」栏的**首端点**必须是服务端真有的路由、**且 App 真调过**它
+#     （拿 api/main.go 的路由表 × Api.kt 的请求路径对账）—— v0.216.0 实测：`fault_codes`
+#     写 `/alerts`，而 App 读的是 `/status` 的 telemetry 块 ⇒ 端点名**真实存在**、
+#     App 却**根本不调**它 ⇒ 端点判据能抓住这一类。
+#
 # ⚠️ 这道闸门**管不到**的（写清楚，别当它万能）：
 #   ① 「服务端」栏写了**真实存在但用错**的字段（v0.215.0 实测：sentry_state 条目写成
 #      `/status fleet_state`）—— 字段真实、App 也读得到 ⇒ 只能靠人读；
 #   ② 「界面」栏写了**没渲染它**的页面 —— 页面与源文件的对应关系不是机械判据
-#      （组件文件与常驻文案都在 ui/ 下）⇒ 也只能靠人读。
+#      （组件文件与常驻文案都在 ui/ 下）⇒ 也只能靠人读；
+#   ③ 首端点换成 App **调过**的另一个端点（例：odometer 改成 /battery）——
+#      端点判据只验「App 调过它」，**验不了**「这条结论真的从它取」⇒ 只能靠人读。
 TMP=$(mktemp)
 "$PY" scripts/check_conclusions_app_refs.py > "$TMP"
 if [ $? -eq 0 ]; then ok "清单声称在 App 展示的结论，App 源码都读得到（不许写不存在的界面）"; else fail "清单里有 App 上根本不存在的结论（界面栏说谎）"; cat "$TMP"; fi

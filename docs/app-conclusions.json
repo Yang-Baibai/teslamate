@@ -5,8 +5,8 @@
     "id": "稳定标识（不要改）",
     "结论": "App 界面上用户能看到的那个数 / 判断",
     "界面": "在哪个页面",
-    "服务端": "服务端的判定来源（端点或字段）；null = 客户端本地算。⚠️ v0.215.0：只写 App 真的读了的那几个标识符（Hermes 闸门 35 逐个机检 —— 写进来的每一个都必须能在 App 源码里找到）",
-    "client_source": "**客户端这个数实际从哪来**（v0.180.0 新增，Hermes 闸门 34 机检）：写「服务端 <端点>」⇒ App 读服务端；写「客户端本地（<文件>）」⇒ App 自己在客户端算 ⇒ **不许标 covered**；写「服务端 <端点> ＋ 客户端本地兜底」⇒ 两份都有 ⇒ 标 gap 或 local-only，不许标 covered。留空 = 还没查（不报错，只统计待补齐条数 ⇒ 逐轮补齐）",
+    "服务端": "服务端的判定来源（端点或字段）；null = 客户端本地算。⚠️ v0.215.0：只写 App 真的读了的那几个标识符（Hermes 闸门 35 逐个机检 —— 写进来的每一个都必须能在 App 源码里找到）。⚠️ v0.216.0：**第一个标识符是端点**，它必须是服务端真有的路由、且 App 真调过（闸门 35 拿 api/main.go 的路由表 × Api.kt 的请求路径对账）",
+    "client_source": "**客户端这个数实际从哪来**（v0.180.0 新增，v0.216.0 收紧，Hermes 闸门 34 机检）：**必须非空**且用**受控写法** —— ① 以「服务端 <端点>」开头 ⇒ App 读服务端（可带本地兜底 ⇒ 必须写出兜底出处，且那个 .kt 必须真实存在）；② 以「客户端本地（<文件>）」开头 ⇒ App **总是**自己在客户端算 ⇒ **不许标 covered**（v0.180.0 那条）；③ 以「App 未读」开头 ⇒ App 根本不展示这条（「界面」栏必须写明「未在 App 展示」）。⚠️ v0.216.0 起「留空」＝**红**（不再只统计）；「优先服务端 ＋ 本地兜底」**可以**是 covered（它不是 v0.180.0 那类两份口径），但兜底与服务端是不是同一套规则要在「理由」里写明（ADR #125）",
     "mcp": "能取到它的 MCP 工具名（数组）；空 = 取不到",
     "状态": "covered（Hermes 能取） / gap（该取但取不到 ⇒ 欠账） / local-only（本来就只该在本地）",
     "理由": "状态为 gap / local-only 时必填：为什么"
@@ -31,7 +31,12 @@
       "mcp": [
         "teslamate_range_estimate"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /range_estimate（服务端取不到时用本地模型兜底：ui/RangeModel.kt 的 rangeFactsFromLocal，同一套规则）",
+      "理由": [
+        "⚠️ **v0.216.0 补记（原来只写了「服务端」，漏了兜底）**：App 有一条**本地兜底** —— `resolveRangeFacts`（ui/RangeModel.kt）在服务端结论缺失时改用 `rangeFactsFromLocal` 本地模型算一份（服务器挂掉时不退化成乐观标称）。",
+        "⇒ 兜底与服务端**同一套规则**（分档边界 / 样本过滤 / 温度修正 / 保底 / 残差 P90 由 Hermes 闸门 6 / 7 逐条钉住）⇒ 正常路径飞书与 App 必然同一个数 ⇒ 状态仍是 covered。"
+      ]
     },
     {
       "id": "range_floor",
@@ -41,7 +46,11 @@
       "mcp": [
         "teslamate_range_estimate"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /range_estimate floor_range_km（服务端取不到时用本地模型兜底：ui/RangeModel.kt 的 rangeFactsFromLocal，同一套规则）",
+      "理由": [
+        "⚠️ **v0.216.0 补记（原来只写了「服务端」，漏了兜底）**：「留 20% 保底还能开多少公里」与 range_estimate 同一条路（`resolveRangeFacts`）⇒ 服务端缺失时也走本地兜底（ui/RangeModel.kt 的 rangeFactsFromLocal），规则与服务端一致。"
+      ]
     },
     {
       "id": "odometer",
@@ -51,7 +60,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status odometer_km / odometer_note（限定语也由服务端给，App 不自己拼）"
     },
     {
       "id": "lock_state",
@@ -83,7 +93,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status tpms_* / tpms_alert（阈值判定只在服务端，App 只排版）"
     },
     {
       "id": "temp_inside",
@@ -93,7 +104,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status inside_temp / inside_temp_last（App 不自己算温度）"
     },
     {
       "id": "temp_outside",
@@ -103,7 +115,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status outside_temp / outside_temp_last（数只从服务端来；读不到时只印本地兜底文案 TempCaveatCopy.kt，不给数）"
     },
     {
       "id": "location",
@@ -113,7 +126,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status location（App 只显示服务端给的城市与地址）"
     },
     {
       "id": "sentry_state",
@@ -138,7 +152,8 @@
       "mcp": [
         "teslamate_status"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status low_battery*（阈值判定只在服务端，App 只读结论）"
     },
     {
       "id": "weather_risk",
@@ -159,11 +174,16 @@
       "id": "fault_codes",
       "结论": "当前故障码（＋官方口径的处置建议）",
       "界面": "车况页",
-      "服务端": "/alerts",
+      "服务端": "/status telemetry（active_alerts / alerts / hint）",
       "mcp": [
         "teslamate_alerts"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status telemetry（active_alerts / alerts / hint）",
+      "理由": [
+        "⚠️ **v0.216.0 订正（取数路径写错了）**：原来「服务端」写 `/alerts` —— **App 根本不调那个端点**：车况页的故障码卡读的是 `/status` 里的 `telemetry` 块（App 的 `CarStatus.telemetry`）。",
+        "⇒ 服务端两个入口是**同一份事实**（api/telemetry.go 的 `loadTelemetryAlerts` 被两处共用，handlers.go 的注释也写明「不会出现告警页说 3 条、车况页说 1 条」），但 **App 的取数路径是 /status** ⇒ 「服务端」栏改成 /status telemetry。"
+      ]
     },
     {
       "id": "battery_health",
@@ -299,7 +319,8 @@
       "mcp": [
         "teslamate_charge_outcome"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /status charge_outcome（App 只渲染；worthShowing 只决定要不要显示）"
     },
     {
       "id": "charge_measured_80",
@@ -341,7 +362,8 @@
       "mcp": [
         "teslamate_driving_profile"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /driving_profile（App 只显示服务端算好的平顺分）"
     },
     {
       "id": "energy_profile",
@@ -351,7 +373,8 @@
       "mcp": [
         "teslamate_energy_profile"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /energy_profile（App 只画服务端的能耗-车速曲线）"
     },
     {
       "id": "climb_model",
@@ -361,7 +384,8 @@
       "mcp": [
         "teslamate_climb_model"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /climb_model（App 只显示服务端的爬升模型与可信度）"
     },
     {
       "id": "maintenance",
@@ -371,7 +395,12 @@
       "mcp": [
         "teslamate_maintenance"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /maintenance（服务端取不到时用本地基准兜底：ui/Maintenance.kt 的 maintenanceReminders，本地基准与服务端不同源）",
+      "理由": [
+        "⚠️ **v0.216.0 补记（原来只写了「服务端」，漏了兜底）**：服务端结论取不到时，App 用**本地基准**兜底（ui/Maintenance.kt 的 `maintenanceReminders`：本地基准 ＋ 车端里程表）⇒ 与服务端的基准**不同源** ⇒ 服务器不可用时两边的数可能不同（那时 Hermes 也取不到）。",
+        "⇒ 正常路径永远以服务端为准（ui/Maintenance.kt 的 `resolveMaintenanceItems`）⇒ 状态仍是 covered；**这是本轮唯一一条「兜底与服务端不同源」的结论** ⇒ 记在这里，别以后误以为它与 range 那两条同性质。"
+      ]
     },
     {
       "id": "cost",
@@ -381,7 +410,8 @@
       "mcp": [
         "teslamate_cost"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /cost_summary（App 只显示服务端的费用汇总）"
     },
     {
       "id": "stay_points",
@@ -391,7 +421,8 @@
       "mcp": [
         "teslamate_stay_points"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /stay_points（App 只显示服务端的常驻点统计）"
     },
     {
       "id": "record_timeline",
@@ -402,7 +433,8 @@
         "teslamate_drives",
         "teslamate_charges"
       ],
-      "状态": "covered"
+      "状态": "covered",
+      "client_source": "服务端 /drives / /charges（行程与充电记录都从服务端取）"
     },
     {
       "id": "consumption_model",

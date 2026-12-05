@@ -10,6 +10,11 @@
   ui      —— 把 weather_risk 的「界面」改回「车况页」（复现 v0.215.0 修掉的那个谎）
   phantom —— 往清单里**加一条新**的假条目，字段名用 camelCase 形态
   form    —— 把 sentry_state 的「服务端」换成一个 App 读不到的字段名
+
+⚠️ **v0.216.0 实测出来的边界（闸门管不到，只能靠人读）**：
+   把某条的**首端点**改成「App 确实调过、但不是为这条结论」的另一个端点
+   （例：odometer 的首端点改成 /battery）⇒ 闸门**不会**红
+   ⇒ 端点判据只验「App 调过这个端点」，**验不了**「这条结论真的从它取」。
 """
 import json
 import os
@@ -49,6 +54,24 @@ elif MODE == 'phantom':
     })
     print('probe phantom: 已加一条 App 里不存在的假条目（字段名用 camelCase 形态）')
 
+elif MODE == 'endpoint':
+    hit = find('fault_codes')
+    if hit is None:
+        print('probe: 清单里没有 fault_codes，探针 endpoint 失效')
+        raise SystemExit(1)
+    hit['服务端'] = '/alerts'
+    print('probe endpoint: fault_codes 的服务端端点已改回 /alerts（App 根本不调它）')
+
+elif MODE == 'nosuchep':
+    hit = find('odometer')
+    if hit is None:
+        print('probe: 清单里没有 odometer，探针 nosuchep 失效')
+        raise SystemExit(1)
+    # ⚠️ 首端点服务端**压根没有**，后面的字段 token 还在
+    #   ⇒ 专治「只看后面 token 就放行」的写法
+    hit['服务端'] = '/nosuchendpoint odometer_km / odometer_note'
+    print('probe nosuchep: odometer 的首端点已改成服务端不存在的 /nosuchendpoint')
+
 elif MODE == 'form':
     hit = find('sentry_state')
     if hit is None:
@@ -56,6 +79,39 @@ elif MODE == 'form':
         raise SystemExit(1)
     hit['服务端'] = '/status sentry_mode_raw'
     print('probe form: sentry_state 的服务端已换成 App 读不到的字段名')
+
+elif MODE == 'blank':
+    hit = find('odometer')
+    if hit is None:
+        print('probe: 清单里没有 odometer，探针 blank 失效')
+        raise SystemExit(1)
+    hit['client_source'] = ''
+    print('probe blank: odometer 的 client_source 已清空（v0.216.0 起不许留空）')
+
+elif MODE == 'local':
+    hit = find('battery_level')
+    if hit is None:
+        print('probe: 清单里没有 battery_level，探针 local 失效')
+        raise SystemExit(1)
+    # ⚠️ v0.180.0 那条：App 总是自己算 ⇒ 不许标 covered
+    hit['client_source'] = '客户端本地（ui/ConsumptionModel.kt）'
+    print('probe local: battery_level 的 client_source 已改成「客户端本地」（但状态仍是 covered）')
+
+elif MODE == 'nofallback':
+    hit = find('range_estimate')
+    if hit is None:
+        print('probe: 清单里没有 range_estimate，探针 nofallback 失效')
+        raise SystemExit(1)
+    hit['client_source'] = '服务端 /range_estimate（取不到时用本地模型兜底）'
+    print('probe nofallback: range_estimate 写了兜底却没给出处（没有 .kt 文件）')
+
+elif MODE == 'badfile':
+    hit = find('maintenance')
+    if hit is None:
+        print('probe: 清单里没有 maintenance，探针 badfile 失效')
+        raise SystemExit(1)
+    hit['client_source'] = '服务端 /maintenance（取不到时用本地基准兜底：ui/NotThere.kt 的 maintenanceReminders）'
+    print('probe badfile: maintenance 的兜底出处指向一个不存在的文件')
 
 else:
     print('未知 PROBE_MODE: %s' % MODE)

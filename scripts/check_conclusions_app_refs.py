@@ -33,10 +33,41 @@ APP = pathlib.Path('app-android/app/src/main')
 TOK = re.compile(r'[A-Za-z][A-Za-z0-9_]{3,}')
 NOT_ON_APP = ('未在 App', '未展示', '不在 App', 'App 未')
 MIN_APP_CHARS = 100000
+MAIN = pathlib.Path('api/main.go')
+API_KT = pathlib.Path('app-android/app/src/main/java/com/teslamate/app/Api.kt')
 
 
 def norm(s):
     return re.sub(r'[^a-z0-9]', '', s.lower())
+
+
+def server_endpoints():
+    """服务端**真的有的**端点名（从 api/main.go 的路由表读，不靠猜）。"""
+    out = set()
+    if not MAIN.exists():
+        return out
+    txt = MAIN.read_text(encoding='utf-8', errors='replace')
+    for m in re.finditer(r'mux\.HandleFunc\("[A-Z]+\s+([^"]+)"', txt):
+        # ⚠️ 路径里的参数名**不止一种**：`{id}` 与 `{car_id}` 都有人写
+        #   （main.go 里 /driving_profile / /energy_profile / /climb_model / /stay_points
+        #    用的是 {car_id}）⇒ 只认 {id} 会漏掉四个真端点（v0.216.0 实测踩到）。
+        mm = re.search(r'/cars/\{[^}]+\}/([A-Za-z0-9_]+)', m.group(1))
+        if mm:
+            out.add(mm.group(1))
+    return out
+
+
+def app_called_endpoints():
+    """App **真的调过**的端点名（从 Api.kt 里引号里的请求路径读）。"""
+    out = set()
+    if not API_KT.exists():
+        return out
+    txt = API_KT.read_text(encoding='utf-8', errors='replace')
+    for m in re.finditer(r'"(/api/v1/cars/[^"?]+)', txt):
+        mm = re.search(r'/cars/[^/]+/([A-Za-z0-9_]+)', m.group(1))
+        if mm:
+            out.add(mm.group(1))
+    return out
 
 
 def main():
@@ -64,6 +95,21 @@ def main():
         return 1
     appn = norm(app)
 
+    # ⚠️ **端点一致性**（v0.216.0）：清单「服务端」栏的**第一个端点**，
+    #   服务端**真的要有**（从 api/main.go 的路由表读），
+    #   而且 App **真的调过**它（从 Api.kt 里引号里的请求路径读）。
+    # ⇒ 这一条能抓住「端点名写对了但 App 根本不调」的假声明
+    #   （v0.216.0 实测：fault_codes 写 `/alerts`，而 App 读的是 `/status` 的 telemetry 块）。
+    # ⚠️ **管不到的边界（v0.216.0 实测）**：只能验「App 调过这个端点」，
+    #   **验不了**「这条结论真的从它取」—— 把首端点改成 App 调过的**另一个**端点
+    #   （例：odometer 改成 /battery）⇒ 闸门**不会**红 ⇒ 只能靠人读。
+    routes = server_endpoints()
+    called = app_called_endpoints()
+    if not routes or not called:
+        print('端点表读不出来（服务端路由 %d 个 / App 调用 %d 个）—— 判据本身坏了'
+              % (len(routes), len(called)))
+        return 1
+
     problems = []
     checked = 0
     exempt = []
@@ -86,6 +132,20 @@ def main():
         if missing:
             problems.append('%s 声称在「%s」展示，但 App 源码里读不到：%s（服务端栏写的是 %r）'
                             % (cid, ui, '、'.join(missing), src))
+        # 端点一致性：**按位置**取「服务端」栏**开头**的那个端点（清单的书写约定）。
+        # ⚠️ v0.216.0 第一版写成了 `sorted(...)[0]` ⇒ 那是**字母序**不是位置序
+        #   ⇒ 多数条目落到字段名上（如 odometer_km）⇒ 判据**静默跳过**（假绿）。
+        m_ep = re.match(r'\s*/([A-Za-z0-9_]+)', str(src))
+        if not m_ep:
+            problems.append('%s 的「服务端」栏没有以 /端点 开头（%r）⇒ 写法不合规' % (cid, src))
+        else:
+            ep = m_ep.group(1)
+            if ep not in routes:
+                problems.append('%s 的「服务端」栏开头写的端点 /%s 在服务端**不存在**'
+                                '（api/main.go 的路由表里没有它）' % (cid, ep))
+            elif ep not in called:
+                problems.append('%s 的服务端端点 /%s 服务端有、但 App **根本没调过**它'
+                                '（App 调过的端点里没有它 ⇒ 清单写错了取数路径）' % (cid, ep))
 
     if checked == 0:
         print('清单里没有一条声称在 App 展示 ⇒ 这道闸门成了空壳（判据被绕过去了）')
