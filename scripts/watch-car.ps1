@@ -902,8 +902,13 @@ Save-State @{
 
 $unlockedM = 0; if ($null -ne $unlockedMinutes) { $unlockedM = [math]::Round([double]$unlockedMinutes, 1) }
 $windowM = 0;    if ($null -ne $windowMinutes)    { $windowM = [math]::Round([double]$windowMinutes, 1) }
+# ⚠️ **v0.217.0**：锁车 / 车窗的值**可能是旧值**（车睡着 ⇒ Fleet 拉不到 ⇒ 缓存冻结
+#    ⇒ 服务端把它标 stale）⇒ 日志里要标出来
+#    ⇒ 否则「未锁=False(持续0分钟)」会被读成「车锁好了」—— 其实是**不知道**。
+$lockedTag = if ($lockedStale) { '[旧值]' } else { '' }
+$windowTag = if ($windowsStale) { '[旧值]' } else { '' }
 $mark = (($alerted.Keys | Sort-Object) -join ',')
 # ⚠️ 这里**必须**用 ${}：PowerShell 的变量名可以含中文，
 #    写成 "$unlockedM分钟" 会被解析成变量 `$unlockedM分钟`（不存在）⇒ 直接报错。
 #    同款陷阱在 Kotlin 模板里也咬过两次（"$s.stopCount"）。
-Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟) 车窗=$windowTimeout(持续${windowM}分钟) 故障码=$($activeCodes.Count) 遥测接入=$telEver 已告知=[$mark]"
+Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟)$lockedTag 车窗=$windowTimeout(持续${windowM}分钟)$windowTag 故障码=$($activeCodes.Count) 遥测接入=$telEver 已告知=[$mark]"
