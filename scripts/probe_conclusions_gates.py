@@ -1,20 +1,30 @@
 # -*- coding: utf-8 -*-
-"""负向探针：把「结论清单」改坏 ⇒ Hermes 闸门 35 必须精确报红。
+"""负向探针：把「结论清单」改坏 ⇒ Hermes 闸门 34 / 35 必须精确报红。
 
 ⚠️ 在**隔离副本**里跑（共享工作树不受影响）：
-   PROBE_MODE=ui      bash scripts/probe-run.sh hermes-gates.sh scripts/probe_conclusions_gates.py
-   PROBE_MODE=phantom bash scripts/probe-run.sh hermes-gates.sh scripts/probe_conclusions_gates.py
-   PROBE_MODE=form    bash scripts/probe-run.sh hermes-gates.sh scripts/probe_conclusions_gates.py
+   PROBE_MODE=<模式> bash scripts/probe-run.sh hermes-gates.sh scripts/probe_conclusions_gates.py
 
-三种形态各咬一次（判据不依赖写法 ⇒ 三种写法都必须报红）：
-  ui      —— 把 weather_risk 的「界面」改回「车况页」（复现 v0.215.0 修掉的那个谎）
-  phantom —— 往清单里**加一条新**的假条目，字段名用 camelCase 形态
-  form    —— 把 sentry_state 的「服务端」换成一个 App 读不到的字段名
+**九种形态各咬一次**（v0.216.0；判据不依赖写法 ⇒ 每种写法都必须报红）：
+
+  闸门 35（清单 ↔ App 源码的引用对账）：
+  ui       —— 把 weather_risk 的「界面」改回「车况页」（复现 v0.215.0 修掉的那个谎）
+               ⇒ 连带触发闸门 34 的两栏自相矛盾（client_source 说「App 未读」）
+  phantom  —— 往清单里**加一条新**的假条目，字段名用 camelCase 形态
+  form     —— 把 sentry_state 的「服务端」换成一个 App 读不到的字段名
+  endpoint —— 把 fault_codes 的首端点改回 /alerts（服务端有、但 App 根本不调它）
+  nosuchep —— 把 odometer 的首端点改成服务端**不存在**的 /nosuchendpoint
+
+  闸门 34（client_source 的形态与出处）：
+  blank     —— 清空一条 client_source（v0.216.0 起不许留空）
+  local     —— 把 client_source 改成「客户端本地…」但状态仍是 covered（v0.180.0 那条）
+  nofallback —— 写了本地兜底却没给出处（没有 .kt 文件）
+  badfile   —— 兜底出处指向一个不存在的文件
 
 ⚠️ **v0.216.0 实测出来的边界（闸门管不到，只能靠人读）**：
    把某条的**首端点**改成「App 确实调过、但不是为这条结论」的另一个端点
    （例：odometer 的首端点改成 /battery）⇒ 闸门**不会**红
    ⇒ 端点判据只验「App 调过这个端点」，**验不了**「这条结论真的从它取」。
+   ⇒ 正因为抓不住，这一形态**故意没有探针** —— 别把它当成漏网。
 """
 import json
 import os
