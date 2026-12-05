@@ -489,26 +489,88 @@ func sameOpenSet(a, b []string) bool {
 	return true
 }
 
+// pollFreshWindow 轮询缓存「多久没更新就算旧」（**兜底**阈值）。
+//
+// ⚠️ **v0.217.0 新增**：轮询侧的持续状态（锁车 / 车窗 / 车门 / 哨兵）原来**永远不算旧**
+// ⇒ 车睡着 ⇒ Fleet 拉不到 ⇒ 缓存**冻结** ⇒ 服务端把睡着前的最后已知值当现状。
+//
+// 取 **5 个轮询周期**（轮询间隔 2 分钟 ⇒ 10 分钟）：正常轮询每 [teslaPollInterval]
+// 刷新一次 ⇒ 缓存最多也就 2 分钟旧；连续 5 个周期没成功 ⇒ 我们确实很久没拿到新值了。
+//
+// ⚠️ 之所以**跟着轮询周期走**而不是写死 10 分钟：轮询节奏变了，窗口要跟着变，
+// 否则「调快轮询 ⇒ 窗口没变 ⇒ 白白更严」或「调慢轮询 ⇒ 窗口不够 ⇒ 误判旧」。
+const pollFreshWindow = 5 * teslaPollInterval
+
+// pollContinuousStateStale 轮询侧的持续状态（锁车 / 车窗 / 车门 / 哨兵）
+// 是不是「拉不到之前的最后已知值」。
+//
+// ⚠️ **v0.217.0 新增**：轮询侧这四个结论**都来自同一份** Fleet 轮询缓存
+// ⇒ 它们的旧不旧**是同一件事** ⇒ 一处判据，四处用（服务端唯一一份）。
+//
+// 判据 = **我们现在还看不看得到这台车** —— 用**轮询自己**的状态，不看别的系统的状态：
+//
+//	asleep / unauthorized / unreachable ⇒ 拉不到 ⇒ 缓存冻结在最后一次成功那一刻 ⇒ 旧；
+//	ok（拉到了）⇒ 缓存是新的 —— 再兜一层「多久没更新」（[pollFreshWindow]）。
+//
+// ⚠️ **为什么不用 TeslaMate 的 `states.state`**（2026-12-05 傍晚实测，两个方向都踩过）：
+//
+//	17:41–17:51 我们**轮询成功**（fleet=ok）而 TeslaMate 说 offline
+//	⇒ 只看 states.state 会把**刚拉到的值**说成旧值（假旧）；
+//	17:31–17:36 反过来：我们拉不到（车在打盹）而 states 说 online
+//	⇒ 只看缓存年龄会漏（车在打盹时缓存确实冻结了）。
+//
+//	⇒ 用**我们自己拉的结果**：成功就是成功，拉不到就是拉不到。
+func pollContinuousStateStale(fleetState string, lastOK *time.Time, now time.Time) bool {
+	switch fleetState {
+	case FleetStateAsleep, FleetStateUnauthorized, FleetStateUnreachable:
+		// 拉不到 ⇒ 缓存冻结 ⇒ 这个值是「拉不到之前的最后已知值」。
+		return true
+	}
+	// 兜底：状态说没问题，但缓存很久没动（或压根不知道它什么时候动过）。
+	if lastOK == nil {
+		return true
+	}
+	return now.Sub(*lastOK) > pollFreshWindow
+}
+
 // continuousStateStale **持续状态**（锁车 / 车窗 / 车门 / 哨兵）的「是不是旧值」。
 //
-// ⚠️ **v0.194.0**：这一族统一用这一条规矩（锁车是 v0.193.0 先做的，车窗是本轮补的）。
+// ⚠️ **v0.217.0 订正（v0.194.0 那条被实测证伪）**：
 //
-// 三步：
+// ❌ **v0.194.0 原文的判据**是三步：
 //  1. 没有来源 ⇒ **不知道**（不是「旧值」）；
 //  2. 通用判据（时刻可不可信）说 stale ⇒ 是；
 //  3. 来源是**遥测** ＋ 车**离线** ⇒ 是
 //     ——「**时刻可信**」≠「**值是新的**」：车离线时遥测给的是断线前的最后已知值
 //     ⇒ 用户后来锁了车 / 关了窗，我们还拿着旧值当事实（用户反馈 #226 的根因之二）。
 //
-// ⚠ 轮询侧的值**不算**旧：它不是 broker 重发的 retained ⇒ 它就是上次成功拉取的值。
-func continuousStateStale(source string, freshnessStale bool, carOnline bool) bool {
-	if source == "" || source == "unknown" {
-		return false
+// ❌ 而它最后那句「**轮询侧的值不算旧**：它不是 broker 重发的 retained
+// ⇒ 它就是上次成功拉取的值」—— **这句被 2026-12-05 夜里的实测证伪**：
+//
+//	「它就是上次成功拉取的值」**恰恰是它旧的原因** ——
+//	车睡着 ⇒ Fleet 拉不到 ⇒ 缓存**冻结**在睡着那一刻 ⇒ 服务端把 8.6 小时前的
+//	快照当现状（App 说「未上锁」；推送侧把「未锁」计到 515 分钟，
+//	还推了一条「已解锁超过 30 分钟」—— 与用户反馈 #226 **同一类**假告警）。
+//
+// ⇒ 现在**按来源各自判**：每个来源用它**自己那份**新鲜度信号。
+//
+//	telemetry → 它自己的两个信号：值本身陈旧（retained）＋ 车现在在线与否；
+//	poll      → 轮询侧的两个信号：我们现在还看不看得到这台车 ＋ 轮询缓存多久没更新
+//	            （见 [pollContinuousStateStale]）。
+//
+// ⚠️ **「stale 跟着被选中的那个来源走」**（[pickNewerLocked] 一直这么写）：
+// 原来 `freshnessStale`（**落选**来源的原始陈旧度）会盖到胜出来源上
+// ⇒ 遥测是 retained、但轮询更新时，会把**新鲜的轮询值**说成旧值。
+// 现在按来源分流 ⇒ 自动对齐。
+func continuousStateStale(source string, telStale bool, carOnline bool, pollStale bool) bool {
+	switch source {
+	case "telemetry":
+		return telStale || !carOnline
+	case "poll":
+		return pollStale
 	}
-	if freshnessStale {
-		return true
-	}
-	return source == "telemetry" && !carOnline
+	// 没有来源 / 来源未知 ⇒ **不知道**（不是「旧值」）。
+	return false
 }
 
 // pickNewerDoors 在「轮询」与「遥测」两份车门结论里挑一份。

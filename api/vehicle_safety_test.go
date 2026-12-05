@@ -372,3 +372,47 @@ func TestCarVersionFromRaw(t *testing.T) {
 		t.Errorf("没有原始数据 ⇒ 期望空串，得到 %q", got)
 	}
 }
+
+// --------------------------------------------------------------------------
+// 轮询侧的持续状态 stale —— v0.217.0
+// --------------------------------------------------------------------------
+
+// TestPollContinuousStateStale 轮询侧「旧值」判据。
+//
+// ⚠️ 这条判据守着**一次真实的假告警**：
+// 2026-12-05 21:23 车睡着 ⇒ Fleet 拉不到 ⇒ 缓存冻结在 21:23
+// ⇒ 服务端却把 8.6 小时前的「未锁」当现状 ⇒ App 显示「未上锁」，
+// 推送侧把「未锁」计到 515 分钟，还推了一条「已解锁超过 30 分钟」
+// （与用户反馈 #226「车已上锁却收到未锁告警」**同一类**）。
+//
+// ⚠️ 判据用**轮询自己**的状态，不用 TeslaMate 的 states.state：
+// 实测 2026-12-05 17:41–17:51 我们**拉成功了**而 states 说 offline
+// ⇒ 只看 states 会把刚拉到的值说成旧值；反过来 17:31–17:36 我们拉不到
+// （车在打盹）而 states 说 online ⇒ 只看缓存年龄会漏。
+func TestPollContinuousStateStale(t *testing.T) {
+	now := time.Date(2026, 12, 6, 6, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time {
+		t := now.Add(-d)
+		return &t
+	}
+	cases := []struct {
+		name       string
+		fleetState string
+		lastOK     *time.Time
+		wantStale  bool
+	}{
+		{"车睡着 ⇒ 拉不到 ⇒ 旧值", FleetStateAsleep, ago(2 * time.Minute), true},
+		{"授权失效 ⇒ 拉不到 ⇒ 旧值", FleetStateUnauthorized, ago(2 * time.Minute), true},
+		{"云端故障 ⇒ 拉不到 ⇒ 旧值", FleetStateUnreachable, ago(2 * time.Minute), true},
+		{"拉到过（哪怕车刚睡）⇒ 新值", FleetStateOK, ago(2 * time.Minute), false},
+		{"拉到过但很久没更新 ⇒ 旧值", FleetStateOK, ago(11 * time.Minute), true},
+		{"刚好在窗口边界上 ⇒ 新值（严格大于才算旧）", FleetStateOK, ago(pollFreshWindow), false},
+		{"不知道什么时候拉到的 ⇒ 旧值", FleetStateOK, nil, true},
+	}
+	for _, c := range cases {
+		got := pollContinuousStateStale(c.fleetState, c.lastOK, now)
+		if got != c.wantStale {
+			t.Errorf("[%s] stale 应为 %v，实际 %v", c.name, c.wantStale, got)
+		}
+	}
+}

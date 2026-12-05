@@ -84,24 +84,32 @@ func TestPickNewerLockedSameSemanticsTakesNewer(t *testing.T) {
 // ⚠️ 「**时刻可信**」≠「**值是新的**」——
 // 车离线时遥测给的是断线前的最后已知值 ⇒ 拿它当「现在没锁 / 现在窗开着」的事实
 // ⇒ 推送侧会推出**假告警**（实测：车已锁好，却收到「已解锁超过 30 分钟」）。
+//
+// ⚠️ **v0.217.0 订正**：v0.194.0 的用例里有一行
+// 「**轮询 + 车离线 ⇒ 不是旧值**（它不是 retained）」—— **这行被 2026-12-05 实测证伪**：
+// 「它就是上次成功拉取的值」**恰恰是它旧的原因**（车睡着 ⇒ 拉不到 ⇒ 缓存冻结）。
+// ⇒ 现在**按来源各自判**：遥测用它自己的陈旧度，轮询用「我们现在还看不看得到这台车」。
 func TestContinuousStateStale(t *testing.T) {
 	cases := []struct {
 		name      string
 		source    string
-		freshness bool
+		telStale  bool
 		carOnline bool
+		pollStale bool
 		wantStale bool
 	}{
-		{"遥测 + 车离线 ⇒ 旧值", "telemetry", false, false, true},
-		{"遥测 + 车在线 ⇒ 新值", "telemetry", false, true, false},
-		{"轮询 + 车离线 ⇒ 不是旧值（它不是 retained）", "poll", false, false, false},
-		{"轮询 + 车在线 ⇒ 新值", "poll", false, true, false},
-		{"通用判据说 stale ⇒ 旧值", "telemetry", true, true, true},
-		{"没有来源 ⇒ 不知道（不是旧值）", "", false, false, false},
-		{"来源未知 ⇒ 不知道", "unknown", false, false, false},
+		{"遥测 + 车离线 ⇒ 旧值", "telemetry", false, false, false, true},
+		{"遥测 + 车在线 ⇒ 新值", "telemetry", false, true, false, false},
+		{"遥测 + 值本身陈旧（retained）⇒ 旧值", "telemetry", true, true, false, true},
+		{"轮询 + 我们拉不到了 ⇒ 旧值（v0.194.0 原文说「不是旧值」，已被实测证伪）", "poll", false, false, true, true},
+		{"轮询 + 拉到了 ⇒ 新值", "poll", false, false, false, false},
+		{"轮询胜出时，遥测的陈旧度不许盖到它头上", "poll", true, false, false, false},
+		{"遥测胜出时，轮询侧的旧不旧不许盖到它头上", "telemetry", false, true, true, false},
+		{"没有来源 ⇒ 不知道（不是旧值）", "", false, false, false, false},
+		{"来源未知 ⇒ 不知道", "unknown", false, false, false, false},
 	}
 	for _, c := range cases {
-		got := continuousStateStale(c.source, c.freshness, c.carOnline)
+		got := continuousStateStale(c.source, c.telStale, c.carOnline, c.pollStale)
 		if got != c.wantStale {
 			t.Errorf("[%s] stale 应为 %v，实际 %v", c.name, c.wantStale, got)
 		}

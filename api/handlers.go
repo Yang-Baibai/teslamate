@@ -329,6 +329,16 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// ⚠️ v0.22.0：Fleet 实时状态四态（disabled / asleep / unauthorized / unreachable / ok）。
 	s.FleetState = teslaFleetState()
 
+	// ⚠️ **v0.217.0**：**轮询侧**的持续状态（锁车 / 车窗 / 车门 / 哨兵）
+	// 是不是「拉不到之前的最后已知值」—— 一处判，四处用（服务端唯一一份）。
+	//
+	// 以前这一族只有遥测侧判旧，轮询侧**永远不算旧**
+	// ⇒ 车睡着 ⇒ Fleet 拉不到 ⇒ 缓存冻结 ⇒ 服务端把睡着前的最后已知值当现状
+	// （实测 2026-12-05：车 21:23 睡着 ⇒ 缓存冻结在 21:23 ⇒ 次日 06:00 仍说「未上锁」，
+	//  推送侧还把「未锁」计到 515 分钟并推了一条「已解锁超过 30 分钟」——
+	//  与用户反馈 #226「车已上锁却收到未锁告警」**同一类**假告警）。
+	pollStale := pollContinuousStateStale(s.FleetState, s.FleetLastOK, time.Now())
+
 	// ⚠️ v0.21.0：**车端里程表**（Fleet API 的 vehicle_state.odometer）。
 	// 与 `s.Odometer`（TeslaMate 那份）不同：
 	// 车端那个数是车辆自己记的，保养基准应该对齐它。
@@ -432,7 +442,9 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Locked, s.LockedAt, s.LockedSource =
 		pickNewerLocked(s.Locked, s.LockedAt, telBool, telAt)
-	s.LockedStale = continuousStateStale(s.LockedSource, telStale, carOnline)
+	// ⚠️ **v0.217.0**：stale **跟着被选中的那个来源走**（遥测用它自己的陈旧度，
+	// 轮询用「我们现在还看不看得到这台车」）—— 判据在 continuousStateStale 一处。
+	s.LockedStale = continuousStateStale(s.LockedSource, telStale, carOnline, pollStale)
 
 	// ⚠️ **v0.77.0：开着哪几扇窗**。
 	//
@@ -463,7 +475,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// ⚠️ **v0.194.0**：车窗结论是不是「车断线前的最后已知值」
 	// ⇒ 推送脚本读到它就不给「车窗未关」计时（读不到 ≠ 开着）。
 	s.OpenWindowsStale = continuousStateStale(
-		s.OpenWindowsSource, telSafety.WindowsStale, carOnline)
+		s.OpenWindowsSource, telSafety.WindowsStale, carOnline, pollStale)
 
 	// ⚠️ **v0.82.0：车门 / 哨兵**（遥测 + 轮询双源）。
 	//
@@ -486,7 +498,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// ⚠️ **v0.195.0**：车门结论是不是「车断线前的最后已知值」
 	// ⇒ 与锁车 / 车窗同一族规矩（服务端唯一一份）。
 	s.OpenDoorsStale = continuousStateStale(
-		s.DoorsSource, telSafety.DoorsStale, carOnline)
+		s.DoorsSource, telSafety.DoorsStale, carOnline, pollStale)
 	// ⚠️ 旧固件陷阱（官方 DoorState 原文）：
 	// 「passenger front and driver rear doors swapped in firmware versions
 	//  prior to 2024.44.32」⇒ 副驾前门与主驾后门的名字要对调。
@@ -504,7 +516,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// ⚠️ **v0.195.0**：哨兵结论是不是「车断线前的最后已知值」
 	// ⇒ 与锁车 / 车窗 / 车门同一族规矩（服务端唯一一份）。
 	s.SentryStale = continuousStateStale(
-		sentrySource, telSafety.SentryStale, carOnline)
+		sentrySource, telSafety.SentryStale, carOnline, pollStale)
 	// ⚠️ **v0.168.0**：哨兵**警报**的判定（服务端一份，ADR #38）。
 	//   官方枚举里的 panic（警报触发）才是「有人在动车」。
 	s.SentryAlarm = EvaluateSentryAlert(sentryState)
