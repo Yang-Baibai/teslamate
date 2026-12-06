@@ -85,6 +85,9 @@ function Set-Status([hashtable]$fields) {
     fleet_state      = 'ok'
     locked           = $true
     open_windows     = @()
+    # ⚠️ **v0.218.0**：默认「车停着」——「车窗未关」的计时只在停着时才起算
+    #   （服务端给的 moving_now：true=在动 / false=停着 / 缺失或 null=不知道）。
+    moving_now       = $false
   }
   foreach ($k in $fields.Keys) { $base[$k] = $fields[$k] }
   ($base | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StatusFile -Encoding utf8
@@ -841,6 +844,70 @@ $s = Read-StateJson
 Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "陈旧的车窗结论 ⇒ 不启动车窗计时（读不到 ≠ 开着）"
 $pushes = @(Get-Pushes)
 Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "陈旧 ⇒ 不推车窗未关告警"
+
+# ══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════
+# 场景 39：行驶中开着窗 ⇒ 计时**打断**（清零），且行驶中不推任何车窗告警
+# ══════════════════════════════════════════════════════════════════
+#
+# ⚠ 守的是一条**噪音告警**：行驶中开着窗是常态（热、开烟、透气）⇒
+#   把行驶的那 30 分钟也算进「车窗未关超过 30 分钟」⇒ 推出来时车还在开
+#   ⇒ 而那条提醒的建议写的是「**停在露天**的话记得关窗」。
+# ⚠ 实测 2026-12-06：车 11:58 开出去、11:58:47 遥测报「左前窗/右前窗 PartiallyOpen」
+#   ⇒ 12:01 计时器就启动了 ⇒ 那 30 分钟里大半是开车时间。
+#
+# ⚠ 还要守「**不推假的恢复**」：告警推过之后用户**没关窗直接开走」
+#   ⇒ 若在行驶中把条件判成「好了」⇒ 下降沿推出「✅ 车窗已关好」⇒ 而窗其实还开着
+#   ⇒ 那是 v0.78.0 修过的那类**假成功**（充电结束 ≠ 充电完成）。
+Write-Host "── 场景 39：行驶中 ⇒ 车窗计时打断、且不推假恢复"
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+
+# ① 行驶中 ⇒ 不启动计时器
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $true }
+Invoke-Watch | Out-Null
+$s = Read-StateJson
+Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "行驶中 ⇒ 不启动车窗计时（那 30 分钟该从停车那一刻起算）"
+
+# ② 停着 ⇒ 正常起算；满 30 分钟 ⇒ 推一次告警
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
+Invoke-Watch | Out-Null
+$s = Read-StateJson
+Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "停着 ⇒ 正常开始计时"
+Age-Timer 'window_open_since' 31
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "停着开着超过 30 分钟 —— 提醒 1 次"
+
+# ③ 告警推过之后，用户没关窗直接开走 ⇒ 计时打断，且**不推**假的「已关好」
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $true }
+Invoke-Watch | Out-Null
+$s = Read-StateJson
+Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "行驶中 ⇒ 计时被打断（停车后重新起算）"
+$pushes = @(Get-Pushes)
+Assert-Eq 0 (Count-Push $pushes '车窗已关好') "行驶中 ⇒ 不推「车窗已关好」（那是一条假成功 —— 窗还开着）"
+
+# ④ 停下车来（窗还开着）⇒ 重新起算；还没到 30 分钟 ⇒ 不推
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
+Invoke-Watch | Out-Null
+$s = Read-StateJson
+Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "停下车 ⇒ 重新开始计时"
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "停下车（还没到 30 分钟）⇒ 不重推车窗告警"
+
+# ⑤ 「不知道车在不在动」（服务端没给 moving_now）⇒ 计时保持不动，且不推
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
+Invoke-Watch | Out-Null
+Age-Timer 'window_open_since' 31
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $null }
+Invoke-Watch | Out-Null
+$s = Read-StateJson
+Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "不知道 ⇒ 计时保持不动（既不启动也不清零）"
+$pushes = @(Get-Pushes)
+Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "不知道 ⇒ 不推车窗告警（不确定车停没停）"
+
 
 # ═════════════════════════════════════════════════════════════════
 # 清理 + 汇总

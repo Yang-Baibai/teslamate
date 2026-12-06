@@ -470,6 +470,25 @@ if ($null -ne $fetchError) {
 # ═════════════════════════════════════════════════════════════════
 $chargeInfo = Get-Prop $st 'active_charge'
 $charging   = $null -ne $chargeInfo
+
+# ── 车在动吗 ──────────────────────────────────────────────────────
+# ⚠️ **v0.218.0**：「车窗未关」的提醒**只从「车停着开着」那一刻起算**。
+#
+# 行驶中开着窗是**常态**（热、开烟、透气）⇒ 把行驶的那 30 分钟也算进
+# 「车窗未关超过 30 分钟」⇒ 推出来的是一条**噪音**
+# （实测 2026-12-06：车 11:58 开出去，11:58:47 遥测报「左前窗/右前窗 PartiallyOpen」
+#  ⇒ 12:01 计时器就启动了 ⇒ 而那条提醒的建议写的是「**停在露天**的话记得关窗」）。
+#
+# ⚠️ 这个事实由**服务端**给（/status 的 moving_now）⇒ 本脚本**不自己判**：
+#   true = 在动；false = 停着；**没有这个字段 / null = 不知道**。
+#
+# ⚠️ 为什么**不能**用「有没有进行中的行程」（active_drive）当这个判据：
+#   行程是「车**睡着才闭合**」的 ⇒ 车停着也可能「有进行中的行程」
+#   （实测 2026-12-06：车 12:07:49 停下，那一趟直到采集器收工才闭合）
+#   ⇒ 用它判「在动」⇒ 停着的车一直被当成在开 ⇒ 车窗提醒**永远不响**。
+$movingRaw = Get-Prop $st 'moving_now' $null
+$isMoving  = ($null -ne $movingRaw) -and ([bool]$movingRaw)
+$isUnknown = $null -eq $movingRaw
 $battery    = Get-Prop $st 'battery_level'
 $addedKwh   = if ($charging) { Get-Prop $chargeInfo 'energy_added_kwh' } else { $null }
 $tpmsAlert  = [bool](Get-Prop $st 'tpms_alert')
@@ -556,11 +575,28 @@ $unlockedMinutes = Get-SinceMinutes $unlockedSince $nowUtc
 $unlockedTimeout = ($null -ne $unlockedMinutes) -and ($unlockedMinutes -ge $UnlockTimeoutMinutes)
 
 $windowSince = Get-Prop $prev 'window_open_since' $null
-if ($null -ne $openWindows) {
-  if ($openWindows.Count -eq 0) {
-    $windowSince = $null                        # 全关上了 → 计时清零
-  } elseif (-not $windowSince) {
-    $windowSince = $nowIso                      # 开始计时
+# ⚠️ **v0.218.0**：车窗计时**只数「停着开着」的时间**。
+#
+#   · 在动（moving_now = true）⇒ 这段「停着开着」被打断 ⇒ **计时清零**
+#     ⇒ 停车后重新起算 ⇒ 那 30 分钟从「车停着开着」那一刻起算。
+#   · 不知道（moving_now 缺失 / null）⇒ **保持不动**（既不启动、也不清零）⇒ 不猜。
+#   · 停着（moving_now = false）⇒ 正常起算；全关上了就清零。
+#
+# ⚠️ 为什么「在动」是**清零**而不是「挂起」：
+#   挂起 ⇒ 计时器还留着行驶前那个起点 ⇒ 停车后那段行驶时间**仍算在内**
+#   ⇒ 可能一停车就推「已开着 87 分钟」，而「停着」其实才刚开始 ⇒ 口径不准。
+#   ⇒ 清零 ⇒ 计时器永远只量「**连续停着开着**」的时长 ⇒ 口径准。
+#   ⇒ 而「清零」**不会**推出假的「✅ 车窗已关好」——
+#     因为在动时**整条车窗告警判定被跳过**（见下面）⇒ 条件不会翻转。
+if ($isMoving) {
+  $windowSince = $null                          # 在动 ⇒ 打断计时（停车后重新起算）
+} elseif (-not $isUnknown) {
+  if ($null -ne $openWindows) {
+    if ($openWindows.Count -eq 0) {
+      $windowSince = $null                        # 全关上了 → 计时清零
+    } elseif (-not $windowSince) {
+      $windowSince = $nowIso                      # 开始计时
+    }
   }
 }
 # openWindows 为 null（不知道）⇒ 计时保持不动
@@ -753,11 +789,18 @@ Update-Alert $alerted 'unlocked_timeout' $unlockedTimeout `
 # ── 车窗未关超时 ──
 $windowText = if ($openWindows -and $openWindows.Count -gt 0) { $openWindows -join '、' } else { "未知" }
 $windowSinceText = Get-SinceLocalText $windowSince
-Update-Alert $alerted 'window_open_timeout' $windowTimeout `
-  "⚠️ $CarName 车窗未关超过 $WindowTimeoutMinutes 分钟" `
-  "开着的是：$windowText（自 $windowSinceText 起）。`n停在露天的话记得关窗。" `
-  "✅ $CarName 车窗已关好" `
-  "车窗状态恢复正常。"
+# ⚠️ **v0.218.0**：**在动 / 不知道 ⇒ 整条车窗告警判定跳过**。
+#   不推告警、**也不推「已关好」** ⇒ 不会在行驶中推出一条假的恢复
+#   —— 那是 v0.78.0 修过的那类**假成功**：条件翻转 ≠ 事实恢复。
+if ($isMoving -or $isUnknown) {
+  Write-LogQuiet "ℹ️ 车窗告警判定跳过（车在动 / 不知道在不在动）"
+} else {
+  Update-Alert $alerted 'window_open_timeout' $windowTimeout `
+    "⚠️ $CarName 车窗未关超过 $WindowTimeoutMinutes 分钟" `
+    "开着的是：$windowText（自 $windowSinceText 起）。`n停在露天的话记得关窗。" `
+    "✅ $CarName 车窗已关好" `
+    "车窗状态恢复正常。"
+}
 
 # ═════════════════════════════════════════════════════════════════
 # 五之二、周期性充电简报（v0.111.0）
@@ -907,8 +950,11 @@ $windowM = 0;    if ($null -ne $windowMinutes)    { $windowM = [math]::Round([do
 #    ⇒ 否则「未锁=False(持续0分钟)」会被读成「车锁好了」—— 其实是**不知道**。
 $lockedTag = if ($lockedStale) { '[旧值]' } else { '' }
 $windowTag = if ($windowsStale) { '[旧值]' } else { '' }
+# ⚠️ **v0.218.0**：把「车在动吗」这个判定也印出来 ——
+#   「车窗未关」的计时**只在停着时起算** ⇒ 日志里看不到它 ⇒ 事后无法复盘。
+$movingTag = if ($isUnknown) { '不知道' } elseif ($isMoving) { '在动' } else { '停着' }
 $mark = (($alerted.Keys | Sort-Object) -join ',')
 # ⚠️ 这里**必须**用 ${}：PowerShell 的变量名可以含中文，
 #    写成 "$unlockedM分钟" 会被解析成变量 `$unlockedM分钟`（不存在）⇒ 直接报错。
 #    同款陷阱在 Kotlin 模板里也咬过两次（"$s.stopCount"）。
-Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟)$lockedTag 车窗=$windowTimeout(持续${windowM}分钟)$windowTag 故障码=$($activeCodes.Count) 遥测接入=$telEver 已告知=[$mark]"
+Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟)$lockedTag 车窗=$windowTimeout(持续${windowM}分钟)$windowTag 车在动=$movingTag 故障码=$($activeCodes.Count) 遥测接入=$telEver 已告知=[$mark]"
