@@ -757,6 +757,23 @@ else
   echo "$SA_OUT" | tail -1 | sed 's/^/    /'
 fi
 
+# 21. v0.219.0：地名兜底必须与缓存**逐字一致**（双向）
+#
+# ⚠️ 为什么加这条：兜底地名的链路是「后台按坐标算键 → 落库 → 接口按坐标算键去 JOIN」，
+#    两处各写一遍坐标表达式 ⇒ 一旦不一致（少一位小数 / 只改了一边），
+#    兜底会**静默失效**：接口返回空地名，而缓存里明明有地名。
+#    ⇒ 编译、单测、静态闸门**全都发现不了** ⇒ 只有对着数据比才发现得了。
+# ⚠️ 判据在 scripts/check_place_fallback.py（独立文件 ⇒ 负向探针能直接咬）。
+SA_DRIVES=$(curl -s -m 20 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/drives?limit=20")
+SA_CHARGES=$(curl -s -m 20 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/charges?limit=20")
+SA_PLACE_DB=$(docker exec -i teslamate-database-1 psql -U "$PU" -d "$PD" -A -t -F '|' -c "SELECT 'D' || d.id::text || '|' || COALESCE(pc.place_text, '') FROM drives d JOIN positions sp ON sp.id = d.start_position_id LEFT JOIN tm_place_cache pc ON pc.car_id = d.car_id AND pc.lat = round(sp.latitude::numeric, 5) AND pc.lng = round(sp.longitude::numeric, 5) WHERE d.car_id = 1 AND d.distance >= 0.1 AND d.start_address_id IS NULL AND d.start_geofence_id IS NULL UNION ALL SELECT 'C' || cp.id::text || '|' || COALESCE(pc2.place_text, '') FROM charging_processes cp JOIN positions sp2 ON sp2.id = cp.position_id LEFT JOIN tm_place_cache pc2 ON pc2.car_id = cp.car_id AND pc2.lat = round(sp2.latitude::numeric, 5) AND pc2.lng = round(sp2.longitude::numeric, 5) WHERE cp.car_id = 1 AND cp.charge_energy_added > 0.01 AND cp.address_id IS NULL AND cp.geofence_id IS NULL" 2>&1)
+SA_OUT=$(SA_DRIVES="$SA_DRIVES" SA_CHARGES="$SA_CHARGES" SA_PLACE_DB="$SA_PLACE_DB" python scripts/check_place_fallback.py 2>&1)
+if [ $? -eq 0 ]; then
+  ok "地名兜底与缓存逐字一致（没有凭空的名字，也没有读不出来的地名）"
+else
+  fail "地名兜底与缓存不一致（兜底可能已静默失效）"
+  echo "$SA_OUT" | tail -3 | sed 's/^/    /'
+fi
 echo "══ 结果：$PASS 过 / $FAIL 败 ══"
 [ "$FAIL" -eq 0 ] && echo "✅ 冒烟通过" || echo "❌ 有失败项，禁止发版"
 exit "$FAIL"

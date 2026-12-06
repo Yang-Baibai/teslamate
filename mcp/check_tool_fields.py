@@ -1029,6 +1029,25 @@ def check_status_staleness_contract() -> list:
 def check_place_name_contract() -> list:
     """「地点 / 起点 / 终点」这类**名字**：键必须存在；有名字时与服务端一致，没名字时**不许编**。
 
+    ⚠️ **v0.219.0**：外面套一层「重取一次再比」——
+    地名兜底解析 worker（api/place_cache.go）会**后台提交**新地名 ⇒
+    「先取的服务端」与「后取的 MCP」之间**可能刚好撞上一次提交**
+    ⇒ 那时「MCP 没拿到、服务端有」是**竞态**，不是字段映射写错。
+    ⇒ 真不一致重取后**仍然红**（探针 A/B 不受影响），
+      只有「刚好撞上提交」那种会被消掉。
+    """
+    bad = _place_name_contract_once()
+    if not bad:
+        return []
+    bad2 = _place_name_contract_once()
+    if not bad2:
+        return []
+    return bad2
+
+
+def _place_name_contract_once() -> list:
+    """跑一遍「地点名」契约（**只跑一遍** ⇒ 要不要再来一次由外层决定）。
+
     ⚠️ **v0.218.0 订正**：「终点」也搬进来了（v0.163.0 只搬了「起点」）。
     （2026-12-06 实测：nominatim 反向地理编码整段超时 ⇒ 当天四趟行程的起终点地址
       全是 NULL ⇒ 挂在 SPEC 里断言「值不为 null」就是**假红**。）
