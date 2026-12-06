@@ -203,7 +203,12 @@ SPEC = [
     ("teslamate_status", {}, "哨兵数据来源", "哨兵结论来自遥测还是轮询"),
     ("teslamate_status", {}, "哨兵模式", "哨兵模式状态文案"),
     # ⚠️ **v0.163.0 订正**：「最近[0].起点」同型 —— 最新一趟的起点没解析出来时同样假红。
-    ("teslamate_drives", {"limit": 3}, "最近[0].终点", "终点"),
+    # ⚠️ **v0.218.0 订正**：「最近[0].终点」**同型**，而 v0.163.0 只搬走了「起点」，「终点」漏在外面。
+    #   实测 2026-12-06：nominatim 反向地理编码整段超时（容器与宿主都连不上）
+    #   ⇒ 当天四趟行程的 start_address_id / end_address_id **全是 NULL**
+    #   ⇒ 「终点」也成了 null ⇒ 而「真红」（字段名写错）也是同一个红 ⇒ 分不开。
+    #   ⇒ 「终点」也搬进 check_place_name_contract（键必须在；有名字与服务端逐字一致；
+    #     服务端没名字时也不许编）—— 与「起点」同一套判据，不留半拉子。
     ("teslamate_drives", {"limit": 3}, "最近[0].能耗kWh/100km", "能耗"),
     ("teslamate_drives", {"limit": 3}, "最近[0].到达电量%", "到达电量"),
     ("teslamate_stay_points", {"limit": 3}, "地点[0].地点", "常驻点名称"),
@@ -1022,7 +1027,11 @@ def check_status_staleness_contract() -> list:
     return bad
 
 def check_place_name_contract() -> list:
-    """「地点 / 起点」这类**名字**：键必须存在；有名字时与服务端一致，没名字时**不许编**。
+    """「地点 / 起点 / 终点」这类**名字**：键必须存在；有名字时与服务端一致，没名字时**不许编**。
+
+    ⚠️ **v0.218.0 订正**：「终点」也搬进来了（v0.163.0 只搬了「起点」）。
+    （2026-12-06 实测：nominatim 反向地理编码整段超时 ⇒ 当天四趟行程的起终点地址
+      全是 NULL ⇒ 挂在 SPEC 里断言「值不为 null」就是**假红**。）
 
     ⚠️ **v0.163.0 订正**：这两条原来挂在 SPEC 里（断言「值不为 null」）
     ⇒ 只要**最新一条记录的地点还没解析出来**（新地点尚未进 TeslaMate 的 places 表），
@@ -1036,15 +1045,22 @@ def check_place_name_contract() -> list:
     """
     bad = []
     try:
+        # ⚠️ **v0.218.0**：比**全部**行，不只最近 3 行 ——
+        #   最新那几趟可能**合法地**没有地点名（地址还没解析出来 / 地理编码断了）
+        #   ⇒ 只比 3 行 ⇒ 两端都是空 ⇒ **字段映射写错了也看不出来**（探针实测）。
+        #   ⇒ 取满服务端默认页（行程 20 条 / 充电 10 条）⇒ 比到**有名字的那些行**。
         raw_c = T._get("/api/v1/cars/%s/charges" % T.CAR_ID)
-        tool_c = T.teslamate_charges(limit=3)
+        tool_c = T.teslamate_charges(limit=10)
         raw_d = T._get("/api/v1/cars/%s/drives" % T.CAR_ID)
-        tool_d = T.teslamate_drives(limit=3)
+        tool_d = T.teslamate_drives(limit=20)
     except Exception as e:
         return ["调用异常 %r" % (e,)]
     pairs = (
         (raw_c, tool_c, "最近", "地点", ("place", "poi_name", "place_label"), "充电地点"),
         (raw_d, tool_d, "最近", "起点", ("start_place",), "行程起点"),
+        # ⚠️ **v0.218.0**：「终点」与「起点」**同一个失败模式**（地址没解析出来就是 null）
+        #   ⇒ 判据**同型**（不是「值不为 null」）。
+        (raw_d, tool_d, "最近", "终点", ("end_place",), "行程终点"),
     )
     for raw, tool, list_key, field, raw_keys, label in pairs:
         items = (raw.get("items") if isinstance(raw, dict) else raw) or []
@@ -1052,7 +1068,8 @@ def check_place_name_contract() -> list:
         if not isinstance(rows, list) or not rows:
             bad.append("MCP 的「%s」拿不到（%s）" % (list_key, label))
             continue
-        for idx, row in enumerate(rows[:3]):
+        # ⚠️ **v0.218.0**：**全部**行都要比（理由见上面）。
+        for idx, row in enumerate(rows):
             if field not in row:
                 bad.append("MCP 的「%s[%d]」没有「%s」这个键 ⇒ 字段名对不上" % (list_key, idx, field))
                 continue

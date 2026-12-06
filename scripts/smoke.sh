@@ -742,18 +742,14 @@ fi
 # ⇒ 可观测形式：**active_charge 若存在，它必须就是最近一场会话**（/charges 的第一条）。
 SA_ST=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/status")
 SA_CH=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/charges?limit=1")
-SA_OUT=$(SA_ST="$SA_ST" SA_CH="$SA_CH" python -c "
-import json, os
-st = json.loads(os.environ['SA_ST'])
-ch = json.loads(os.environ['SA_CH'])
-items = ch if isinstance(ch, list) else (ch.get('charges') or [])
-assert items, 'charges 列表为空 ⇒ 判据没法跑'
-ac = st.get('active_charge')
-if ac:
-    assert ac.get('charge_id') == items[0].get('id'), (
-        'active_charge 的会话 %s 不是最近一场（%s）⇒ 它是被漏闭合的残留会话'
-        % (ac.get('charge_id'), items[0].get('id')))
-" 2>&1)
+# ⚠️ **v0.218.0 订正**：判据挪到 scripts/check_active_charge.py ——
+#   ① 判据本身订正：原来比的是「active_charge == /charges 第一条」
+#      ⇒ 而 /charges **只列已闭合的会话** ⇒ 车**正在充电**时必然红
+#      （实测 2026-12-06 12:35：active=107（进行中），/charges 第一条=106（11-30 那场））
+#      ⇒ 改成「active_charge 必须是**最新那一场**」（开始时刻晚于最近一场已闭合会话的结束时刻）。
+#   ② 抽成独立文件：判据要**能被负向探针直接咬**（AGENTS.md 的规矩）
+#      ⇒ 内联在这儿的话，探针只能复制一份逻辑来测（测的不是真家伙）。
+SA_OUT=$(SA_ST="$SA_ST" SA_CH="$SA_CH" python scripts/check_active_charge.py 2>&1)
 if [ $? -eq 0 ]; then
   ok "「正在充电」与最近一场会话自洽（残留会话不算在充）"
 else
