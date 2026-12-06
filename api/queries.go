@@ -109,6 +109,12 @@ WITH lp AS (
 ), ad AS (
   SELECT id AS drive_id, start_date FROM drives
   WHERE car_id = $1 AND end_date IS NULL ORDER BY start_date DESC LIMIT 1
+), ld AS (
+  -- ⚠️ **v0.218.0**：库里**最新**那一趟行程（不管闭没闭合）。
+  --   用途：识别「那条没闭合的行程是不是**残留**」（见 api/drive_active.go）。
+  --   ⚠️ 与充电那边同型（v0.208.0）：只看「有没有没闭合的」会被残留骗。
+  SELECT start_date FROM drives
+  WHERE car_id = $1 ORDER BY start_date DESC LIMIT 1
 ), loc AS (
   SELECT COALESCE(gf.name, na.display_name) AS name
   FROM lp
@@ -159,7 +165,9 @@ SELECT lp.date, lp.battery_level, lp.usable_battery_level,
        -- ⚠️ v0.78.0：最近一次已结束的充电会话（充电结局判定用）。
        lc.charge_id, lc.end_date, lc.end_battery_level, lc.energy_added, lc.duration_min,
        lc.last_nz_power, lc.peak_power,
-       ad.drive_id, ad.start_date
+       ad.drive_id, ad.start_date,
+       -- ⚠️ **v0.218.0**：最新一趟行程的开始时刻（「还在行驶吗」的判定基准）。
+       ld.start_date
 FROM lp
 LEFT JOIN rx ON true
 LEFT JOIN ls ON true
@@ -167,6 +175,7 @@ LEFT JOIN ac ON true
 LEFT JOIN acl ON true
 LEFT JOIN lc ON true
 LEFT JOIN ad ON true
+LEFT JOIN ld ON true
 CROSS JOIN loc`
 
 // ⚠️ v0.21.0：**会话级**「是否直流快充」的判据（sqlDrives / sqlCharges / sqlStatsCharges 三处共用）。

@@ -338,6 +338,18 @@ type CarStatus struct {
 	ActiveCharge *ActiveCharge `json:"active_charge,omitempty"`
 	ActiveDrive  *ActiveDrive  `json:"active_drive,omitempty"`
 
+	// ⚠️ **v0.218.0**：「车此刻在动吗」—— 服务端**唯一一份**判定（api/moving.go）。
+	//
+	// true = 在动 / false = 停着 / **nil = 不知道**（采集器在行驶中断了）。
+	//
+	// ⚠️ 与上面的 [ActiveDrive]（「有没有进行中的行程」）**不是同一件事**：
+	//   行程是「车睡着才闭合」的 ⇒ 车**停着**也可能「有进行中的行程」
+	//   （实测 2026-12-06 12:07 车停下，那一趟直到采集器收工才闭合）。
+	//   而「车窗未关」那条提醒要的是**物理上停着** ⇒ 用这一个。
+	//
+	// 不用 omitempty：没有就输出 null ⇒ 调用方能区分「停着」与「不知道」。
+	MovingNow *bool `json:"moving_now"`
+
 	// ⚠️ **v0.78.0：这次充电到底怎么了**。
 	//
 	// 旧版通知里充电结束**一律**说「✅ 充电完成」，

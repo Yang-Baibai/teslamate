@@ -134,6 +134,8 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		lastChargePeakPower *int
 		driveID             *int
 		driveStart          *time.Time
+		// ⚠️ **v0.218.0**：库里最新一趟行程的开始时刻（「还在行驶吗」的判定基准）。
+		latestDriveStart *time.Time
 	)
 	s.CarID = id
 	// ⚠️ v0.29.0：把**服务端时区**一并下发 ——
@@ -153,6 +155,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		&lastChargeID, &lastChargeEndedAt, &lastChargeEndSoc, &lastChargeEnergy, &lastChargeMinutes,
 		&lastChargeLastPower, &lastChargePeakPower,
 		&driveID, &driveStart,
+		&latestDriveStart,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -187,9 +190,29 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 			Phases: chargePhase, FastCharger: chargeFast, SocNow: chargeSoc,
 		}
 	}
-	if driveID != nil {
+	// ⚠️ **v0.218.0**：「还在行驶吗」用**唯一一份**判定（api/drive_active.go）。
+	//   旧判据是「有 end_date IS NULL 的行程就是」⇒ 被 TeslaMate 的**残留行程**骗
+	//   （与 v0.208.0 修掉的充电会话同型：残留 ⇒ active_drive 永远非空
+	//    ⇒ 「停着才提醒」那条判据**永久失效** ⇒ 车窗提醒静默消失，没有任何报错）。
+	driving := IsDriveActive(DriveActiveFacts{
+		UnclosedStart: driveStart,
+		LatestStart:   latestDriveStart,
+	})
+	if driving && driveID != nil {
 		s.ActiveDrive = &ActiveDrive{DriveID: *driveID, StartedAt: *driveStart}
 	}
+
+	// ⚠️ **v0.218.0**：「车此刻在动吗」—— 服务端唯一一份判定（api/moving.go）。
+	//
+	//   为什么不用上面的 active_drive：行程是「车**睡着才闭合**」的
+	//   ⇒ 车停着也可能「有进行中的行程」（实测 2026-12-06 12:07 车停下，
+	//     那一趟直到采集器收工才闭合）
+	//   ⇒ 而「车窗未关」那条提醒要的是**物理上停着**（行驶中开着窗是常态）
+	//   ⇒ 判错就成噪音告警；反方向（判成一直在动）则提醒**永远不响**。
+	//
+	//   证据取自 positions 的**最新一条速度**（行驶时约每秒一条 ⇒ 物理证据）。
+	mv := EvaluateMoving(MovingFacts{Speed: s.Speed, PositionAt: &s.UpdatedAt, Now: time.Now()})
+	s.MovingNow = mv
 
 	// ⚠️ **v0.78.0：这次充电到底怎么了**。
 	//
