@@ -690,10 +690,20 @@ func scanDrive(rows rowScanner) (*Drive, error) {
 		&d.StartIdealKm, &d.EndIdealKm,
 		&d.StartGeofence, &d.EndGeofence,
 		&d.HasSupercharger, &d.ChargeAfterTrip,
+		// ⚠️ **v0.219.0**：高德兜底地名 ＋ 它的身份键（**仅内部用**，不外露）。
+		&d.startPlaceFallback, &d.endPlaceFallback,
+		&d.startPlaceFallbackKey, &d.endPlaceFallbackKey,
 	)
 	if err != nil {
 		return nil, err
 	}
+	// ⚠️ **v0.219.0**：TeslaMate 没给出地名时，用高德兜底补上
+	//（**只在什么都没有时**才用 —— 兜底不许覆盖已有的名字）。
+	// ⚠️ **名字与身份键用同一个合并函数**（pickFirst）⇒ 两边的优先级不会漂。
+	d.StartPlace = pickFirst(d.StartPlace, d.startPlaceFallback)
+	d.EndPlace = pickFirst(d.EndPlace, d.endPlaceFallback)
+	d.StartPlaceKey = pickFirst(d.StartPlaceKey, d.startPlaceFallbackKey)
+	d.EndPlaceKey = pickFirst(d.EndPlaceKey, d.endPlaceFallbackKey)
 	return &d, nil
 }
 
@@ -1172,10 +1182,18 @@ func scanCharge(rows rowScanner) (*Charge, error) {
 		&c.CableType, &c.ChargerBrand, &c.IsTeslaSC,
 		// ⚠️ v0.31.0：实测口径（见 sqlCharges 的 ch_measured 注释）
 		&c.MeasuredMinutesTo80, &c.MeasuredFromSoc, &c.MeasuredUnavailableReason,
+		// ⚠️ **v0.219.0**：高德兜底地名 ＋ 它的身份键（**仅内部用**，不外露）。
+		&c.placeFallback, &c.placeFallbackKey,
 	)
 	if err != nil {
 		return nil, err
 	}
+	// ⚠️ **v0.219.0**：TeslaMate 没给出地名时，用高德兜底补上
+	//（**只在什么都没有时**才用 —— 兜底不许覆盖已有的名字）。
+	// ⚠️ **名字与身份键用同一个合并函数**（pickFirst）⇒ 两边的优先级不会漂。
+	c.Place = pickFirst(c.Place, c.placeFallback)
+	c.PlaceLabel = pickFirst(c.PlaceLabel, c.placeFallback)
+	c.PlaceKey = pickFirst(c.PlaceKey, c.placeFallbackKey)
 	return &c, nil
 }
 

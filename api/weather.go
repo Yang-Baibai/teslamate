@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -349,9 +350,24 @@ func amapForecastLocked(adcode string) ([]WeatherCast, bool) {
 //
 // ⚠️ **日志里不许出现完整 URL**（key 在 query 里）⇒ 这里只把错误原样返回，不打 URL。
 func amapGetJSON(base string, params url.Values, out any) error {
+	body, err := amapGetRaw(base, params)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, out)
+}
+
+// amapGetRaw 调一次高德 Web 服务 API，返回**原始响应体**。
+//
+// ⚠️ 为什么单独留一个「原始」版本（v0.219.0）：地点兜底解析要把响应
+// **交给纯函数**去解析（api/place_cache.go 的 parseAmapPlaceText ⇒ 单测钉得住），
+// 而天气这边要的是**结构化**结果（直接解进结构体）。
+//
+// ⚠️ 日志里不许出现完整 URL（key 在 query 里）⇒ 这里只把错误原样返回，不打 URL。
+func amapGetRaw(base string, params url.Values) ([]byte, error) {
 	key := getenv("AMAP_KEY", "")
 	if key == "" {
-		return fmt.Errorf("AMAP_KEY 未配置")
+		return nil, fmt.Errorf("AMAP_KEY 未配置")
 	}
 	v := url.Values{}
 	for k, vals := range params {
@@ -362,18 +378,18 @@ func amapGetJSON(base string, params url.Values, out any) error {
 	v.Set("key", key)
 	req, err := http.NewRequest(http.MethodGet, base+"?"+v.Encode(), nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	client := &http.Client{Timeout: 8 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("高德返回 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("高德返回 HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return io.ReadAll(resp.Body)
 }
 
 // todayLocal 服务端时区下的「今天」（YYYY-MM-DD）。

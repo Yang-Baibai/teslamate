@@ -519,7 +519,20 @@ SELECT d.id, d.start_date, d.end_date, d.duration_min, d.distance,
        d.start_ideal_range_km::float8, d.end_ideal_range_km::float8,
        sg.name, eg.name,
        COALESCE(sc.has_supercharger, false) AS has_supercharger,
-       COALESCE(sc.charge_after_trip, false) AS charge_after_trip
+       COALESCE(sc.charge_after_trip, false) AS charge_after_trip,
+       -- ⚠️ **v0.219.0**：**高德兜底地名**（TeslaMate 自己没解析出来时用）。
+       --   合并与优先级在 Go 侧做（pickFirst）：**围栏 > TeslaMate 地址 > 兜底**。
+       pcs.place_text AS start_place_fallback,
+       pce.place_text AS end_place_fallback,
+       -- ⚠️ **v0.219.0**：兜底地点的**身份键**（'p' ＋ 坐标）。
+       --   ⚠️ 「有名字必有键」是 v0.160.0 定的不变式 ⇒ 兜底给了名字就得给键，
+       --      否则接口就会出现「有名字没键」的半截状态（冒烟第 13 条会报红）。
+       --   ⚠️ 键的坐标**取自缓存行本身**（numeric(12,5) ⇒ 文本固定 5 位小数）
+       --      ⇒ 同一坐标永远是同一个键。
+       CASE WHEN pcs.place_text IS NOT NULL
+            THEN 'p' || pcs.lat::text || ',' || pcs.lng::text END AS start_place_fallback_key,
+       CASE WHEN pce.place_text IS NOT NULL
+            THEN 'p' || pce.lat::text || ',' || pce.lng::text END AS end_place_fallback_key
 FROM drives d
 JOIN cars c ON c.id = d.car_id
 LEFT JOIN addr_norm an_s ON an_s.id = d.start_address_id
@@ -531,6 +544,18 @@ LEFT JOIN geofences eg ON eg.id = d.end_geofence_id
 LEFT JOIN positions sp ON sp.id = d.start_position_id
 LEFT JOIN positions ep ON ep.id = d.end_position_id
 LEFT JOIN drive_sc sc ON sc.drive_id = d.id
+-- ⚠️ **v0.219.0**：地名兜底缓存（tm_place_cache）。
+--   ⚠️ **必须排在 positions 之后** —— ON 条件里要用 sp/ep 的坐标。
+--   ⚠️ 键是 **WGS-84 原始坐标**取整 5 位（与写入时**同一个表达式**）
+--      ⇒ 写入的键与 JOIN 的键**必然一致**（Go 侧不做任何坐标运算）。
+--   ⚠️ **这里不许出现 wgs84_to_gcj02_*()** —— 那是嵌套循环里的**反复调用**
+--      （实测：加了它 /drives 从 1138 ms 涨到 1343 ms）⇒ 换算只在上游 worker 做一次。
+LEFT JOIN tm_place_cache pcs ON pcs.car_id = d.car_id
+  AND pcs.lat = round(sp.latitude::numeric, 5)
+  AND pcs.lng = round(sp.longitude::numeric, 5)
+LEFT JOIN tm_place_cache pce ON pce.car_id = d.car_id
+  AND pce.lat = round(ep.latitude::numeric, 5)
+  AND pce.lng = round(ep.longitude::numeric, 5)
 WHERE d.car_id = $1 AND d.distance >= 0.1
 ORDER BY d.start_date DESC
 LIMIT $2 OFFSET $3`
@@ -882,7 +907,12 @@ SELECT cp.id, cp.start_date, cp.end_date, cp.duration_min,
        ch_agg.cable_type, ch_agg.brand,
        COALESCE(ch_agg.tesla_sc, false) AS is_tesla_sc,
        -- ⚠️ v0.31.0：实测口径（见 ch_measured 的注释）
-       cm.minutes_to_80, cm.from_soc, cm.unavailable_reason
+       cm.minutes_to_80, cm.from_soc, cm.unavailable_reason,
+       -- ⚠️ **v0.219.0**：**高德兜底地名**（TeslaMate 自己没解析出来时用）。
+       pc.place_text AS place_fallback,
+       -- ⚠️ **v0.219.0**：兜底地点的**身份键**（见 sqlDrives 里的同型注释）。
+       CASE WHEN pc.place_text IS NOT NULL
+            THEN 'p' || pc.lat::text || ',' || pc.lng::text END AS place_fallback_key
 FROM charging_processes cp
 LEFT JOIN addr_norm an ON an.id = cp.address_id
 LEFT JOIN addresses a ON a.id = an.canonical_id
@@ -891,6 +921,12 @@ LEFT JOIN addresses ao ON ao.id = cp.address_id
 LEFT JOIN geofences g ON g.id = cp.geofence_id
 LEFT JOIN ch_measured cm ON cm.cp_id = cp.id
 LEFT JOIN positions sp ON sp.id = cp.position_id
+-- ⚠️ **v0.219.0**：地名兜底缓存（tm_place_cache）—— 必须排在 positions 之后
+--   （ON 条件里要用 sp 的坐标；键是 **WGS-84 原始坐标**取整 5 位 ⇒ 与写入时同一个表达式；
+--    ⚠️ 这里**不许**出现 wgs84_to_gcj02_*() —— 嵌套循环里会被反复调用）。
+LEFT JOIN tm_place_cache pc ON pc.car_id = cp.car_id
+  AND pc.lat = round(sp.latitude::numeric, 5)
+  AND pc.lng = round(sp.longitude::numeric, 5)
 LEFT JOIN positions ep ON ep.id = (SELECT id FROM positions WHERE car_id = cp.car_id AND date <= cp.end_date ORDER BY date DESC LIMIT 1)
 LEFT JOIN ch_agg ON ch_agg.charging_process_id = cp.id
 LEFT JOIN ch_pw ON ch_pw.charging_process_id = cp.id

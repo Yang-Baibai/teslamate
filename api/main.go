@@ -88,6 +88,12 @@ func main() {
 	// ⚠️ **v0.123.0**：保养 / 轮胎基准表（基准与判定都在服务端 ⇒ 飞书能问）。
 	// 建表失败不致命 —— 那样只是保养提醒不可用，主服务照常。
 	ensureMaintenanceTable(ctx)
+	// ⚠️ **v0.219.0**：地名兜底缓存表（TeslaMate 的地理编码断了时，用高德反查补地名）。
+	//
+	// ⚠️ **这张表建不出来就得起不来**（与上面几张「失败不致命」的表不同）：
+	//    `/drives` 与 `/charges` 的 SQL **直接引用**了它 ⇒ 建不出来那两个端点就是 **500**。
+	//    ⇒ 与其起得来然后给 500，**宁可起不来**（起不来看得见，500 看不出来）。
+	ensurePlaceCacheTable(ctx)
 	// Tesla Fleet API（锁车状态）：没配凭据也照常启动，只是 locked 恒为 null（未知）
 	tesla = newTeslaClient(loadTeslaConfig())
 	if tesla.configured() {
@@ -111,6 +117,11 @@ func main() {
 	} else {
 		log.Printf("ℹ️  未配置 TELEMETRY_MQTT_URL：遥测数据落地未启用（故障码拿不到）")
 	}
+	// ⚠️ **v0.219.0**：地名兜底解析 worker（后台**增量**解析 ⇒ 落库 ⇒ 响应**纯 DB 读取**）。
+	//    没配 AMAP_KEY 就**不启用**（只是没有兜底，不是错误）。
+	placeCtx, cancelPlace := context.WithCancel(context.Background())
+	defer cancelPlace()
+	startPlaceResolver(placeCtx)
 	log.Printf("API 服务就绪，端口 %s，时区 %s", cfg.port, cfg.timezone)
 
 	mux := http.NewServeMux()

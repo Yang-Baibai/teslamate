@@ -460,6 +460,17 @@ type Drive struct {
 	// v0.7.1 新增：行程终点附近是否发生过充电（含交流慢充）。
 	// has_supercharger 只表示「终点附近有直流快充」，两者语义不同，别混用。
 	ChargeAfterTrip bool `json:"charge_after_trip"`
+	// ⚠️ **v0.219.0**：高德兜底地名（**未导出 ⇒ 不进 JSON**）。
+	//
+	// 这是「TeslaMate 自己没解析出地名」时的**兜底**（见 api/place_cache.go）：
+	// 合并进 [StartPlace] / [EndPlace] 之后，**对外的 JSON 一个字都不变**
+	// ⇒ App 零改动就能显示地名。
+	startPlaceFallback *string
+	endPlaceFallback   *string
+	// ⚠️ **v0.219.0**：兜底地点的**身份键**（'p' ＋ 坐标）。
+	// ⚠️ 「有名字必有键」是不变式（v0.160.0）⇒ 兜底给了名字就得给键。
+	startPlaceFallbackKey *string
+	endPlaceFallbackKey   *string
 }
 
 // CostSummary 一个时间窗口内的充电成本构成。
@@ -938,6 +949,11 @@ type Charge struct {
 	// 有效实测仅 **30 场（38.5%）**。
 	// 客户端据此决定显示什么文案 —— 而不是一律显示「—」。
 	MeasuredUnavailableReason *string `json:"measured_unavailable_reason"`
+	// ⚠️ **v0.219.0**：高德兜底地名（**未导出 ⇒ 不进 JSON**）。
+	// 合并进 [Place] / [PlaceLabel] 之后，对外的 JSON 一个字都不变。
+	placeFallback *string
+	// ⚠️ **v0.219.0**：兜底地点的**身份键**（见 [Drive] 的同型注释）。
+	placeFallbackKey *string
 }
 
 type CurvePoint struct {
