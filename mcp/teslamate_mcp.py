@@ -836,6 +836,14 @@ def teslamate_status() -> dict:
         "天气提示": (s.get("weather_risk") or {}).get("what"),
         "天气建议": (s.get("weather_risk") or {}).get("advice"),
         "天气城市": (s.get("weather_risk") or {}).get("city"),
+        # ⚠️ **v0.223.0**：「充电停住了」的**服务端结论**（ADR #38 / #41）。
+        #   判定在服务端（api/charge_stall.go：枪还插着 ＋ 车端说停了 ＋ 非预约
+        #   ＋ 我们看着它 0 kW ＋ 停了 ≥5 分钟）⇒ 这里**只透传**。
+        #   ⚠️ **三态**：null = 服务端没给这个块 ⇒「不知道 / 没有这回事」
+        #     ⇒ **不许**当成「没停住」说出去（那会把「不知道」说成「正常」）。
+        "充电停住了": (s.get("charge_stall") or {}).get("stalled"),
+        "充电停住结论": (s.get("charge_stall") or {}).get("verdict"),
+        "充电停住多久分钟": (s.get("charge_stall") or {}).get("minutes"),
         "数据滞后小时": s.get("data_age_hours"),
         # ⚠️ **v0.136.0**：陈旧阈值**只在服务端**（ADR #38）⇒ 这里给**结论**，
         #    不给模型一个「小时数」让它自己跟某个阈值比。
@@ -1642,6 +1650,12 @@ def teslamate_charge_brief(period: str = "7d") -> dict:
             _fmt_tz(lf.get("date"), tz), lf.get("from_soc"), lf.get("to_soc"))
     else:
         out["上次充满"] = "这个区间里没有充满过"
+    # ⚠️ **v0.223.0**：**充电地点**（服务端按**地点身份键**聚合 ⇒ 同一处不被拆成两个）。
+    #   ⚠️ **只透传服务端渲染好的那一行**（places_line）⇒ 不在 MCP 里再拼一遍
+    #   （两处各拼一次迟早漂 —— ADR #41）。
+    _places_line = data.get("places_line")
+    if _places_line:
+        out["充电地点"] = _places_line
     # ⚠️ **v0.115.1**：能耗段（里程 / 用电 / 平均能耗）。
     # 它与充电**共用同一个窗口**（服务端只算一次）⇒ 回答时别自己另算窗口。
     energy = data.get("energy")

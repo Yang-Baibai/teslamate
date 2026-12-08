@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+// ---------- 「常充地点」聚合（v0.223.0） ----------
+//
+// ## 为什么要有它
+//
+// 简报（[renderChargeBrief]）原来只说「充电 N 次 · 充入 X 度 / 直流 N 次 / 交流 N 次」
+// ⇒ **不说在哪儿充的** ⇒ 车主看不出自己的充电**习惯**：「我平时到底在哪儿充？那里快不快？」
+//
+// ⚠️ **本机实测（2026-12-08 查库）**：这 107 场充电里
+//
+//	· 家（永丰社区，围栏 id=1）**一场都没在它 200 米范围内**；
+//	· 车主真正的固定充电点是**上合社区 / 西乡体育中心 D栋**（离「家」围栏中心约 1.1 公里）；
+//	· charging_processes.geofence_id **107 场全为 NULL**
+//	  ⇒ 现有 cost_summary 的「家充」桶（[CostSummary.HomeUsedKwh]）**恒为 0**
+//	  ⇒ 家充与公共桩的度数分桶对这台车**永远**不准（不是 bug，是事实：没有证据）。
+//
+// ⇒ 所以**别用「家/公共」这个口径**（要围栏归属，而围栏覆盖不到实际充电点）
+// ⇒ 改用**数据驱动**的口径：「**你在哪儿充的**」（按地点身份键聚合，与 App 充电列表同一份）。
+//
+// ## 口径（与 App 充电列表**同一份**，不许另写一套）
+//
+//	· 同一张表、同一过滤条件（charge_energy_added > 0.01）、同一会话级直交流判据；
+//	· **地点身份键** = [sqlChargePlaces] 里的 place_key（'g'||geofence / 'a'||addr_norm）
+//	  ⇒ 与 App 充电列表里的 place_key **完全一致** ⇒ 同一个地方不会被拆成两个；
+//	· **显示名** = POI 名 / 地址第一段（与 App 充电列表的显示规则同源）；
+//	· **窗口**从充电段的区间借（[ChargeStatsRange.WindowStart] / [WindowEnd]）—— 不许再算一次。
+//
+// ⚠️ 「全部历史」那一档：窗口边界是数据首尾（[ChargeStatsRange] 的 WindowStart 可能为 nil）
+// ⇒ 那时**不过滤**（全部会话都在窗口内）。
+
+// sqlChargePlaces 充电地点聚合用的**明细**查询。
+//
+// ⚠️ 口径必须与 [sqlChargeStats] / [sqlCharges] 一致（同一批会话、同一地点身份）。
+const sqlChargePlaces = `
+WITH RECURSIVE` + cteAddrNorm + `,
+` + cteChargeDC + `
+SELECT cp.start_date,
+       cp.charge_energy_added::float8,
+       cp.duration_min,
+       COALESCE(cd.is_dc, false) AS is_dc,
+       COALESCE('g' || g.id::text, 'a' || an.comp_min::text) AS place_key,
+       COALESCE(NULLIF(ao.raw->>'name', ''), NULLIF(a.raw->>'name', ''),
+                NULLIF(split_part(ao.display_name, ',', 1), ''),
+                NULLIF(split_part(a.display_name, ',', 1), ''),
+                pc.place_text) AS place_label
+FROM charging_processes cp
+LEFT JOIN addr_norm an ON an.id = cp.address_id
+LEFT JOIN addresses a ON a.id = an.canonical_id
+LEFT JOIN addresses ao ON ao.id = cp.address_id
+LEFT JOIN geofences g ON g.id = cp.geofence_id
+LEFT JOIN positions sp ON sp.id = cp.position_id
+LEFT JOIN tm_place_cache pc ON pc.car_id = cp.car_id
+  AND pc.lat = round(sp.latitude::numeric, 5)
+  AND pc.lng = round(sp.longitude::numeric, 5)
+LEFT JOIN charge_dc cd ON cd.charging_process_id = cp.id
+WHERE cp.car_id = $1 AND cp.charge_energy_added > 0.01
+ORDER BY cp.start_date DESC`
+
+// chargePlaceRow 一行充电地点明细。
+type chargePlaceRow struct {
+	StartDate   time.Time
+	EnergyAdded float64
+	DurationMin *int
+	IsDC        bool
+	PlaceKey    *string
+	PlaceLabel  *string
+}
+
+// ChargeBriefPlace 一个「常充地点」的聚合。
+type ChargeBriefPlace struct {
+	// Label 显示名（POI 名 / 地址第一段；与 App 充电列表同源）。
+	Label string `json:"label"`
+	// PlaceKey 地点身份键（与 App 充电列表的 place_key 同一份）。
+	PlaceKey string `json:"place_key"`
+	// Sessions 场次。
+	Sessions int `json:"sessions"`
+	// Kwh 充入度数（电池侧口径）。
+	Kwh float64 `json:"kwh"`
+	// Minutes 总时长（分钟）。
+	Minutes float64 `json:"minutes"`
+	// WithDuration 有时长的场次（平均时长的分母）。
+	WithDuration int `json:"with_duration"`
+	// DcSessions 其中直流（快充）的场次。
+	DcSessions int `json:"dc_sessions"`
+}
+
+// ChargeBriefPlaces 简报的「充电地点」段。
+type ChargeBriefPlaces struct {
+	// Places 按场次数倒序（同数按度数倒序）⇒ 第一个就是「最常去的那个」。
+	Places []ChargeBriefPlace `json:"places"`
+}
+
+// aggregateChargePlaces 把明细按地点聚合（纯函数，可单测）。
+//
+// ⚠️ **地点键为空**的会话（地址没解析出来）⇒ 归到「未知地点」**并且不报**
+//
+//	（宁可少说，也不说一个编出来的地点）。
+func aggregateChargePlaces(rows []chargePlaceRow) *ChargeBriefPlaces {
+	type agg struct {
+		label        string
+		sessions     int
+		kwh          float64
+		minutes      float64
+		withDuration int
+		dcSessions   int
+	}
+	m := map[string]*agg{}
+	keys := []string{}
+	for _, r := range rows {
+		key := ""
+		if r.PlaceKey != nil {
+			key = strings.TrimSpace(*r.PlaceKey)
+		}
+		label := "未知地点"
+		if r.PlaceLabel != nil {
+			if t := strings.TrimSpace(*r.PlaceLabel); t != "" {
+				label = t
+			}
+		}
+		a, ok := m[key]
+		if !ok {
+			a = &agg{label: label}
+			m[key] = a
+			keys = append(keys, key)
+		}
+		// ⚠️ 同一个键下可能一行有名字、一行没有 ⇒ 有名字的**补上**（不丢信息）。
+		if a.label == "未知地点" && label != "未知地点" {
+			a.label = label
+		}
+		a.sessions++
+		a.kwh += r.EnergyAdded
+		if r.DurationMin != nil {
+			a.minutes += float64(*r.DurationMin)
+			a.withDuration++
+		}
+		if r.IsDC {
+			a.dcSessions++
+		}
+	}
+	out := &ChargeBriefPlaces{}
+	for _, k := range keys {
+		a := m[k]
+		if a.label == "未知地点" {
+			continue // 地点没解析出来 ⇒ 不报（宁可少说）
+		}
+		out.Places = append(out.Places, ChargeBriefPlace{
+			Label:        a.label,
+			PlaceKey:     k,
+			Sessions:     a.sessions,
+			Kwh:          a.kwh,
+			Minutes:      a.minutes,
+			WithDuration: a.withDuration,
+			DcSessions:   a.dcSessions,
+		})
+	}
+	// 排序：场次倒序 ⇒ 同数再按度数倒序 ⇒ **第一个就是最常去的那个**。
+	sortPlaces(out.Places)
+	return out
+}
+
+// sortPlaces 按「场次倒序 ＋ 度数倒序」排（纯函数，可单测）。
+func sortPlaces(ps []ChargeBriefPlace) {
+	for i := 1; i < len(ps); i++ {
+		for j := i; j > 0; j-- {
+			a, b := ps[j-1], ps[j]
+			better := b.Sessions > a.Sessions ||
+				(b.Sessions == a.Sessions && b.Kwh > a.Kwh)
+			if !better {
+				break
+			}
+			ps[j-1], ps[j] = b, a
+		}
+	}
+}
+
+// renderChargePlacesLine 渲染「充电地点」那一行（纯函数，可单测）。
+//
+// ⚠️ **最多报三个地点**（再多就成清单了 ⇒ 啰嗦棘轮）。
+// ⚠️ 一个可报的地点都没有 ⇒ 返回空串 ⇒ **整行不出现**（宁可不说）。
+func renderChargePlacesLine(p *ChargeBriefPlaces) string {
+	if p == nil || len(p.Places) == 0 {
+		return ""
+	}
+	parts := []string{}
+	for i, pl := range p.Places {
+		if i >= 3 {
+			break
+		}
+		s := fmt.Sprintf("%s %d 场 · %s 度", pl.Label, pl.Sessions, fmtKwh(pl.Kwh))
+		if pl.WithDuration > 0 {
+			s += fmt.Sprintf(" · 平均 %d 分钟", int(math.Round(pl.Minutes/float64(pl.WithDuration))))
+		}
+		if pl.DcSessions == pl.Sessions {
+			s += "（直流）"
+		} else if pl.DcSessions == 0 {
+			s += "（交流）"
+		} else {
+			s += "（快慢都有）"
+		}
+		parts = append(parts, s)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "充电地点：" + strings.Join(parts, "；")
+}
+
+// chargePlacesForWindow 取窗口内的充电地点聚合（纯函数，可单测）。
+//
+// ⚠️ 窗口为 nil（「全部历史」那一档）⇒ **不过滤**（全部会话都在窗口内）。
+func chargePlacesForWindow(rows []chargePlaceRow, ws, we *time.Time) *ChargeBriefPlaces {
+	sel := []chargePlaceRow{}
+	for _, r := range rows {
+		if ws != nil && r.StartDate.Before(*ws) {
+			continue
+		}
+		if we != nil && r.StartDate.After(*we) {
+			continue
+		}
+		sel = append(sel, r)
+	}
+	return aggregateChargePlaces(sel)
+}
+
+// loadChargePlaces 取这台车的充电地点明细（DB）。
+func loadChargePlaces(ctx context.Context, carID int) ([]chargePlaceRow, error) {
+	rows, err := db.Query(ctx, sqlChargePlaces, carID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []chargePlaceRow{}
+	for rows.Next() {
+		var r chargePlaceRow
+		if err := rows.Scan(&r.StartDate, &r.EnergyAdded, &r.DurationMin,
+			&r.IsDC, &r.PlaceKey, &r.PlaceLabel); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

@@ -1217,6 +1217,59 @@ def check_sentry_alarm_contract() -> list:
     return bad
 
 
+def check_charge_stall_contract() -> list:
+    """「充电停住了」：MCP 的结论必须与服务端**同一份**（ADR #38）。
+
+    ⚠️ **三态**：服务端没给 charge_stall 块 ⇒ MCP 也必须是「没有这回事」
+    ⇒ **不许**被写成「没停住」（那会把「不知道」说成「正常」）。
+    """
+    bad = []
+    try:
+        st = T._get("/api/v1/cars/%s/status" % T.CAR_ID)
+        tool = T.teslamate_status()
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(st, dict) or "error" in st:
+        return ["车况取不到：%r" % (st,)]
+    if not isinstance(tool, dict) or "错误" in tool:
+        return ["状态工具取不到：%r" % (tool,)]
+    for mine_key in ("充电停住了", "充电停住结论", "充电停住多久分钟"):
+        if mine_key not in tool:
+            bad.append("MCP 缺字段「%s」⇒ 飞书里问不出「充电卡住了吗」" % mine_key)
+    srv = st.get("charge_stall") or {}
+    if bool(tool.get("充电停住了")) != bool(srv.get("stalled")):
+        bad.append("MCP 的「充电停住了」=%r 与服务端的 charge_stall.stalled=%r 不一致"
+                   % (tool.get("充电停住了"), srv.get("stalled")))
+    if (tool.get("充电停住结论") or None) != (srv.get("verdict") or None):
+        bad.append("MCP 的「充电停住结论」=%r 与服务端 %r 不一致 ⇒ 两端各写一份文案"
+                   % (tool.get("充电停住结论"), srv.get("verdict")))
+    return bad
+
+
+def check_charge_places_contract() -> list:
+    """「充电地点」：MCP 给的地点必须与服务端**同一份**（同一批地点、同一组数）。"""
+    bad = []
+    try:
+        srv = T._get("/api/v1/cars/%s/charge_brief?period=30d" % T.CAR_ID)
+        tool = T.teslamate_charge_brief("30d")
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(srv, dict) or "error" in srv:
+        return ["简报取不到：%r" % (srv,)]
+    line = srv.get("places_line") or ""
+    mine = tool.get("充电地点") or ""
+    if line != mine:
+        bad.append("MCP 的「充电地点」与服务端渲染的那一行不一致 ⇒ 两端各拼了一份")
+    places = (srv.get("places") or {}).get("places") or []
+    if places and not line:
+        bad.append("服务端有地点（%s）却没渲染出 places_line" % places[0].get("label"))
+    if places:
+        top = places[0]
+        if top.get("label") and str(top.get("label")) not in line:
+            bad.append("地点行里没有最常去的那个「%s」" % top.get("label"))
+    return bad
+
+
 def check_low_battery_contract() -> list:
     """「低电量」必须**与服务端同一份**，MCP 不许自己重算。
 
@@ -2321,6 +2374,22 @@ def main() -> int:
         print("  ✓ %-26s %-24s 低电量的判定与阈值和服务端是**同一份**"
               % ("teslamate_status", "低电量契约"))
     bad.extend(low_bat_bad)
+
+    stall_bad = check_charge_stall_contract()
+    for b in stall_bad:
+        print("  ✗ %s" % b)
+    if not stall_bad:
+        print("  ✓ %-26s %-24s 「充电停住了」与服务端是**同一份**（三态：不许说成「没停住」）"
+              % ("teslamate_status", "充电停住契约"))
+    bad.extend(stall_bad)
+
+    places_bad = check_charge_places_contract()
+    for b in places_bad:
+        print("  ✗ %s" % b)
+    if not places_bad:
+        print("  ✓ %-26s %-24s 「充电地点」与服务端是**同一份**"
+              % ("teslamate_charge_brief", "充电地点契约"))
+    bad.extend(places_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

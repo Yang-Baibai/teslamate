@@ -116,6 +116,16 @@ func renderChargeBrief(loc *time.Location, tz string, carName string, r *ChargeS
 	}
 	lines = append(lines, ac)
 
+	// ── 充电地点段（v0.223.0）────────────────────────────────
+	//
+	// ⚠️ **一行**（最多三个地点）⇒ 啰嗦棘轮：再多就成清单了。
+	// ⚠️ 一个可报的地点都没有 ⇒ **整行不出现**（宁可不说，也不说「未知地点」）。
+	if seg != nil {
+		if line := renderChargePlacesLine(seg.Places); line != "" {
+			lines = append(lines, line)
+		}
+	}
+
 	if r.LastFull != nil {
 		line := "上次充满：" + r.LastFull.Date.In(loc).Format("2006-01-02 15:04")
 		switch {
@@ -546,6 +556,19 @@ func handleChargeBrief(w http.ResponseWriter, r *http.Request) {
 		rangeNote = "续航：行程样本不足，暂不给数"
 	}
 
+	// ── 充电地点段（v0.223.0）────────────────────────────────
+	//
+	// ⚠️ 窗口**从充电区间借**（target.WindowStart / WindowEnd）—— **不许再算一次**
+	// ⇒ 全篇仍然只有**一行**窗口（ADR #38）。
+	//
+	// ⚠️ 地点**身份键**与 App 充电列表同一份（见 api/charge_places.go）。
+	placeRows, err := loadChargePlaces(context.Background(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	places := chargePlacesForWindow(placeRows, target.WindowStart, target.WindowEnd)
+
 	name := carDisplayName(id)
 	title, body := renderChargeBrief(loc, tz, name, target, &ChargeBriefSegments{
 		Energy:      energy,
@@ -554,6 +577,7 @@ func handleChargeBrief(w http.ResponseWriter, r *http.Request) {
 		BatteryNote: batteryNote,
 		Range:       rangeSeg,
 		RangeNote:   rangeNote,
+		Places:      places,
 	})
 	writeJSON(w, &ChargeBrief{
 		CarName:          name,
@@ -571,5 +595,11 @@ func handleChargeBrief(w http.ResponseWriter, r *http.Request) {
 		// MCP 读 data["range"] 只能拿到空 ⇒ **静默退化**（用户看不到、也没人报错）。
 		Range:     rangeSeg,
 		RangeNote: rangeNote,
+		// ⚠️ **v0.223.0**：响应结构体**必须**真的带上地点段 ——
+		// 只喂给渲染器、不放进这个字面量 ⇒ JSON 里是 null ⇒ 静默退化
+		// （与 v0.121.0 那条续航段同一个坑）。
+		Places: places,
+		// ⚠️ 渲染好的那一行也一起给 ⇒ MCP 只透传，不用自己拼（ADR #41）。
+		PlacesLine: renderChargePlacesLine(places),
 	})
 }

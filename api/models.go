@@ -1101,6 +1101,17 @@ type ChargeBrief struct {
 	Range *ChargeBriefRange `json:"range"`
 	// RangeNote 没有续航段时的**一句话**说明（空 = 有续航段）。
 	RangeNote string `json:"range_note"`
+	// Places 充电地点段（**按地点身份键聚合**，与 App 充电列表同一份）。
+	//
+	// ⚠️ **v0.223.0**：回答「我平时到底在哪儿充的」⇒ 每周简报里多这一行。
+	// 为 nil = 一个可报的地点都没有（宁可不说，也不说「未知地点」）。
+	Places *ChargeBriefPlaces `json:"places"`
+	// PlacesLine **渲染好的那一行**（服务端写的原文）。
+	//
+	// ⚠️ **为什么单独给一行字符串**：MCP 只**透传**它（ADR #41）
+	// ⇒ 不用在 MCP 里再拼一遍（两处各拼一次迟早漂）。
+	// 空 = 没有可报的地点。
+	PlacesLine string `json:"places_line"`
 }
 
 // ChargeBriefSegments 简报里那些**可能有、也可能没有**的段。
@@ -1121,6 +1132,11 @@ type ChargeBriefSegments struct {
 	Range *ChargeBriefRange
 	// RangeNote 没有续航段时的一句话说明。
 	RangeNote string
+	// Places 充电地点段（nil = 没有 / 一个可报的地点都没有）。
+	//
+	// ⚠️ **v0.223.0**：按**地点身份键**聚合（与 App 充电列表同一份）
+	// ⇒ 回答「我平时到底在哪儿充的」。
+	Places *ChargeBriefPlaces
 }
 
 // ChargeBriefBattery 简报的**电池健康段**（v0.116.0 补记）。
