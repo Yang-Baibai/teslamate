@@ -65,6 +65,13 @@ LEFT JOIN charge_dc cd ON cd.charging_process_id = cp.id
 WHERE cp.car_id = $1 AND cp.charge_energy_added > 0.01
 ORDER BY cp.start_date DESC`
 
+// 快慢类型的三种说法（**服务端唯一一份**，客户端只印）。
+const (
+	chargePlaceKindDC    = "直流"
+	chargePlaceKindAC    = "交流"
+	chargePlaceKindMixed = "快慢都有"
+)
+
 // chargePlaceRow 一行充电地点明细。
 type chargePlaceRow struct {
 	StartDate   time.Time
@@ -75,8 +82,8 @@ type chargePlaceRow struct {
 	PlaceLabel  *string
 }
 
-// ChargeBriefPlace 一个「常充地点」的聚合。
-type ChargeBriefPlace struct {
+// ChargePlace 一个「常充地点」的聚合。
+type ChargePlace struct {
 	// Label 显示名（POI 名 / 地址第一段；与 App 充电列表同源）。
 	Label string `json:"label"`
 	// PlaceKey 地点身份键（与 App 充电列表的 place_key 同一份）。
@@ -91,12 +98,19 @@ type ChargeBriefPlace struct {
 	WithDuration int `json:"with_duration"`
 	// DcSessions 其中直流（快充）的场次。
 	DcSessions int `json:"dc_sessions"`
+	// Kind 快慢类型（**服务端这一份**）：「直流」/「交流」/「快慢都有」。
+	//
+	// ⚠️ **为什么由服务端给**：客户端不许自己拿「直流场次 ÷ 总场次」推断类型
+	//   （那是第二份口径 —— ADR #41）。
+	Kind string `json:"kind"`
+	// AvgMinutes 平均时长（分钟）；nil = 这一处没有带时长的场次（不给数，不编）。
+	AvgMinutes *int `json:"avg_minutes"`
 }
 
-// ChargeBriefPlaces 简报的「充电地点」段。
-type ChargeBriefPlaces struct {
+// ChargePlaces 简报的「充电地点」段。
+type ChargePlaces struct {
 	// Places 按场次数倒序（同数按度数倒序）⇒ 第一个就是「最常去的那个」。
-	Places []ChargeBriefPlace `json:"places"`
+	Places []ChargePlace `json:"places"`
 }
 
 // aggregateChargePlaces 把明细按地点聚合（纯函数，可单测）。
@@ -104,7 +118,7 @@ type ChargeBriefPlaces struct {
 // ⚠️ **地点键为空**的会话（地址没解析出来）⇒ 归到「未知地点」**并且不报**
 //
 //	（宁可少说，也不说一个编出来的地点）。
-func aggregateChargePlaces(rows []chargePlaceRow) *ChargeBriefPlaces {
+func aggregateChargePlaces(rows []chargePlaceRow) *ChargePlaces {
 	type agg struct {
 		label        string
 		sessions     int
@@ -146,13 +160,13 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargeBriefPlaces {
 			a.dcSessions++
 		}
 	}
-	out := &ChargeBriefPlaces{}
+	out := &ChargePlaces{}
 	for _, k := range keys {
 		a := m[k]
 		if a.label == "未知地点" {
 			continue // 地点没解析出来 ⇒ 不报（宁可少说）
 		}
-		out.Places = append(out.Places, ChargeBriefPlace{
+		p := ChargePlace{
 			Label:        a.label,
 			PlaceKey:     k,
 			Sessions:     a.sessions,
@@ -160,7 +174,21 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargeBriefPlaces {
 			Minutes:      a.minutes,
 			WithDuration: a.withDuration,
 			DcSessions:   a.dcSessions,
-		})
+		}
+		// ⚠️ 快慢类型与平均时长**在服务端算好** ⇒ 客户端只印，不自己推断。
+		switch {
+		case a.dcSessions == a.sessions:
+			p.Kind = chargePlaceKindDC
+		case a.dcSessions == 0:
+			p.Kind = chargePlaceKindAC
+		default:
+			p.Kind = chargePlaceKindMixed
+		}
+		if a.withDuration > 0 {
+			avg := int(math.Round(a.minutes / float64(a.withDuration)))
+			p.AvgMinutes = &avg
+		}
+		out.Places = append(out.Places, p)
 	}
 	// 排序：场次倒序 ⇒ 同数再按度数倒序 ⇒ **第一个就是最常去的那个**。
 	sortPlaces(out.Places)
@@ -168,7 +196,7 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargeBriefPlaces {
 }
 
 // sortPlaces 按「场次倒序 ＋ 度数倒序」排（纯函数，可单测）。
-func sortPlaces(ps []ChargeBriefPlace) {
+func sortPlaces(ps []ChargePlace) {
 	for i := 1; i < len(ps); i++ {
 		for j := i; j > 0; j-- {
 			a, b := ps[j-1], ps[j]
@@ -186,7 +214,7 @@ func sortPlaces(ps []ChargeBriefPlace) {
 //
 // ⚠️ **最多报三个地点**（再多就成清单了 ⇒ 啰嗦棘轮）。
 // ⚠️ 一个可报的地点都没有 ⇒ 返回空串 ⇒ **整行不出现**（宁可不说）。
-func renderChargePlacesLine(p *ChargeBriefPlaces) string {
+func renderChargePlacesLine(p *ChargePlaces) string {
 	if p == nil || len(p.Places) == 0 {
 		return ""
 	}
@@ -196,15 +224,11 @@ func renderChargePlacesLine(p *ChargeBriefPlaces) string {
 			break
 		}
 		s := fmt.Sprintf("%s %d 场 · %s 度", pl.Label, pl.Sessions, fmtKwh(pl.Kwh))
-		if pl.WithDuration > 0 {
-			s += fmt.Sprintf(" · 平均 %d 分钟", int(math.Round(pl.Minutes/float64(pl.WithDuration))))
+		if pl.AvgMinutes != nil {
+			s += fmt.Sprintf(" · 平均 %d 分钟", *pl.AvgMinutes)
 		}
-		if pl.DcSessions == pl.Sessions {
-			s += "（直流）"
-		} else if pl.DcSessions == 0 {
-			s += "（交流）"
-		} else {
-			s += "（快慢都有）"
+		if pl.Kind != "" {
+			s += "（" + pl.Kind + "）"
 		}
 		parts = append(parts, s)
 	}
@@ -217,7 +241,7 @@ func renderChargePlacesLine(p *ChargeBriefPlaces) string {
 // chargePlacesForWindow 取窗口内的充电地点聚合（纯函数，可单测）。
 //
 // ⚠️ 窗口为 nil（「全部历史」那一档）⇒ **不过滤**（全部会话都在窗口内）。
-func chargePlacesForWindow(rows []chargePlaceRow, ws, we *time.Time) *ChargeBriefPlaces {
+func chargePlacesForWindow(rows []chargePlaceRow, ws, we *time.Time) *ChargePlaces {
 	sel := []chargePlaceRow{}
 	for _, r := range rows {
 		if ws != nil && r.StartDate.Before(*ws) {

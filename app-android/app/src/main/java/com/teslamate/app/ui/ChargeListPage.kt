@@ -98,6 +98,14 @@ fun ChargeListPage(
     // （用户切到「近 7 天」再往下滚一屏，回来发现又变回「全部」）。
     var rangeKey by rememberSaveable { mutableStateOf(chargeRangeKeys.last()) }
 
+    // ⚠️ **v0.224.0**：区间与「常充地点」都要在 **LazyColumn 外面**算 ——
+    //   LazyListScope 的 content lambda **不是** @Composable 作用域。
+    //
+    // ⚠️ 原来区间是在下面那个 item 里算的 ⇒「常充地点」那张卡拿不到它。
+    val statsData = chargeStats
+    val range = statsData?.ranges?.firstOrNull { it.key == rangeKey }
+        ?: statsData?.ranges?.firstOrNull { it.key == chargeRangeKeys.last() }
+
     Column(modifier) {
         SecondaryTitleBar(title = "充电记录", backLabel = "记录", onBack = onBack)
         LazyColumn(
@@ -123,9 +131,6 @@ fun ChargeListPage(
             // ⚠️ 原来这里是**客户端算**的（`charges.sumOf { ... }`）—— 现在删掉：
             // 同一件事只能有一处算法，否则两处迟早漂。
             item(key = "summary") {
-                val statsData = chargeStats
-                val range = statsData?.ranges?.firstOrNull { it.key == rangeKey }
-                    ?: statsData?.ranges?.firstOrNull { it.key == chargeRangeKeys.last() }
                 if (statsData == null || range == null) {
                     // 拿不到就**明说**（不编，也不退回客户端自己算）。
                     SectionCard(modifier = Modifier.animateItem()) {
@@ -220,7 +225,21 @@ fun ChargeListPage(
                 }
             }
 
-            // ⚠️ **v0.110.0**：列表**只加载最近 N 条**（上限 300），
+            // ⚠️ **v0.224.0**：「常充地点」—— 与上面那张卡**同一个区间**。
+			//
+			// ⚠️ 位置紧跟在汇总卡下面 ⇒ 用户先看到「充了多少」，
+			//   再看到「在哪儿充的」⇒ 两件事连着读。
+			item(key = "places") {
+				val places = range?.places.orEmpty()
+				if (places.isNotEmpty()) {
+					ChargePlacesCard(
+						places = places,
+						rangeLabel = chargeRangeLabels[chargeRangeIndex(rangeKey)],
+					)
+				}
+			}
+
+			// ⚠️ **v0.110.0**：列表**只加载最近 N 条**（上限 300），
             // 而卡片上的「全部」是**服务端全表** ⇒ 两者可能对不上（车充得多了就会）。
             //
             // ⇒ 诚实地把上限说出来（**不另算一套口径**）：

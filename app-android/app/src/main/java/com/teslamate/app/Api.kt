@@ -1276,6 +1276,34 @@ data class ChargeStats(
     val ranges: List<ChargeStatsRange> = emptyList(),
 )
 
+/**
+ * ⚠️ **v0.224.0**：一个「常充地点」（**服务端**按地点身份键聚合）。
+ *
+ * - 地点身份键与充电列表的 `place_key` **同一份** ⇒ 同一个地方不会被拆成两个；
+ * - `kind` / `avg_minutes` 也由**服务端**算好 ⇒ 客户端不自己推断（ADR #41）。
+ */
+@Serializable
+data class ChargePlace(
+    /** 显示名（POI 名 / 地址第一段；与充电列表同一套规则）。 */
+    val label: String = "",
+    /** 地点身份键。 */
+    val place_key: String = "",
+    /** 场次。 */
+    val sessions: Int = 0,
+    /** 充入度数（度）。 */
+    val kwh: Double = 0.0,
+    /** 总时长（分钟）。 */
+    val minutes: Double = 0.0,
+    /** 有时长的场次（平均时长的分母）。 */
+    val with_duration: Int = 0,
+    /** 其中直流（快充）的场次。 */
+    val dc_sessions: Int = 0,
+    /** 快慢类型（服务端这一份）：「直流」/「交流」/「快慢都有」。 */
+    val kind: String = "",
+    /** 平均时长（分钟）；null = 没有带时长的场次（不给数）。 */
+    val avg_minutes: Int? = null,
+)
+
 /** 一个统计区间的充电聚合。 */
 @Serializable
 data class ChargeStatsRange(
@@ -1300,6 +1328,12 @@ data class ChargeStatsRange(
     val ac_avg_min: Int? = null,
     /** 区间内**真的充到 100%** 的最后一场；没有则 null。 */
     val last_full: ChargeStatsLastFull? = null,
+    /**
+     * ⚠️ **v0.224.0**：区间内的**常充地点**（服务端按地点身份键聚合）。
+     *
+     * 与这张卡的其它数字**同一个窗口** ⇒ 切区间时它跟着走。
+     */
+    val places: List<ChargePlace> = emptyList(),
 )
 
 /** 「上一次充满」的那一场。 */

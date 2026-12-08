@@ -235,9 +235,26 @@ func handleChargeStats(w http.ResponseWriter, r *http.Request) {
 		list = append(list, r)
 	}
 	now := time.Now().In(loc)
+	// ── 「常充地点」（v0.224.0）────────────────────────────────
+	//
+	// ⚠️ **每个区间各一份**（用区间自己的窗口过滤）⇒ App 那张卡跟着上面的
+	//   区间切换走 ⇒ 一屏只有一个窗口（ADR #38：同一事实不许有两个出口各说各话）。
+	//
+	// ⚠️ 地点**身份键**与 App 充电列表同一份（见 api/charge_places.go）。
+	placeRows, err := loadChargePlaces(context.Background(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ranges := buildChargeStats(loc, now, list)
+	for _, rg := range ranges {
+		if p := chargePlacesForWindow(placeRows, rg.WindowStart, rg.WindowEnd); p != nil {
+			rg.Places = p.Places
+		}
+	}
 	writeJSON(w, &ChargeStats{
 		ServerTimezone: tz,
 		GeneratedAt:    now.UTC(),
-		Ranges:         buildChargeStats(loc, now, list),
+		Ranges:         ranges,
 	})
 }

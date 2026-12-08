@@ -15,7 +15,7 @@
     "_说明": "「界面」栏 → App 源文件的对应关系（**手写登记、机器核对**）：Hermes 闸门 36 要求「清单说某条结论在「某页」」时，那一页登记的源文件里必须真的读得到它（闸门 35 查不出这一层 —— 它只验「App 源码里读得到」）。⚠️ 只许放 **ui/** 下的渲染文件；模型层（Api.kt）不许放（每个字段都在那儿声明 ⇒ 判据会永远绿）。",
     "车况页": ["ui/StatusScreen.kt", "ui/StatusStore.kt", "ui/BatteryHealthCard.kt", "ui/BatteryTrendChart.kt", "ui/BatteryNote.kt", "ui/BatteryStateCard.kt", "ui/DriveScoreCard.kt", "ui/RecentSummaryCard.kt", "ui/SummaryMetrics.kt", "ui/StayPointsCard.kt", "ui/TodayWeekRow.kt", "ui/UsageMetrics.kt", "ui/InfoTileRow.kt", "ui/LastReadNote.kt", "ui/LowBattery.kt", "ui/Maintenance.kt", "ui/TrackMap.kt", "ui/FleetNotice.kt", "ui/LockedPhrase.kt", "ui/ChargeStall.kt", "ui/RangeModel.kt", "ui/RangeArrangement.kt", "ui/RangeLayout.kt"],
     "车控页": ["ui/ControlScreen.kt", "ui/VehicleControlCard.kt", "ui/LockedPhrase.kt", "ui/CommandGrid.kt", "ui/CommandLabels.kt", "ui/CommandParams.kt"],
-    "记录页": ["ui/RecordsScreen.kt", "ui/RecordsStore.kt", "ui/RangeSegments.kt", "ui/ChargeListPage.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/ChargeListCap.kt", "ui/ChargeStats.kt", "ui/DriveComponents.kt", "ui/DriveScoreCard.kt", "ui/RoutePlan.kt", "ui/RouteJourney.kt", "ui/RouteMargin.kt", "ui/RouteHistory.kt", "ui/Charts.kt", "ui/TrackMap.kt", "ui/PushTransition.kt"],
+    "记录页": ["ui/RecordsScreen.kt", "ui/RecordsStore.kt", "ui/RangeSegments.kt", "ui/ChargeListPage.kt", "ui/ChargePlacesCard.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/ChargeListCap.kt", "ui/ChargeStats.kt", "ui/DriveComponents.kt", "ui/DriveScoreCard.kt", "ui/RoutePlan.kt", "ui/RouteJourney.kt", "ui/RouteMargin.kt", "ui/RouteHistory.kt", "ui/Charts.kt", "ui/TrackMap.kt", "ui/PushTransition.kt"],
     "用量页": ["ui/StatsScreen.kt", "ui/RecordsStore.kt", "ui/UsageMetrics.kt", "ui/EnergyProfileCard.kt", "ui/EnergyProfile.kt", "ui/EnergyNote.kt", "ui/PowerProfile.kt", "ui/ChargeCost.kt", "ui/CostNote.kt", "ui/BatteryNote.kt", "ui/BatteryHealthCard.kt", "ui/BatteryDecay.kt", "ui/BatteryTrendChart.kt", "ui/Charts.kt", "ui/TodayWeekRow.kt"],
     "充电列表": ["ui/ChargeListPage.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeListCap.kt", "ui/ChargeCost.kt", "ui/Charts.kt"],
     "充电详情": ["ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/Charts.kt"]
@@ -345,6 +345,22 @@
         "⚠️ **v0.222.0 新增**：判定**只在服务端**（api/charge_stall.go，七个条件缺一不可）⇒ App 与飞书只读同一份结论。",
         "✅ **v0.223.0 补记**：MCP **已透传**（`teslamate_status` 的「充电停住了 / 充电停住结论 / 充电停住多久分钟」）⇒ 状态从 gap 变 **covered** ⇒ 飞书里能直接问「充电卡住了吗」（**三态**：null = 没有这回事，不许说成「没停住」）。",
         "⚠️ 飞书的**推送**不受影响（推送脚本直接读 `/status` 的 `charge_stall` 块）⇒ 车主照样会收到「充电停住了」。"
+      ]
+    },
+    {
+      "id": "charge_places",
+      "结论": "我常在哪儿充电（按地点聚合：场次 / 度数 / 平均时长 / 快慢）",
+      "界面": "记录页",
+      "服务端": "/charge_stats places label sessions kwh",
+      "mcp": [
+        "teslamate_charge_brief"
+      ],
+      "状态": "covered",
+      "client_source": "服务端 /charge_stats 的每个区间里的 places（App 只透传；区间跟统计卡一起切）",
+      "理由": [
+        "⚠️ **v0.224.0 新增**：充电记录页原来只说「充了多少度」，**不说在哪儿充的** ⇒ 车主看不出充电习惯。",
+        "⚠️ 口径**数据驱动**（ADR #137）：地点**身份键**与充电列表的 place_key 同一份 ⇒ 同一个地方不会被拆成两个；「家充 / 公共」那套围栏归属对这台车**永远不准**（围栏覆盖不到实际充电点）⇒ 不用它。",
+        "⚠️ **快慢类型与平均时长由服务端算好**（kind / avg_minutes）⇒ 客户端不自己推断（ADR #41）。"
       ]
     },
     {

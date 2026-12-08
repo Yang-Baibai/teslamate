@@ -1035,6 +1035,16 @@ type ChargeStatsRange struct {
 	AcAvgMin *int `json:"ac_avg_min"`
 	// LastFull 区间内**真的充到 100%** 的最后一场；区间内没有充满过则为 null。
 	LastFull *ChargeStatsLastFull `json:"last_full"`
+	// Places 区间内的**常充地点**（按地点身份键聚合，v0.224.0）。
+	//
+	// ⚠️ **与这张卡的其它数字同一个窗口** ⇒ App 切区间时这张「地点」也跟着走
+	//   ⇒ 不会出现「上面说近 7 天、下面说全部历史」这种两个口径。
+	//
+	// ⚠️ **必须是数组**（不是 {"places":[...]} 那种包裹）⇒ App 的模型声明的是
+	//   List<ChargePlace> ⇒ 形状对不上 ⇒ kotlinx.serialization 会**抛异常**
+	//   ⇒ 整张充电统计卡都读不出来（v0.224.0 实测踩到，已就地订正）。
+	// 空数组 = 没有可报的地点（地点没解析出来 ⇒ 不报）。
+	Places []ChargePlace `json:"places"`
 }
 
 // ChargeStatsLastFull 「上一次充满」的那一场。
@@ -1105,7 +1115,7 @@ type ChargeBrief struct {
 	//
 	// ⚠️ **v0.223.0**：回答「我平时到底在哪儿充的」⇒ 每周简报里多这一行。
 	// 为 nil = 一个可报的地点都没有（宁可不说，也不说「未知地点」）。
-	Places *ChargeBriefPlaces `json:"places"`
+	Places *ChargePlaces `json:"places"`
 	// PlacesLine **渲染好的那一行**（服务端写的原文）。
 	//
 	// ⚠️ **为什么单独给一行字符串**：MCP 只**透传**它（ADR #41）
@@ -1136,7 +1146,7 @@ type ChargeBriefSegments struct {
 	//
 	// ⚠️ **v0.223.0**：按**地点身份键**聚合（与 App 充电列表同一份）
 	// ⇒ 回答「我平时到底在哪儿充的」。
-	Places *ChargeBriefPlaces
+	Places *ChargePlaces
 }
 
 // ChargeBriefBattery 简报的**电池健康段**（v0.116.0 补记）。
