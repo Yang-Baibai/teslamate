@@ -65,15 +65,56 @@ import (
 // 18 场低比值会话**无一例外**结束在 94% 以上 ⇒ 这个方向可靠。
 // 反方向（高比值 ⇒ 没到上限）**不成立**，所以它**只能**用来支持「充到上限」。
 //
-// ### ③ 车端 charging_state（只回答「枪还在不在」）
+// ### ③ 车端 charging_state —— ⚠️ **v0.220.0 已从判定里拿掉**
 //
 // 官方枚举：Charging / Complete / Stopped / NoPower / Disconnected / Unknown。
-// 它唯一不可替代的作用是回答**枪现在还插着吗**：
-// `Stopped` / `NoPower` 说明枪还插着（车端亲口说的），
-// 这时才能说「中断」「桩没供电」；
-// 枪已经拔了（Disconnected）时，它对「充没充满」没有任何发言权。
 //
-// ### ④ 判不出来就说判不出来
+// ⚠️ **v0.79.0 ~ v0.219.0 的旧结论（已被实测证伪，就地订正）**：
+// 当时写的是「它唯一不可替代的作用是回答**枪现在还插着吗**
+// ⇒ `Stopped`/`NoPower` 说明枪还插着 ⇒ 这时才能说「中断」「桩没供电」
+// ⇒ 所以它要排在收尾曲线**前面**」。
+//
+// **这条被证伪了。**「枪现在还插着吗」是**此刻**的事实，
+// 而结局要回答的是「**那场会话**怎么结束的」——
+// **这是两个不同时刻的事实**。拿「此刻」去解释「已经发生的事」＝猜。
+//
+// 实测（会话 107，2026-12-06 04:09 → 06:04 UTC）：
+//
+//	结束电量 99%、当时的上限 100%、62.0 kWh、115 分钟，
+//	收尾在 99% 上以 2~4 kW 保持 ≥13 分钟 ⇒ 车**已在上限处**，
+//	结束时刻车端读到 `Stopped`。
+//	⇒ 14:06 飞书推了「⚠️ 充电中断」（**假警报**：车是满的，用户自己拔的枪）；
+//	⇒ 两天后车睡了读不到车端状态，同一场会话在 App 里变成
+//	  「没充到上限就结束了」⇒ **同一场会话两个说法**。
+//
+// ⇒ **v0.220.0：已结束会话的结局判定不再看车端 charging_state。**
+//   结局只用**属于那场会话**的事实：
+//
+//	当时的上限 → 结束电量 → 收尾曲线 → 不知道。
+//
+//   ⇒ 结论是那场会话的事实的**函数**，**过后永远不变**。
+//
+// ⚠️ `interrupted` / `no_power` 两个结局值**保留**（App / 推送脚本 / 自测
+// 都还引用它们），但对**已结束**会话**不可达** ——
+// 它们真正可行动的场景是「DB 会话**还开着**、而车端说停了」
+// ⇒ 那是**下一轮**的独立判定（会新增推送 ⇒ 本轮不做）。
+//
+// ### ④ 差 1 个百分点 ＋ 已降流 ⇒「充到上限**附近**」（v0.220.0）
+//
+// ⚠️ 「结束电量 < 当时上限 ⇒ 没充到上限就结束了」这条**精确判据**
+//   在一个**窄带**里会给出**假警报**：
+//   车在 100% 上限处**只记到 99%**，并以 ~2 kW 保持（会话 107 实测）
+//   ⇒ 把它说成「没充到上限就结束了」＝**说车没充满，而它其实是满的**。
+//
+// ⇒ **钉死的窄带规则**（`sessionLimitToleranceSoc` ＋ `DetectTaper`，两者缺一不可）：
+//
+//	结束电量 ≥ 当时上限 − 1 **且** 收尾已降流 ⇒ 判 **tapered**（「充到上限附近」）
+//
+// ⚠️ 只差 1 个百分点、但**没**降流（用户在高功率时拔枪）
+//   ⇒ 仍然判 ended_early（那种情况确实没充到上限）。
+// ⚠️ 也**不**升级成「充到上限了」—— 结束电量确实没到上限，那是事实，不许吹牛。
+//
+// ### ⑤ 判不出来就说判不出来
 //
 // 没有「当时的上限」（历史会话都是）、曲线也不支持方向时，
 // **只报事实**（充到多少、充了多少度、用了几分钟），
@@ -105,8 +146,16 @@ const (
 	// OutcomeEndedEarly 没充到上限就结束了（**精确**：有当时的充电上限作证）。
 	OutcomeEndedEarly = "ended_early"
 	// OutcomeInterrupted 枪还插着，但车端停了（充不了了）。
+	//
+	// ⚠️ **v0.220.0**：对**已结束**的会话**不可达** ——
+	//   结局判定不再看车端**此刻**的状态（见本文件顶部 §3）。
+	//   它真正可行动的场景是「DB 会话**还开着**、而车端说停了」
+	//   ⇒ 那是**下一轮**的独立判定（会新增推送 ⇒ 本轮不做）。
+	//   值**保留**：App / 推送脚本 / 自测都还引用它（契约不许无声消失）。
 	OutcomeInterrupted = "interrupted"
 	// OutcomeNoPower 枪插着，但充电桩没有供电。
+	//
+	// ⚠️ 同 OutcomeInterrupted：v0.220.0 起对已结束会话不可达（留给下一轮）。
 	OutcomeNoPower = "no_power"
 	// OutcomeUnknown **判不出来**。事实照报，结论不编。
 	OutcomeUnknown = "unknown"
@@ -168,9 +217,46 @@ func DetectTaper(c CurveFacts) *bool {
 	return &hit
 }
 
+// sessionLimitToleranceSoc 「差 1 个百分点」的容差（百分点）。
+//
+// ⚠️ 为什么是 1（v0.220.0，**实测**钉死）：
+//
+//	会话 107（2026-12-06）：当时的上限 **100**，结束电量 **99**，
+//	并在 99% 上以 **2~4 kW 保持 ≥13 分钟**
+//	（末次非零功率 2 kW / 峰值 98 kW）
+//	⇒ 车**已经在上限处**，只是账面差 1 个百分点
+//	（车在 100% 上限处只记到 99%）。
+//
+//	⇒ 「结束电量 < 上限 ⇒ 没充到上限就结束了」这条精确判据，
+//	在**这个窄带**里会给出**假警报** ⇒ 加上容差 ＋ 降流两个条件。
+const sessionLimitToleranceSoc = 1
+
+// atLimitHold 判定「结束电量只差上限 1 个百分点以内，**且**收尾已降流」。
+//
+// ⇒ 这样的会话，车**已经在上限处**（BMS 降流保持）
+// ⇒ 应该说「充到上限**附近**」，不该说「没充到上限就结束了」。
+//
+// ⚠️ 两个条件**必须同时**成立：
+//
+//	只差 1 个百分点、但**没**降流（用户在高功率时拔枪）
+//	⇒ 不算（那种情况确实没充到上限，必须说 ended_early）。
+//
+// ⚠️ 调用方**先**判「结束电量 ≥ 上限」（那就是 complete）⇒
+//
+//	传进来的一定是 endSoc < sessionLimit。
+func atLimitHold(endSoc int, sessionLimit int, taper *bool) bool {
+	if taper == nil || !*taper {
+		return false
+	}
+	return endSoc >= sessionLimit-sessionLimitToleranceSoc
+}
+
 // ChargeOutcome 「这次充电到底怎么了」。
 type ChargeOutcome struct {
 	// State 车端原始的 charging_state（便于排查，不解释）。
+	//
+	// ⚠️ **v0.220.0**：它**不参与**结局判定（那是「此刻」的事实，
+	//   不属于那场已结束的会话）⇒ 也**不进**结论与事实。
 	State string `json:"state"`
 	// Outcome 结局枚举（见上面的常量）。
 	Outcome string `json:"outcome"`
@@ -226,8 +312,15 @@ type ChargeOutcome struct {
 
 // ChargeOutcomeInput 判定结局所需的全部事实。
 type ChargeOutcomeInput struct {
-	Fleet          FleetCharge
-	HasFleet       bool // 是否读到了车端 charge_state
+	// Fleet 车端读数（**此刻**）。
+	//
+	// ⚠️ **v0.220.0**：`Fleet.State`（车端此刻的 charging_state）
+	//   **不参与**已结束会话的结局判定 —— 它是「此刻」的事实，
+	//   不属于那场会话 ⇒ 字段保留（仍照抄进 out.State 供排查），
+	//   但**不进**结论与事实。
+	Fleet FleetCharge
+	// HasFleet 是否读到了车端 charge_state（同样只作排查用）。
+	HasFleet       bool
 	ActiveCharging bool // DB 里是否还有进行中的充电
 	// 进行中这场的事实（正在充电时才有意义）。
 	ActiveSoc    *int     // 本次充电的当前电量（%）
@@ -256,21 +349,36 @@ type ChargeOutcomeInput struct {
 // 判定顺序（每一步都只认事实，判不出来就降级，**不猜**）：
 //
 //	① DB 说还在充                        → charging
-//	② 车端说 Stopped（枪插着、车端停了）  → interrupted
-//	③ 车端说 NoPower（枪插着、桩没电）    → no_power
-//	④ **有「当时的上限」**（唯一精确判据）：
-//	     结束电量 ≥ 当时上限 → complete（充到上限了）
-//	     结束电量 <  当时上限 → ended_early（没充到上限就结束了）
-//	⑤ 收尾曲线降流（辅助证据，只能支持这一个方向）：
-//	     降流收尾 → tapered（充到上限**附近**）
-//	⑥ 车端说 Complete                       → complete
-//	⑦ 都判不出来                             → unknown
+//	② **有「当时的上限」**（唯一精确判据）：
+//	     结束电量 ≥ 当时上限              → complete（充到上限了）
+//	     结束电量 ≥ 当时上限 − 1 且已降流  → tapered（充到上限**附近**）
+//	     结束电量 <  当时上限 − 1         → ended_early（没充到上限就结束了）
+//	③ 没有「当时的上限」时，收尾曲线降流 → tapered（充到上限**附近**）
+//	④ 都判不出来                            → unknown
 //	     ⚠️ 事实照报（充到多少 / 充了多少度 / 用了多久），**结论不编**。
 //
-// ⚠️ 为什么 ②③ 排在曲线前面：
-// 曲线回答「这场会话怎么结束的」，车端状态回答「**枪现在还在不在**」——
-// 只有后者能支持「中断」「桩没供电」这类说法（枪还插着）。
-// 枪已经拔出时（Disconnected），车端对「充没充满」没有任何发言权。
+// ⚠️ **v0.220.0：车端 charging_state 不再参与判定**（已结束会话）。
+//
+//	旧顺序（v0.79.0 ~ v0.219.0）是：
+//	  ② 车端 Stopped → interrupted　③ 车端 NoPower → no_power
+//	  …… ⑥ 车端 Complete → complete
+//	理由写的是「车端回答『**枪现在还在不在**』⇒ 只有它能支持『中断』」。
+//
+//	⚠️ **这条被实测证伪，就地订正**：车端状态回答的是「**此刻**枪在不在」，
+//	而结局要回答的是「**那场会话**怎么结束的」——
+//	**这是两个不同时刻的事实**。拿「此刻」去解释「已经发生的事」＝猜。
+//
+//	实测（会话 107，2026-12-06 04:09 → 06:04 UTC）：
+//	  结束电量 99%、当时的上限 100%、62.0 kWh、115 分钟，
+//	  收尾在 99% 上以 2~4 kW 保持 ≥13 分钟 ⇒ 车**已在上限处**，
+//	  结束时刻车端读到 `Stopped`。
+//	  ⇒ 14:06 飞书推了「⚠️ 充电中断」（**假警报**）
+//	  ⇒ 两天后同一场会话在 App 里变成「没充到上限就结束了」
+//	    ⇒ **同一场会话两个说法**。
+//
+//	⇒ 现在的结局只用**属于那场会话**的事实：
+//	  当时的上限 → 结束电量 → 收尾曲线 → 不知道。
+//	  ⇒ 结论是那场会话的事实的**函数**，**过后永远不变**。
 //
 // ⚠️ v0.79.0 的关键修正：
 // ① 「没到充电上限」这句话**删掉了** —— 收尾曲线证明不了它
@@ -330,30 +438,29 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		return out
 	}
 
-	// ②③ 车端亲口说的「枪还插着，但充不了」。
-	if in.HasFleet {
-		switch in.Fleet.State {
-		case ChargeStateStopped:
-			out.Outcome = OutcomeInterrupted
-			out.ReachedLimit = taper
-			out.Verdict = appCopyOutcomeInterrupted
-			out.Detail = chargeDetail(out, appCopyOutcomeInterrupted)
-			return out
-		case ChargeStateNoPower:
-			out.Outcome = OutcomeNoPower
-			out.ReachedLimit = taper
-			out.Verdict = appCopyOutcomeNoPower
-			out.Detail = chargeDetail(out, appCopyOutcomeNoPower)
-			return out
-		}
-	}
+	// ⚠️ **v0.220.0**：这里**没有**「车端说停了 / 桩没供电 / 车端说充满」的分支。
+	//   车端 charging_state 是「**此刻**」的事实，不属于那场已结束的会话
+	//   ⇒ 用它解释「已经结束的那场会话」＝猜 ⇒ 实测过一次假警报
+	//   （会话 107：12-06 推「⚠️ 充电中断」，12-08 变成「没充到上限就结束了」）
+	//   ⇒ 详见本函数上方的「就地订正」。
+	//
+	//   车端状态**仍然照抄**在 out.State 里（便于排查），
+	//   但它**不参与**判定，也**不进**结论与事实。
 
-	// ④ **有「当时的上限」** ⇒ 唯一精确的判据。
+	// ② **有「当时的上限」** ⇒ 唯一精确的判据。
 	if out.ReachedLimit != nil {
-		if *out.ReachedLimit {
+		switch {
+		case *out.ReachedLimit:
 			out.Outcome = OutcomeComplete
 			out.Verdict = appCopyOutcomeComplete
-		} else {
+		case atLimitHold(*in.LastEndSoc, *in.SessionLimitSoc, taper):
+			// ⚠️ 差 1 个百分点以内 ＋ 已降流 ⇒ 车**已在上限处**
+			//   （实测会话 107：上限 100、结束 99、99% 上以 2~4 kW 保持 ≥13 分钟）
+			//   ⇒ 说「没充到上限就结束了」是**假警报** ⇒ 判「充到上限附近」。
+			//   ⚠️ **不**升级成「充到上限了」：结束电量确实没到上限，不许吹牛。
+			out.Outcome = OutcomeTapered
+			out.Verdict = appCopyOutcomeTapered
+		default:
 			out.Outcome = OutcomeEndedEarly
 			out.Verdict = appCopyOutcomeEndedEarly
 		}
@@ -361,7 +468,7 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		return out
 	}
 
-	// ⑤ 收尾曲线降流（辅助证据，**只能**支持这一个方向）。
+	// ③ 没有「当时的上限」⇒ 收尾曲线降流（辅助证据，**只能**支持这一个方向）。
 	//
 	// ⚠️ 曲线降流 ⇒ 「充到上限**附近**」，不是「充到上限」——
 	// 18 场低比值会话里有 3 场结束在 94~96%，说「充到上限」是吹牛。
@@ -374,15 +481,10 @@ func EvaluateChargeOutcome(in ChargeOutcomeInput) ChargeOutcome {
 		return out
 	}
 
-	// ⑥ 车端说「充满了」（车端亲口说的，可信）。
-	if in.HasFleet && in.Fleet.State == ChargeStateComplete {
-		out.Outcome = OutcomeComplete
-		out.Verdict = appCopyOutcomeComplete
-		out.Detail = chargeDetail(out, appCopyOutcomeComplete)
-		return out
-	}
+	// ⚠️ **v0.220.0**：车端说「充满了」**也不参与**判定 ——
+	//   「此刻」车端说充满，说的是**此刻**，不是那场会话。
 
-	// ⑦ 都判不出来 ⇒ 说不知道，**事实照报、结论不编**。
+	// ④ 都判不出来 ⇒ 说不知道，**事实照报、结论不编**。
 	//
 	// ⚠️ 事实照报很重要：用户至少该知道「充到多少、充了多少度、用了多久」，
 	//    只是「怎么结束的」还说不准。v0.78.0 这里只回了结论词，
@@ -406,7 +508,11 @@ func chargeDetail(o ChargeOutcome, verdict string) string {
 	parts := []string{}
 	if o.EndSoc != nil {
 		parts = append(parts, fmt.Sprintf("充到 %d%%", *o.EndSoc))
-	} else if o.BatteryLevel != nil {
+	} else if o.Outcome == OutcomeCharging && o.BatteryLevel != nil {
+		// ⚠️ **v0.220.0**：只有**正在充电**时才用实时电量。
+		//   已结束会话的「结束电量」实测没有空的（0 行 end_battery_level 为 NULL），
+		//   但万一为空就回落到**实时**电量 ⇒ 一个**会变的数**被写进结论
+		//   ⇒ 同一场会话的 detail 随后还会变（这正是本轮要消灭的那类漂移）。
 		parts = append(parts, fmt.Sprintf("当前 %d%%", *o.BatteryLevel))
 	}
 	if o.EnergyAdded != nil {

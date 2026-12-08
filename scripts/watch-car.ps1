@@ -626,7 +626,7 @@ $extra = if ($null -ne $prevAdded) { "`n充入 $([math]::Round([double]$prevAdde
 # 这和 v0.76.0 修掉的「车端拒绝过的事被报成已下发」是同一类错：**假成功**。
 # 用户看到「完成」就不会再看第二眼，而真正需要知道「为什么没充满」的时刻被错过了。
 #
-# 结局由**服务端**判定（收尾曲线 + 车端状态），文案也由服务端给 ——
+# 结局由**服务端**判定（当时的上限 + 收尾曲线），文案也由服务端给 ——
 # 这里只把结局翻译成标题，**不自己编结论**（三处各写一份文案，迟早漂移）。
 $outcome     = Get-Prop $st 'charge_outcome' $null
 $outcomeKind = [string](Get-Prop $outcome 'outcome' '')

@@ -226,6 +226,12 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// 现在主判据换成「结束电量 vs **当时**的上限」（充电期间记在
 	// `tm_charge_limits` 表里）；曲线降流只作辅助证据（支持「充到上限附近」）。
 	// 判不出来就说「判不出来」，**不编**（见 charge_outcome.go）。
+	//
+	// ⚠️ **v0.220.0 修正**：车端 charging_state **不再参与**已结束会话的结局判定 ——
+	//   它是「**此刻**」的事实，不属于那场会话 ⇒ 同一场会话过两天会换个说法
+	//   （实测会话 107：12-06 推「⚠️ 充电中断」，12-08 变成「没充到上限就结束了」）
+	//   ⇒ 结局只用**属于那场会话**的事实（当时的上限 → 结束电量 → 收尾曲线 → 不知道）
+	//   ⇒ 结论**过后不再改变**。车端状态仍照抄进 charge_outcome.state（只作排查）。
 	{
 		fleetCharge, hasFleet := teslaChargeContext()
 		if activeCharging || lastChargeID != nil {
