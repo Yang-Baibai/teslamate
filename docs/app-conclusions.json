@@ -336,12 +336,14 @@
       "结论": "充电停住了（枪还插着但车端不充了 / 桩没供电）",
       "界面": "车况页",
       "服务端": "/status charge_stall stalled",
-      "mcp": [],
-      "状态": "gap",
+      "mcp": [
+        "teslamate_status"
+      ],
+      "状态": "covered",
       "client_source": "服务端 /status charge_stall（App 只透传 verdict / detail / advice）",
       "理由": [
         "⚠️ **v0.222.0 新增**：判定**只在服务端**（api/charge_stall.go，七个条件缺一不可）⇒ App 与飞书只读同一份结论。",
-        "**Hermes 还问不出来**（`mcp` 为空 ⇒ 状态是 gap）：这一轮**没动** `mcp/teslamate_mcp.py`（动了就得重启网关并把验证打在活进程上）⇒ 留给单独一轮。",
+        "✅ **v0.223.0 补记**：MCP **已透传**（`teslamate_status` 的「充电停住了 / 充电停住结论 / 充电停住多久分钟」）⇒ 状态从 gap 变 **covered** ⇒ 飞书里能直接问「充电卡住了吗」（**三态**：null = 没有这回事，不许说成「没停住」）。",
         "⚠️ 飞书的**推送**不受影响（推送脚本直接读 `/status` 的 `charge_stall` 块）⇒ 车主照样会收到「充电停住了」。"
       ]
     },
