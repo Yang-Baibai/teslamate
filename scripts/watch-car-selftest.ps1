@@ -910,6 +910,52 @@ Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "不知道 ⇒ 不推车�
 
 
 # ═════════════════════════════════════════════════════════════════
+# 场景：「充电停住了」（v0.222.0）
+# ═════════════════════════════════════════════════════════════════
+#
+# ⚠️ **判定在服务端** ⇒ 这里只喂服务端给的 charge_stall 块；
+#    脚本**不许**自己判「停没停」。
+Write-Host "`n── 场景：充电停住了 ──"
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Reset-Log
+$stallBlock = @{
+  stalled  = $true
+  outcome  = 'interrupted'
+  verdict  = '充电停住了：枪还插着但车端停了'
+  detail   = '车端已 12 分钟没在充 · 充到 62% · 已充入 18.4 度'
+  advice   = '看一下充电桩是否断电，或换一根线再试'
+  minutes  = 12
+}
+$stallCharging = @{ charge_id = 107; started_at = '2026-12-08T04:09:01Z'; energy_added_kwh = 18.4 }
+
+# ① 停住了 ⇒ 推一条（标题 + 服务端给的事实行与下一步）
+Set-Status @{ active_charge = $stallCharging; charge_stall = $stallBlock }
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '充电停住了') "停住了 ⇒ 推一条「充电停住了」"
+Assert-Eq 1 (Body-Contains @(Get-Bodies) '车端已 12 分钟没在充') "正文带服务端给的**事实行**"
+# ⚠️ 「下一步」在正文的**第二行** ⇒ 日志里那行没有 "[DryRun] 正文:" 前缀
+#   ⇒ 这里读**原始日志**（Get-Bodies 只收带前缀的那一行）。
+Assert-True ((Get-Content -LiteralPath $LogFile -Raw -Encoding utf8) -match '看一下充电桩是否断电') "正文带服务端给的**下一步**"
+
+# ② 同样的状态再来一轮 ⇒ **不许重复推**（告警风暴同款）
+Set-Status @{ active_charge = $stallCharging; charge_stall = $stallBlock }
+Invoke-Watch | Out-Null
+Assert-Eq 1 (Count-Push @(Get-Pushes) '充电停住了') "同样状态 ⇒ 不许重复推"
+
+# ③ 又开始充了 ⇒ 推一条「充电恢复」（闭环）
+Set-Status @{ active_charge = $stallCharging }
+Invoke-Watch | Out-Null
+Assert-Eq 1 (Count-Push @(Get-Pushes) '充电恢复') "恢复 ⇒ 推一条「充电恢复」"
+
+# ④ 服务端没给 charge_stall（老服务端 / 判不出来）⇒ **不推**
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Set-Status @{ active_charge = $stallCharging }
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '充电停住了') "服务端没给 charge_stall ⇒ 不推（不知道 ≠ 停住）"
+
+# ═════════════════════════════════════════════════════════════════
 # 清理 + 汇总
 # ═════════════════════════════════════════════════════════════════
 try { Remove-Item -LiteralPath $Tmp -Recurse -Force -EA SilentlyContinue } catch { }

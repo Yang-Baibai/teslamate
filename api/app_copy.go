@@ -177,6 +177,22 @@ const (
 	appCopyOutcomeUnknown     = "结束方式判断不了"
 )
 
+// ⚠️ **v0.222.0**：「充电停住了」的结论与事实零件（**服务端唯一定义处**）。
+//
+//	verdict = App **常驻**印的那一句（≤ appCopyWidthLimit = 44）；
+//	detail  = 事实行（推送正文 / 明细区；≤ noteLineWidthLimit = 96）；
+//	advice  = 给用户的**下一步**（推送正文里那一句）。
+//
+// ⚠️ 措辞只此一份（ADR #41）⇒ App 与飞书同一句，不各写一套。
+const (
+	appCopyStallInterrupted = "充电停住了：枪还插着但车端停了"
+	appCopyStallNoPower     = "充电停住了：充电桩没供电"
+	appCopyStallStalledTmpl = "车端已 %d 分钟没在充"
+	appCopyStallSocTmpl     = "充到 %d%%"
+	appCopyStallAddedTmpl   = "已充入 %.1f 度"
+	appCopyStallAdvice      = "看一下充电桩是否断电，或换一根线再试"
+)
+
 // copyVisualWidth 视觉宽度（与客户端 vwidth 同一口径：汉字/全角=2，半角=1，空格不计）。
 func copyVisualWidth(s string) int {
 	w := 0

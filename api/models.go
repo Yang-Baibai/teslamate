@@ -360,6 +360,15 @@ type CarStatus struct {
 	// nil = 没东西可说（既没有进行中的充电，也没有任何已结束的会话）。
 	ChargeOutcome *ChargeOutcome `json:"charge_outcome,omitempty"`
 
+	// ⚠️ **v0.222.0**：「充电停住了」—— 进行中的会话，**车端已经不充了**。
+	//
+	// 「还在充吗」历来只看 DB 里那条会话闭没闭合 ⇒ 车端早就不充了，
+	// App 照样印绿色的「充电中」⇒ **假现状**（同一屏两句话）。
+	//
+	// 这里给一条**服务端唯一**的判定（api/charge_stall.go）：
+	// nil = 没有这回事（正常在充 / 不在充 / 判不出来）⇒ App 不显示、飞书不推。
+	ChargeStall *ChargeStall `json:"charge_stall,omitempty"`
+
 	// ⚠️ **v0.79.0：故障码（遥测）**。
 	//
 	// 故障码（`BMS_*` / `DI_*` / `VCFRONT_*` / `CP_*`）**只能**从 Fleet Telemetry 拿 ——

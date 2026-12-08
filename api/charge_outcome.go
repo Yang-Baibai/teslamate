@@ -163,10 +163,19 @@ const (
 
 // FleetCharge 车端 charge_state 里我们用得上的那几个字段。
 type FleetCharge struct {
-	State        string   // charging_state（官方枚举，空 = 没读到）
-	LimitSoc     *int     // charge_limit_soc：充电上限（%）
-	BatteryLevel *int     // battery_level：当前电量（%）
-	EnergyAdded  *float64 // charge_energy_added：本次充入（kWh）
+	State string // charging_state（官方枚举，空 = 没读到）
+	// PortLatched 官方 charge_port_latch：**枪还插着**吗。
+	//
+	// ⚠️ **v0.222.0**：「充电停住了」那条判定要用它
+	//   （枪没插 ⇒ 车端说「停止」只是正常，不是什么故障）。
+	PortLatched *bool
+	// ScheduledPending 官方 scheduled_charging_pending：**预约等待**吗。
+	//
+	// ⚠️ **v0.222.0**：预约等待时车端也说「停止」⇒ 必须排除掉。
+	ScheduledPending *bool
+	LimitSoc         *int     // charge_limit_soc：充电上限（%）
+	BatteryLevel     *int     // battery_level：当前电量（%）
+	EnergyAdded      *float64 // charge_energy_added：本次充入（kWh）
 	// ── ⚠️ **v0.198.0**：「当前充电状态」还要用的三个官方字段 ──────────────
 	PowerKw         *float64 // charger_power：当前充电功率（kW）
 	MinutesToFull   *int     // minutes_to_full_charge：充到上限还差多少分钟
@@ -546,6 +555,13 @@ func chargeContextFromRaw(raw map[string]any) (FleetCharge, bool) {
 		fc.State = strings.TrimSpace(v)
 	}
 	fc.LimitSoc = numIntField(cs, "charge_limit_soc")
+	// ⚠️ **v0.222.0**：两个官方布尔（枪插没插 / 是不是预约等待）。
+	if v, ok := cs["charge_port_latch"].(bool); ok {
+		fc.PortLatched = &v
+	}
+	if v, ok := cs["scheduled_charging_pending"].(bool); ok {
+		fc.ScheduledPending = &v
+	}
 	fc.BatteryLevel = numIntField(cs, "battery_level")
 	fc.EnergyAdded = numFloatField(cs, "charge_energy_added")
 	// ⚠️ **v0.198.0**：当前充电状态要用的三个官方字段。

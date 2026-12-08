@@ -699,7 +699,7 @@ fun StatusScreen(
                         // 现在判定只在服务端做一次；老服务端 / 旧缓存才走本地兜底（ui/LowBattery.kt）。
                         val lowBattery = resolveLowBattery(
                             soc = st.battery_level,
-                            charging = st.active_charge != null,
+                            charging = st.chargingNow(),
                             serverLow = st.low_battery,
                             serverSevere = st.low_battery_severe,
                         )
@@ -741,7 +741,7 @@ fun StatusScreen(
                                                 // 否则切布局时环会「跳」一下。
                                                 SocRing(
                                                     st.battery_level,
-                                                    charging = st.active_charge != null,
+                                                    charging = st.chargingNow(),
                                                     lowBattery = lowBattery,
                                                     baseSizeDp = SOC_RING_MIN_DP,
                                                 )
@@ -768,7 +768,7 @@ fun StatusScreen(
                                     ) {
                                         SocRing(
                                             st.battery_level,
-                                            charging = st.active_charge != null,
+                                            charging = st.chargingNow(),
                                             lowBattery = lowBattery,
                                             baseSizeDp = SOC_RING_MIN_DP,
                                         )
@@ -873,7 +873,7 @@ fun StatusScreen(
                         // 能量条 —— 特斯拉最易识别的视觉母题，充电中转绿
                         EnergyBar(
                             soc = st.battery_level,
-                            charging = st.active_charge != null,
+                            charging = st.chargingNow(),
                             lowBattery = lowBattery,
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
@@ -884,7 +884,12 @@ fun StatusScreen(
                         // 平时（遥测正常、无故障）这张卡**不出现**，首屏布局一点不变。
                         TelemetrySection(st.telemetry)
 
-                        st.active_charge?.let { ChargeNowCard(it) }
+                        // ⚠️ **v0.222.0**：车端说停了（服务端判定的「充电停住了」）
+                        //   ⇒ 印**琥珀**那张卡，**不许**再印绿色的「充电中」
+                        //   （那已经是假现状 —— 车端早就不充了）。
+                        st.chargeStallInfo()?.let { stall ->
+                            ChargeStallCard(stall, st.active_charge)
+                        } ?: st.active_charge?.let { ChargeNowCard(it) }
                         // ⚠️ **v0.78.0**：不充电时，把「上次那次到底怎么了」说出来 ——
                         //    位置与「充电中」卡同一个格（状态卡的槽位），不额外占屏。
                         //    只在有话可说时出现（见 worthShowing）。

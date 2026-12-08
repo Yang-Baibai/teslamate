@@ -136,6 +136,13 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyOutcomeInterrupted,
 		appCopyOutcomeNoPower,
 		appCopyOutcomeUnknown,
+		// ⚠️ **v0.222.0**：「充电停住了」的结论与事实零件（App 常驻印 verdict）。
+		appCopyStallInterrupted,
+		appCopyStallNoPower,
+		appCopyStallStalledTmpl,
+		appCopyStallSocTmpl,
+		appCopyStallAddedTmpl,
+		appCopyStallAdvice,
 		// ⚠️ **v0.204.0**：车况页那两组常驻文案（座舱闷热 / 里程表限定语）。
 		appCopyCabinHeatBothTmpl,
 		appCopyCabinHeatOneTmpl,

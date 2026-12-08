@@ -64,11 +64,16 @@ WITH lp AS (
          cp.charge_energy_added::float8 AS energy_added,
          ch.charger_power, ch.charger_voltage,
          ch.charger_actual_current AS charger_current,
-         ch.charger_phases, ch.fast_charger_present, ch.battery_level
+         ch.charger_phases, ch.fast_charger_present, ch.battery_level,
+         -- ⚠️ **v0.222.0**：最新一条采样的时刻（我们还看不看得见车）
+         --   ＋ 最后一次「功率 > 0」的采样时刻（它从什么时候开始不充了）。
+         ch.date AS last_sample_at,
+         (SELECT max(ch2.date) FROM charges ch2
+           WHERE ch2.charging_process_id = cp.id AND ch2.charger_power > 0) AS last_nz_at
   FROM charging_processes cp
   LEFT JOIN LATERAL (
     SELECT charger_power, charger_voltage, charger_actual_current,
-           charger_phases, fast_charger_present, battery_level
+           charger_phases, fast_charger_present, battery_level, date
     FROM charges WHERE charging_process_id = cp.id ORDER BY date DESC LIMIT 1
   ) ch ON true
   WHERE cp.car_id = $1 AND cp.end_date IS NULL
@@ -160,6 +165,8 @@ SELECT lp.date, lp.battery_level, lp.usable_battery_level,
        ac.charge_id, ac.start_date, ac.energy_added, ac.charger_power,
        ac.charger_voltage, ac.charger_current, ac.charger_phases,
        ac.fast_charger_present, ac.battery_level,
+       -- ⚠️ **v0.222.0**：进行中这场会话的采样时刻（「充电停住了」判定用）。
+       ac.last_sample_at, ac.last_nz_at,
        -- ⚠️ **v0.208.0**：库里最新一场会话的开始时刻（「还在充」的判定基准）。
        acl.latest_start,
        -- ⚠️ v0.78.0：最近一次已结束的充电会话（充电结局判定用）。

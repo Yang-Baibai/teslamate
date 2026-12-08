@@ -652,6 +652,32 @@ Update-Alert $alerted 'charging' ($charging -and $chargingKnown) `
   $endTitle `
   $endBody
 
+# ── 充电停住了（v0.222.0）───────────────────────────────────────────
+#
+# ⚠️ **分工**：判定与文案都在**服务端**（api/charge_stall.go）⇒
+#   这里只读 charge_stall 这块（stalled / outcome / detail / advice）
+#   ⇒ 脚本**不自己判**「停没停」（ADR #38 / ADR #41）。
+#
+# ⚠️ 「上升沿 + 恢复闭环」：停住时推一次；又开始充了推一条「充电恢复」。
+#   （与「充电开始 / 充电结束」那对一样，不许重复推。）
+$stall       = Get-Prop $st 'charge_stall' $null
+$stalled     = ($null -ne $stall) -and ([bool](Get-Prop $stall 'stalled' $false))
+$stallKind   = [string](Get-Prop $stall 'outcome' '')
+$stallDetail = [string](Get-Prop $stall 'detail' '')
+$stallAdvice = [string](Get-Prop $stall 'advice' '')
+# 正文 = 服务端给的**事实行** ＋ 服务端给的**下一步**（客户端一个字都不自己拼）。
+$stallBody = if ($stallDetail) { $stallDetail } else { [string](Get-Prop $stall 'verdict' '') }
+if ($stallAdvice) { $stallBody = "$stallBody`n$stallAdvice" }
+$stallTitle = switch ($stallKind) {
+  'no_power' { "⚠️ $CarName 充电停住了（桩没供电）" }
+  default    { "⚠️ $CarName 充电停住了" }
+}
+Update-Alert $alerted 'charge_stall' $stalled `
+  $stallTitle `
+  $stallBody `
+  "✅ $CarName 充电恢复" `
+  "车端又开始充电了。"
+
 # ── 胎压 ──
 $tpmsDetail = Get-Prop $st 'tpms_alert_detail' ''
 $wheels = @(Get-Prop $st 'tpms_alert_wheels' @())

@@ -119,6 +119,11 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		chargePhase *int
 		chargeFast  *bool
 		chargeSoc   *int
+		// ⚠️ **v0.222.0**：进行中这场会话的**最新采样**时刻与**最后一次非零功率**时刻。
+		//   「充电停住了」那条判定要用这两个：
+		//   「我们还看不看得见车」（最新采样够不够新）＋「它从什么时候开始不充了」。
+		chargeLastSampleAt *time.Time
+		chargeLastNZAt     *time.Time
 		// ⚠️ **v0.208.0**：库里**最新**一场充电会话的开始时刻
 		//   （「还在充」的判定基准 ⇒ 用来识别 TeslaMate 的残留会话）。
 		latestChargeStart *time.Time
@@ -150,6 +155,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		&s.LocationName,
 		&s.State, &s.StateSince,
 		&chargeID, &chargeStart, &chargeAdded, &chargePower, &chargeVolt, &chargeAmps, &chargePhase, &chargeFast, &chargeSoc,
+		&chargeLastSampleAt, &chargeLastNZAt,
 		&latestChargeStart,
 		// ⚠️ v0.78.0：最近一次**已结束**的充电会话（充电结局判定用）。
 		&lastChargeID, &lastChargeEndedAt, &lastChargeEndSoc, &lastChargeEnergy, &lastChargeMinutes,
@@ -414,6 +420,37 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	//   同一份轮询数据，「是不是当前的」只能有一个答案（ADR #38）：
 	//   车睡着 ⇒ 缓存停更 ⇒ 值是「断线前的最后已知值」⇒ Stale=true。
 	s.ChargeStatus = currentChargeStatus(pollState)
+
+	// ⚠️ **v0.222.0**：「充电停住了」—— 进行中的会话，**车端已经不充了**。
+	//
+	//   「还在充吗」历来只看 DB 里那条会话闭没闭合（[IsChargeActive]）
+	//   ⇒ 车端早就不充了，App 照样印绿色的「充电中」⇒ **假现状**。
+	//   ⇒ 这里补一条**服务端唯一**的判定（api/charge_stall.go），
+	//      App 与飞书都只读它的结论（ADR #38 / #41）。
+	//
+	//   ⚠️ 判不出来 ⇒ 不给这个块（nil）⇒ App 不显示、飞书不推
+	//      （宁可不说，也不说错）。
+	if activeCharging && chargeID != nil {
+		fc, hasFleet := teslaChargeContext()
+		stall := EvaluateChargeStall(ChargeStallFacts{
+			ActiveCharging: true,
+			FleetState:     fc.State,
+			// ⚠️ 新鲜度用**同一条**判据（车醒着没有）——
+			//   车睡着 ⇒ 那只是「上次已知值」，不能当现状（ADR #38）。
+			FleetFresh:     hasFleet && cabinReadingCurrent(pollState),
+			PortLatched:    fc.PortLatched,
+			ScheduledPend:  fc.ScheduledPending,
+			LastChargingAt: chargeLastNZAt,
+			LastSampleAt:   chargeLastSampleAt,
+			LastSampleKW:   chargePower,
+			Now:            time.Now().UTC(),
+			Soc:            chargeSoc,
+			EnergyAdded:    chargeAdded,
+		})
+		if stall.Stalled {
+			s.ChargeStall = &stall
+		}
+	}
 
 	// ⚠️ **v0.137.0**：顶层 `inside_temp` 收窄为「**当前**读到的车内温度」。
 	// 读数不是当前的 ⇒ 置 null ⇒ App 的「车内温度」格显示「—」（既有 `?:` 兜底，

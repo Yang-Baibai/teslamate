@@ -138,6 +138,26 @@ data class ActiveDrive(
  *
  * ⇒ App 只读结果，不算阈值（和 `tpms_alert` 一样：判定只有一处）。
  */
+/**
+ * ⚠️ **v0.222.0**：「充电停住了」（服务端**唯一**判定，App 只透传）。
+ *
+ * - stalled = 是不是真的停住了（false / 缺这个块 ⇒ 没有这回事）
+ * - outcome = interrupted（枪插着、车端停了）/ no_power（桩没供电）
+ * - verdict = 一句结论（App 常驻印它，**逐字**）
+ * - detail = 事实行（充到多少 / 充了多少 / 停了多久）
+ * - advice = 给用户的下一步
+ */
+@Serializable
+data class ChargeStall(
+    val stalled: Boolean = false,
+    val outcome: String = "",
+    val verdict: String = "",
+    val detail: String = "",
+    val advice: String = "",
+    val minutes: Int = 0,
+    @Serializable(with = InstantSer::class) val since: Instant? = null,
+)
+
 @Serializable
 data class ChargeOutcome(
     /** 车端原始的 charging_state（排查用，不解释） */
@@ -755,6 +775,12 @@ data class CarStatus(
      * null = 这台车还没有过充电记录 / 没有判定结果。
      */
     val charge_outcome: ChargeOutcome? = null,
+    /**
+     * ⚠️ **v0.222.0**：「充电停住了」（服务端判定）。
+     *
+     * null = 没有这回事（正常在充 / 不在充 / 判不出来）⇒ App 不显示。
+     */
+    val charge_stall: ChargeStall? = null,
     /**
      * ⚠️ **v0.79.0**：**故障码**（Fleet Telemetry）。
      *
