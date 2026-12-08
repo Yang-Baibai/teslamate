@@ -13,7 +13,7 @@
   },
   "_页面源文件": {
     "_说明": "「界面」栏 → App 源文件的对应关系（**手写登记、机器核对**）：Hermes 闸门 36 要求「清单说某条结论在「某页」」时，那一页登记的源文件里必须真的读得到它（闸门 35 查不出这一层 —— 它只验「App 源码里读得到」）。⚠️ 只许放 **ui/** 下的渲染文件；模型层（Api.kt）不许放（每个字段都在那儿声明 ⇒ 判据会永远绿）。",
-    "车况页": ["ui/StatusScreen.kt", "ui/StatusStore.kt", "ui/BatteryHealthCard.kt", "ui/BatteryTrendChart.kt", "ui/BatteryNote.kt", "ui/BatteryStateCard.kt", "ui/DriveScoreCard.kt", "ui/RecentSummaryCard.kt", "ui/SummaryMetrics.kt", "ui/StayPointsCard.kt", "ui/TodayWeekRow.kt", "ui/UsageMetrics.kt", "ui/InfoTileRow.kt", "ui/LastReadNote.kt", "ui/LowBattery.kt", "ui/Maintenance.kt", "ui/TrackMap.kt", "ui/FleetNotice.kt", "ui/LockedPhrase.kt", "ui/RangeModel.kt", "ui/RangeArrangement.kt", "ui/RangeLayout.kt"],
+    "车况页": ["ui/StatusScreen.kt", "ui/StatusStore.kt", "ui/BatteryHealthCard.kt", "ui/BatteryTrendChart.kt", "ui/BatteryNote.kt", "ui/BatteryStateCard.kt", "ui/DriveScoreCard.kt", "ui/RecentSummaryCard.kt", "ui/SummaryMetrics.kt", "ui/StayPointsCard.kt", "ui/TodayWeekRow.kt", "ui/UsageMetrics.kt", "ui/InfoTileRow.kt", "ui/LastReadNote.kt", "ui/LowBattery.kt", "ui/Maintenance.kt", "ui/TrackMap.kt", "ui/FleetNotice.kt", "ui/LockedPhrase.kt", "ui/ChargeStall.kt", "ui/RangeModel.kt", "ui/RangeArrangement.kt", "ui/RangeLayout.kt"],
     "车控页": ["ui/ControlScreen.kt", "ui/VehicleControlCard.kt", "ui/LockedPhrase.kt", "ui/CommandGrid.kt", "ui/CommandLabels.kt", "ui/CommandParams.kt"],
     "记录页": ["ui/RecordsScreen.kt", "ui/RecordsStore.kt", "ui/RangeSegments.kt", "ui/ChargeListPage.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/ChargeListCap.kt", "ui/ChargeStats.kt", "ui/DriveComponents.kt", "ui/DriveScoreCard.kt", "ui/RoutePlan.kt", "ui/RouteJourney.kt", "ui/RouteMargin.kt", "ui/RouteHistory.kt", "ui/Charts.kt", "ui/TrackMap.kt", "ui/PushTransition.kt"],
     "用量页": ["ui/StatsScreen.kt", "ui/RecordsStore.kt", "ui/UsageMetrics.kt", "ui/EnergyProfileCard.kt", "ui/EnergyProfile.kt", "ui/EnergyNote.kt", "ui/PowerProfile.kt", "ui/ChargeCost.kt", "ui/CostNote.kt", "ui/BatteryNote.kt", "ui/BatteryHealthCard.kt", "ui/BatteryDecay.kt", "ui/BatteryTrendChart.kt", "ui/Charts.kt", "ui/TodayWeekRow.kt"],
@@ -330,6 +330,20 @@
       ],
       "状态": "covered",
       "client_source": "服务端 /status charge_outcome（App 只渲染；worthShowing 只决定要不要显示）"
+    },
+    {
+      "id": "charge_stall",
+      "结论": "充电停住了（枪还插着但车端不充了 / 桩没供电）",
+      "界面": "车况页",
+      "服务端": "/status charge_stall stalled",
+      "mcp": [],
+      "状态": "gap",
+      "client_source": "服务端 /status charge_stall（App 只透传 verdict / detail / advice）",
+      "理由": [
+        "⚠️ **v0.222.0 新增**：判定**只在服务端**（api/charge_stall.go，七个条件缺一不可）⇒ App 与飞书只读同一份结论。",
+        "**Hermes 还问不出来**（`mcp` 为空 ⇒ 状态是 gap）：这一轮**没动** `mcp/teslamate_mcp.py`（动了就得重启网关并把验证打在活进程上）⇒ 留给单独一轮。",
+        "⚠️ 飞书的**推送**不受影响（推送脚本直接读 `/status` 的 `charge_stall` 块）⇒ 车主照样会收到「充电停住了」。"
+      ]
     },
     {
       "id": "charge_measured_80",
