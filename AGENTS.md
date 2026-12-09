@@ -242,6 +242,11 @@ panic `open /certs/server.crt: no such file or directory` ⇒ **崩溃循环**�
 
 ## 交付前
 
+⚠️ **Go 文件必须是 LF**（2026-12-10 实测踩到，白排查一轮）：
+本机 git 的 `core.autocrlf=true` ⇒ **新克隆 / 新 checkout** 的 `.go` 文件会是 **CRLF**
+⇒ `gofmt -l` 把它们**全列出来** ⇒ 服务端闸门 ⑥ 直接报红（代码其实没问题）。
+⇒ 修法：容器里 `gofmt -w <文件>`（gofmt 写出 LF）；仓库的 `.gitattributes` 已钉死 `*.go text eol=lf`。
+
 ```bash
 bash scripts/server-gates.sh && bash scripts/client-gates.sh && bash scripts/smoke.sh
 ```
