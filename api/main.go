@@ -159,6 +159,9 @@ func main() {
 	// ⚠️ v0.108.0（用户反馈 #27）：充电统计的三个区间（近 7 天 / 近 30 天 / 全部）。
 	//   区间口径与聚合都在服务端（App 只渲染）—— 理由见 api/charge_stats.go。
 	mux.HandleFunc("GET /api/v1/cars/{id}/charge_stats", auth(handleChargeStats))
+	// ⚠️ **v0.227.0**：「常充地点」**下钻** —— 点某个地点 ⇒ 看那儿每一场充电。
+	//   聚合头复用卡片那个聚合函数 ⇒ 卡片与下钻页的数字必然一致（ADR #38）。
+	mux.HandleFunc("GET /api/v1/cars/{id}/charge_places/{place_key}/sessions", auth(handleChargePlaceSessions))
 	// ⚠️ **v0.111.0**：充电简报（服务端渲染好的一段话）——
 	//   给 Hermes / 飞书的周期性推送用（判定与文案都在服务端，见 api/charge_brief.go）。
 	mux.HandleFunc("GET /api/v1/cars/{id}/charge_brief", auth(handleChargeBrief))

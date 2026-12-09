@@ -1591,6 +1591,125 @@ def teslamate_charge_stats(period: str = "7d") -> dict:
             _fmt_tz(lf.get("date"), tz), lf.get("from_soc"), lf.get("to_soc"))
     else:
         out["上次充满"] = "这个区间里没有充满过"
+    # ⚠️ **v0.227.0**：**常充地点**也透传（App 看得到 ⇒ 飞书也得问得到）。
+    #   这里只报**前 3 处**（完整清单太长）⇒ 想知道某处的明细用
+    #   teslamate_charge_place_sessions（按地点名或 place_key 查）。
+    places = rng.get("places") or []
+    if places:
+        out["常充地点数"] = len(places)
+        out["常充地点"] = [
+            {
+                "地点": p.get("label"),
+                "事实": p.get("subtitle"),
+                "place_key": p.get("place_key"),
+            }
+            for p in places[:3]
+        ]
+    return out
+
+
+@mcp.tool(annotations=RO)
+def teslamate_charge_place_sessions(place: str, period: str = "all") -> dict:
+    """查**某个充电地点的历史明细**：那儿充过几次、每次多少度、多久、平均多快。
+
+    **什么时候用**：用户问「我在石化大道西充过几次」「那个桩我一共充了多少度」
+    「我常去那个充电点快不快」「最近一次在那儿充是什么时候」—— 都归它。
+
+    ⚠️ **地点怎么写**：可以是**地点名的一部分**（「石化大道西」），
+    也可以是 teslamate_charge_stats 给的 place_key（「a83」）。
+    ⇒ 匹配到多个会把候选列出来让你挑；一个都没有会列出候选地点。
+
+    ⚠️ **区间只有这四个**：7d / 30d / month（**本月 = 自然月**，**不是** 30 天）
+    / all（全部历史）—— 与 teslamate_charge_stats **同一套窗口**。
+
+    ⚠️ **数字都是服务端的**：这里不自己算功率、不自己拼事实行（ADR #38 / ADR #41）。
+    """
+    key = _CHARGE_RANGE_ALIAS.get(str(period).strip().lower())
+    if key is None:
+        return {
+            "错误": "区间只能是 7d / 30d / month / all",
+            "收到": period,
+        }
+    q = str(place).strip()
+    if not q:
+        return {"错误": "请给出地点名或地点标识"}
+    try:
+        stats = _get(f"/api/v1/cars/{CAR_ID}/charge_stats")
+    except Exception as e:
+        return {"错误": "取不到充电统计", "详情": str(e)}
+    if not isinstance(stats, dict) or "error" in stats:
+        return {"错误": "取不到充电统计", "详情": stats}
+    rng = next(
+        (r for r in (stats.get("ranges") or [])
+         if isinstance(r, dict) and r.get("key") == key),
+        None,
+    )
+    if rng is None:
+        return {"错误": "服务端没有这个区间", "区间": key}
+    places = [p for p in (rng.get("places") or []) if isinstance(p, dict)]
+    ql = q.lower()
+    hits = [
+        p for p in places
+        if str(p.get("place_key") or "").lower() == ql
+        or ql in str(p.get("label") or "").lower()
+    ]
+    if not hits:
+        return {
+            "错误": "没找到这个地点",
+            "区间": _CHARGE_RANGE_CN.get(key, key),
+            "候选地点": [p.get("label") for p in places[:8]],
+        }
+    if len(hits) > 1:
+        return {
+            "错误": "匹配到多个地点，请说清楚是哪一个",
+            "候选": [
+                {"地点": p.get("label"), "place_key": p.get("place_key")}
+                for p in hits[:8]
+            ],
+        }
+    pkey = str(hits[0].get("place_key") or "")
+    try:
+        data = _get(f"/api/v1/cars/{CAR_ID}/charge_places/{pkey}/sessions?range={key}")
+    except Exception as e:
+        return {"错误": "取不到这个地点的明细", "详情": str(e)}
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到这个地点的明细", "详情": data}
+    tz = stats.get("server_timezone") or "Asia/Shanghai"
+    out = {
+        "地点": data.get("label"),
+        "place_key": data.get("place_key"),
+        "区间": _CHARGE_RANGE_CN.get(key, key),
+        "窗口起点": _fmt_tz(data.get("window_start"), tz),
+        "窗口终点": _fmt_tz(data.get("window_end"), tz),
+        "场次": data.get("sessions"),
+        "充入(度)": data.get("kwh"),
+        "直流场次": data.get("dc_sessions"),
+        "快慢": data.get("kind"),
+        "最早一次": _fmt_tz(data.get("first_at"), tz),
+        "最近一次": _fmt_tz(data.get("last_at"), tz),
+        "明细": [
+            {
+                "时间": _fmt_tz(s.get("at"), tz),
+                "充入(度)": s.get("kwh"),
+                "时长(分钟)": s.get("minutes"),
+                "平均功率(kW)": s.get("power_kw"),
+                "起止电量": (
+                    "%s%%→%s%%" % (s.get("from_soc"), s.get("to_soc"))
+                    if s.get("from_soc") is not None and s.get("to_soc") is not None
+                    else None
+                ),
+                "快慢": s.get("kind"),
+            }
+            for s in (data.get("charge_sessions") or [])
+        ],
+    }
+    # ⚠️ **服务端渲染好的事实行**（逐字透传，ADR #41）。
+    if data.get("subtitle"):
+        out["事实行"] = data.get("subtitle")
+    if data.get("avg_minutes") is not None:
+        out["平均时长(分钟)"] = data.get("avg_minutes")
+    if data.get("avg_power_kw") is not None:
+        out["平均功率(kW)"] = data.get("avg_power_kw")
     return out
 
 

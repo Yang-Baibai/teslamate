@@ -1311,6 +1311,59 @@ data class ChargePlace(
     val subtitle: String = "",
 )
 
+/**
+ * ⚠️ **v0.227.0**：某一场在某个地点的充电（**明细**）。
+ *
+ * ⚠️ 数值全是服务端给的 —— 客户端不自己算功率、不自己造词（ADR #41）。
+ */
+@Serializable
+data class ChargePlaceSession(
+    /** 开始时刻。 */
+    @Serializable(with = InstantSer::class) val at: Instant? = null,
+    /** 充入度数。 */
+    val kwh: Double = 0.0,
+    /** 停留时长（分钟）；null = 没这组数据（不给数，不编）。 */
+    val minutes: Int? = null,
+    /** 这一场的实际平均功率（kW）；null = 算不出来（不给数，不编）。 */
+    val power_kw: Int? = null,
+    /** 起始电量（%）。 */
+    val from_soc: Int? = null,
+    /** 结束电量（%）。 */
+    val to_soc: Int? = null,
+    /** 快慢类型（**服务端的词**：「直流」/「交流」）。 */
+    val kind: String = "",
+)
+
+/**
+ * ⚠️ **v0.227.0**：某个「常充地点」的详情（聚合头 + 会话明细）。
+ *
+ * ⚠️ 聚合头与服务端那张卡**同一份聚合** ⇒ 卡片说 15 场，这里也是 15 场（不会漂）。
+ */
+@Serializable
+data class ChargePlaceDetail(
+    val place_key: String = "",
+    val label: String = "",
+    /** 服务端渲染好的事实行（客户端**逐字透传**，不自己再拼一句）。 */
+    val subtitle: String = "",
+    val sessions: Int = 0,
+    val kwh: Double = 0.0,
+    val minutes: Double = 0.0,
+    val with_duration: Int = 0,
+    val dc_sessions: Int = 0,
+    val kind: String = "",
+    val avg_minutes: Int? = null,
+    val avg_power_kw: Int? = null,
+    /** 这个地点最早一次充电。 */
+    @Serializable(with = InstantSer::class) val first_at: Instant? = null,
+    /** 这个地点最近一次充电。 */
+    @Serializable(with = InstantSer::class) val last_at: Instant? = null,
+    /** 这次查询实际覆盖的区间边界。 */
+    @Serializable(with = InstantSer::class) val window_start: Instant? = null,
+    @Serializable(with = InstantSer::class) val window_end: Instant? = null,
+    val range_key: String = "",
+    val charge_sessions: List<ChargePlaceSession> = emptyList(),
+)
+
 /** 一个统计区间的充电聚合。 */
 @Serializable
 data class ChargeStatsRange(
@@ -2524,6 +2577,22 @@ class Api private constructor(private val base: String, private val token: Strin
      */
     fun chargeStats(carId: Int): ChargeStats =
         get("/api/v1/cars/$carId/charge_stats")
+    /**
+     * ⚠️ **v0.227.0**：某个地点的充电会话明细（服务端查**全表**）。
+     *
+     * ⚠️ 为什么不在客户端拿那份充电列表自己筛：那份列表有 300 条上限
+     * ⇒ 筛出来的结果会**静默截断**（ADR #38：同一事实只留一处）。
+     */
+    fun chargePlaceSessions(carId: Int, placeKey: String, range: String): ChargePlaceDetail {
+        // ⚠️ **place_key 是服务端给的**身份键（'g12' / 'a12345'）
+        //   ⇒ 先校验形状再拼 URL（万一将来服务端改了键的形状，也不会拼出奇怪的 URL）。
+        val safeKey = placeKey.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+        val safeRange = range.filter { it.isLetterOrDigit() }
+        if (safeKey.isEmpty() || safeKey.length != placeKey.length || safeRange.length != range.length) {
+            throw IllegalArgumentException("地点标识或区间不合法")
+        }
+        return get("/api/v1/cars/$carId/charge_places/$safeKey/sessions?range=$safeRange")
+    }
     fun battery(carId: Int): BatteryHealth = get("/api/v1/cars/$carId/battery")
     fun appLatest(): AppLatest = get("/api/v1/app/latest")
 

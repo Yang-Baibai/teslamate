@@ -1270,6 +1270,49 @@ def check_charge_places_contract() -> list:
     return bad
 
 
+def check_charge_place_sessions_contract() -> list:
+    """「常充地点」**下钻**：MCP 的明细必须与服务端**同一份**（同一批场次、同一组数）。
+
+    ⚠️ **数据驱动**：从服务端的地点列表里取**第一个真实地点**来比
+    ⇒ 不写死地名（写死就会随数据变化而假红）。
+    ⚠️ 一个地点都没有 ⇒ 无从比对 ⇒ **不算不合规**（不是错，是没数据）。
+    """
+    bad = []
+    try:
+        stats = T._get("/api/v1/cars/%s/charge_stats" % T.CAR_ID)
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(stats, dict) or "error" in stats:
+        return ["充电统计取不到：%r" % (stats,)]
+    rng = next((r for r in (stats.get("ranges") or [])
+                if isinstance(r, dict) and r.get("key") == "all"), None)
+    places = (rng or {}).get("places") or []
+    if not places:
+        return []
+    key = places[0].get("place_key")
+    if not key:
+        return []
+    try:
+        srv = T._get("/api/v1/cars/%s/charge_places/%s/sessions?range=all" % (T.CAR_ID, key))
+        tool = T.teslamate_charge_place_sessions(place=str(key), period="all")
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(srv, dict) or "error" in srv:
+        return ["服务端明细取不到：%r" % (srv,)]
+    if not isinstance(tool, dict) or "错误" in tool:
+        return ["MCP 地点明细工具取不到：%r" % (tool,)]
+    if tool.get("场次") != srv.get("sessions"):
+        bad.append("MCP 的「场次」=%r 与服务端 %r 不一致 ⇒ 两端各算一套"
+                   % (tool.get("场次"), srv.get("sessions")))
+    if tool.get("充入(度)") != srv.get("kwh"):
+        bad.append("MCP 的「充入(度)」=%r 与服务端 %r 不一致"
+                   % (tool.get("充入(度)"), srv.get("kwh")))
+    if len(tool.get("明细") or []) != len(srv.get("charge_sessions") or []):
+        bad.append("MCP 的明细条数=%d 与服务端 %d 不一致"
+                   % (len(tool.get("明细") or []), len(srv.get("charge_sessions") or [])))
+    return bad
+
+
 def check_low_battery_contract() -> list:
     """「低电量」必须**与服务端同一份**，MCP 不许自己重算。
 
@@ -2390,6 +2433,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 「充电地点」与服务端是**同一份**"
               % ("teslamate_charge_brief", "充电地点契约"))
     bad.extend(places_bad)
+
+    drill_bad = check_charge_place_sessions_contract()
+    for b in drill_bad:
+        print("  ✗ %s" % b)
+    if not drill_bad:
+        print("  ✓ %-26s %-24s 「地点下钻」与服务端是**同一份**（场次/度数/明细条数）"
+              % ("teslamate_charge_place_sessions", "地点下钻契约"))
+    bad.extend(drill_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

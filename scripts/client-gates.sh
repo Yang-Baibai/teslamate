@@ -2393,7 +2393,13 @@ import pathlib, re, sys
 MCP = pathlib.Path('mcp/teslamate_mcp.py')
 MODELS = pathlib.Path('api/models.go')
 STATS = pathlib.Path('api/charge_stats.go')
-for p in (MCP, MODELS, STATS):
+# ⚠️ **v0.227.0**：常充地点的结构体**不在 models.go**
+#   （在 api/charge_places.go 与 api/charge_place_sessions.go）
+#   ⇒ 一起扫，否则 MCP 读 label / place_key / subtitle 会被判成
+#   「服务端没这个键」（**假红**：键是真的，只是那个结构体在另一个文件里）。
+PLACES = pathlib.Path('api/charge_places.go')
+PLACE_SESS = pathlib.Path('api/charge_place_sessions.go')
+for p in (MCP, MODELS, STATS, PLACES, PLACE_SESS):
     if not p.exists():
         print('找不到 %s —— 这道闸门要跟着改' % p)
         sys.exit(1)
@@ -2401,6 +2407,10 @@ for p in (MCP, MODELS, STATS):
 mcp = MCP.read_text(encoding='utf-8', errors='replace')
 models = MODELS.read_text(encoding='utf-8', errors='replace')
 stats = STATS.read_text(encoding='utf-8', errors='replace')
+places_src = PLACES.read_text(encoding='utf-8', errors='replace')
+place_sess_src = PLACE_SESS.read_text(encoding='utf-8', errors='replace')
+# ⚠️ 结构体分散在几个文件里 ⇒ 合并后再找（判据不依赖「哪个文件」这种写法形态）。
+go_src = "\n".join([models, places_src, place_sess_src])
 
 problems = []
 
@@ -2413,10 +2423,11 @@ def go_struct_tags(src, name):
 
 
 server_tags = set()
-for name in ('ChargeStats', 'ChargeStatsRange', 'ChargeStatsLastFull'):
-    t = go_struct_tags(models, name)
+for name in ('ChargeStats', 'ChargeStatsRange', 'ChargeStatsLastFull',
+             'ChargePlace', 'ChargePlaceDetail', 'ChargePlaceSession'):
+    t = go_struct_tags(go_src, name)
     if t is None:
-        problems.append('服务端找不到 type %s（api/models.go）' % name)
+        problems.append('服务端找不到 type %s（api/*.go）' % name)
     else:
         server_tags |= t
 
@@ -2458,6 +2469,32 @@ for k in sorted(read_keys):
     if k not in server_tags:
         problems.append('MCP 读了服务端的 %s，但服务端结构体里没有这个键 ⇒ '
                         '工具会静默返回 null（v0.72.0 同款事故）' % k)
+
+# ⚠️ **v0.227.0**：新工具「地点下钻」读的键**也要**对得上
+#    （以前只查统计工具 ⇒ 新端点的键名写错 ⇒ 工具静默返回 null ⇒ 没人看得出来）。
+_dm = re.search(r'def\s+teslamate_charge_place_sessions\s*\(', mcp)
+if not _dm:
+    problems.append('MCP 里找不到 teslamate_charge_place_sessions（mcp/teslamate_mcp.py）')
+else:
+    _i = _dm.end() - 1
+    _depth = 0
+    while _i < len(mcp):
+        _c = mcp[_i]
+        if _c == '(':
+            _depth += 1
+        elif _c == ')':
+            _depth -= 1
+            if _depth == 0:
+                break
+        _i += 1
+    _colon = mcp.find(':', _i)
+    _rest = mcp[_colon + 1:] if _colon >= 0 else ''
+    _n2 = re.search(r'\n@mcp\.tool\s*\(', _rest)
+    _drill = _rest[:_n2.start()] if _n2 else _rest
+    for k in sorted(set(re.findall(r'\.get\("([^"]+)"\)', _drill))):
+        if k not in server_tags:
+            problems.append('MCP 读了服务端的 %s，但服务端结构体里没有这个键 ⇒ '
+                            '工具会静默返回 null（v0.72.0 同款事故）' % k)
 
 # ③ MCP 的两张区间表必须指向服务端真有的档位
 tm = re.search(r'_CHARGE_RANGE_CN\s*=\s*\{(.*?)\n\}', mcp, re.S)

@@ -145,6 +145,26 @@ sealed interface RecordSelection {
      * 数据不用重新拉 —— 记录页本来就已经拉了 `api.charges(carId, 300)`。
      */
     data object ChList : RecordSelection
+
+    /**
+     * ⚠️ **v0.227.0**：「常充地点」**全量页**。
+     *
+     * 那张卡只报前 3 处，而实测「全部历史」有 **61 处**
+     * ⇒ 以前**没有任何界面能看到全部** ⇒ 现在给一个入口。
+     *
+     * ⚠️ 只带**区间键** —— 地点列表从 [store.chargeStats] 取（同一份数据，
+     * 不另拉、不另算）。
+     */
+    data class ChPlaces(val rangeKey: String) : RecordSelection
+
+    /**
+     * ⚠️ **v0.227.0**：某个地点的**下钻页**（那儿每一场充电）。
+     */
+    data class ChPlace(
+        val placeKey: String,
+        val label: String,
+        val rangeKey: String,
+    ) : RecordSelection
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -473,6 +493,28 @@ fun RecordsScreen(
                     onRetryStats = {
                         scope.launch { store.load(api, settings.carId, force = true) }
                     },
+                    // ⚠️ **v0.227.0**：「查看全部」⇒ 进全量地点页（同一份数据）。
+                    onOpenPlaces = { rk -> onSelectionChange(RecordSelection.ChPlaces(rk)) },
+                )
+                // ⚠️ **v0.227.0**：「常充地点」全量页 —— 地点列表用**服务端那份**
+                //   （`store.chargeStats`）⇒ 与卡片、飞书同一个数。
+                is RecordSelection.ChPlaces -> ChargePlacesPage(
+                    places = store.chargeStats?.ranges
+                        ?.firstOrNull { it.key == sel.rangeKey }?.places.orEmpty(),
+                    rangeLabel = chargeRangeLabels[chargeRangeIndex(sel.rangeKey)],
+                    onSelect = { p ->
+                        onSelectionChange(RecordSelection.ChPlace(p.place_key, p.label, sel.rangeKey))
+                    },
+                    onBack = { onSelectionChange(null) },
+                )
+                // ⚠️ **v0.227.0**：地点下钻页（明细由服务端查**全表**）。
+                is RecordSelection.ChPlace -> ChargePlaceDetailPage(
+                    carId = settings.carId,
+                    placeKey = sel.placeKey,
+                    placeLabel = sel.label,
+                    rangeKey = sel.rangeKey,
+                    api = api,
+                    onBack = { onSelectionChange(null) },
                 )
             }
             // ⚠️ v0.71.0：`edgeActive` 把投影限制在**转场期间**。

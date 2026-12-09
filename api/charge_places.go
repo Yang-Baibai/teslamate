@@ -46,6 +46,9 @@ WITH RECURSIVE` + cteAddrNorm + `,
 SELECT cp.start_date,
        cp.charge_energy_added::float8,
        cp.duration_min,
+       -- ⚠️ **v0.227.0**：起止电量（下钻页那一行「从 X% 充到 Y%」）。
+       cp.start_battery_level,
+       cp.end_battery_level,
        COALESCE(cd.is_dc, false) AS is_dc,
        COALESCE('g' || g.id::text, 'a' || an.comp_min::text) AS place_key,
        -- ⚠️ **v0.226.0**：标签 = 「地址第一段 + POI 名」（两者不同时）。
@@ -99,9 +102,12 @@ type chargePlaceRow struct {
 	StartDate   time.Time
 	EnergyAdded float64
 	DurationMin *int
-	IsDC        bool
-	PlaceKey    *string
-	PlaceLabel  *string
+	// ⚠️ **v0.227.0**：起止电量（下钻页要显示「这次从多少充到多少」）。
+	StartSoc   *int
+	EndSoc     *int
+	IsDC       bool
+	PlaceKey   *string
+	PlaceLabel *string
 }
 
 // ChargePlace 一个「常充地点」的聚合。
@@ -318,6 +324,7 @@ func loadChargePlaces(ctx context.Context, carID int) ([]chargePlaceRow, error) 
 	for rows.Next() {
 		var r chargePlaceRow
 		if err := rows.Scan(&r.StartDate, &r.EnergyAdded, &r.DurationMin,
+			&r.StartSoc, &r.EndSoc,
 			&r.IsDC, &r.PlaceKey, &r.PlaceLabel); err != nil {
 			return nil, err
 		}

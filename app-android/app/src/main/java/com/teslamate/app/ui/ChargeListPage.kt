@@ -2,8 +2,9 @@ package com.teslamate.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,6 +67,7 @@ import kotlin.math.roundToInt
  * 所以**永远只有一层** `AnimatedContent` —— 这正是当初把充电页搁置的那个风险点，
  * 现在从架构上绕开了，而不是靠小心避开。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChargeListPage(
     charges: List<Charge>,
@@ -84,6 +86,10 @@ fun ChargeListPage(
     chargeStats: ChargeStats? = null,
     /** 统计没拿到时的重试（重新拉一次记录页数据）。 */
     onRetryStats: () -> Unit = {},
+    /**
+     * ⚠️ **v0.227.0**：「查看全部」的出口（进全量地点页）—— 带当前区间键。
+     */
+    onOpenPlaces: (String) -> Unit = {},
 ) {
     // 分组必须在 LazyColumn **外面**算 ——
     // LazyListScope 的 content lambda **不是** @Composable 作用域，
@@ -158,9 +164,15 @@ fun ChargeListPage(
                             hero = true,
                         )
                         Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
+                        // ⚠️ **v0.227.0**：**FlowRow**（不是 Row）——
+                        //   2026-12-10 模拟器（1440×3200@600，**200% 字号**）实测：
+                        //   横排放不下 ⇒ 「交流 112 度 · 8 次」被挤成**一列竖字**
+                        //   （数字一个一个往下掉）⇒ 放不下就整体换行。
+                        //   （与 v0.8.10 给充电行定的规矩同型。）
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             InlineMetric("直流", "${range.dc_kwh.fmt(0)} 度 · ${range.dc_count} 次")
                             InlineMetric("交流", "${range.ac_kwh.fmt(0)} 度 · ${range.ac_count} 次")
@@ -235,6 +247,8 @@ fun ChargeListPage(
 					ChargePlacesCard(
 						places = places,
 						rangeLabel = chargeRangeLabels[chargeRangeIndex(rangeKey)],
+						// ⚠️ **v0.227.0**：全量入口（以前只有前 3 处能看到）。
+						onOpenAll = { onOpenPlaces(rangeKey) },
 					)
 				}
 			}

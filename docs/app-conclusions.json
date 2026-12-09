@@ -351,14 +351,17 @@
       "id": "charge_places",
       "结论": "我常在哪儿充电（按地点聚合：场次 / 度数 / 平均时长 / 快慢）",
       "界面": "记录页",
-      "服务端": "/charge_stats places label sessions kwh subtitle",
+      "服务端": "/charge_stats places label sessions kwh subtitle ＋ /charge_places/{place_key}/sessions（某地点逐场明细）",
       "mcp": [
-        "teslamate_charge_brief"
+        "teslamate_charge_brief",
+        "teslamate_charge_place_sessions"
       ],
       "状态": "covered",
-      "client_source": "服务端 /charge_stats 的每个区间里的 places（App 只透传；区间跟统计卡一起切）",
+      "client_source": "服务端 /charge_stats 的每个区间里的 places（App 只透传；区间跟统计卡一起切）＋ /charge_places/{place_key}/sessions 的逐场明细（App 只渲染）",
       "理由": [
         "⚠️ **v0.224.0 新增**：充电记录页原来只说「充了多少度」，**不说在哪儿充的** ⇒ 车主看不出充电习惯。",
+        "✅ **v0.227.0 补**：卡上只报前 3 处 ⇒ 全量 **61 处**以前**没有任何界面能看到** ⇒ 现在卡底有「查看全部」入口 → 全量页 → 点某处看**逐场明细**；下钻的**聚合头复用卡片那个聚合函数**（同一批明细）⇒ 两处数字必然一致；明细由服务端查**全表**（不受 App 那份 300 条列表限制 ⇒ 不会静默截断）。",
+        "✅ **v0.227.0 补**：MCP 新增 teslamate_charge_place_sessions（按地名或 place_key 查）⇒ 飞书里能问「我在石化大道西充过几次」；契约自检里有一条「地点下钻契约」比对场次 / 度数 / 明细条数。",
         "⚠️ 口径**数据驱动**（ADR #137）：地点**身份键**与充电列表的 place_key 同一份 ⇒ 同一个地方不会被拆成两个；「家充 / 公共」那套围栏归属对这台车**永远不准**（围栏覆盖不到实际充电点）⇒ 不用它。",
         "⚠️ **快慢类型与平均时长由服务端算好**（kind / avg_minutes）⇒ 客户端不自己推断（ADR #41）。"
       ]
