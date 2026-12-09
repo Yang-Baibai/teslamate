@@ -4333,6 +4333,10 @@ import pathlib, re, sys
 ROOT = pathlib.Path('app-android/app/src/main/java')
 TESTROOT = pathlib.Path('app-android/app/src/test')
 ALLOW = {'com/teslamate/app/ui/BatteryDecay.kt',
+         # ⚠️ **v0.228.0**：「这趟为什么费电」卡读了服务端的 caveat
+         #   （短途 / 样本不足时**明说**为什么没有结论）⇒ 进白名单。
+         # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（TripEnergyCardTest）。
+         'com/teslamate/app/ui/TripEnergyCard.kt',
          # ⚠️ **v0.175.0**：实测满电续航卡的 ⓘ 文案也改成服务端下发
          #   （method_note / read_note / scope_note）⇒ 这个文件要进白名单。
          # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（下面会查）。

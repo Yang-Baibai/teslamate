@@ -1313,6 +1313,39 @@ def check_charge_place_sessions_contract() -> list:
     return bad
 
 
+def check_trip_energy_contract() -> list:
+    """「这一趟为什么费电」：MCP 的结论必须与服务端**同一份**（ADR #38）。
+
+    ⚠️ **数据驱动**：从服务端最近的行程里取**第一趟真实行程**来比 ⇒ 不写死 id。
+    ⚠️ 没有行程 ⇒ 无从比对 ⇒ **不算不合规**（不是错，是没数据）。
+    """
+    bad = []
+    try:
+        recent = T._get("/api/v1/cars/%s/drives" % T.CAR_ID)
+        items = recent.get("items") if isinstance(recent, dict) else recent
+        if not isinstance(items, list) or not items:
+            return []
+        did = items[0].get("id")
+        if not did:
+            return []
+        srv = T._get("/api/v1/cars/%s/trip_energy/%s" % (T.CAR_ID, did))
+        tool = T.teslamate_trip_energy(int(did))
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(srv, dict) or "error" in srv:
+        return ["服务端能耗复盘取不到：%r" % (srv,)]
+    if not isinstance(tool, dict) or "错误" in tool:
+        return ["MCP 行程能耗工具取不到：%r" % (tool,)]
+    if tool.get("结论") != srv.get("verdict"):
+        bad.append("MCP 的「结论」与服务端 verdict 不一致 ⇒ 两端各写一份文案")
+    if tool.get("实测Wh/km") != srv.get("wh_per_km"):
+        bad.append("MCP 的「实测Wh/km」=%r 与服务端 %r 不一致"
+                   % (tool.get("实测Wh/km"), srv.get("wh_per_km")))
+    if tool.get("比基线%") != srv.get("delta_pct"):
+        bad.append("MCP 的「比基线%%」与服务端 delta_pct 不一致")
+    return bad
+
+
 def check_low_battery_contract() -> list:
     """「低电量」必须**与服务端同一份**，MCP 不许自己重算。
 
@@ -2441,6 +2474,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 「地点下钻」与服务端是**同一份**（场次/度数/明细条数）"
               % ("teslamate_charge_place_sessions", "地点下钻契约"))
     bad.extend(drill_bad)
+
+    trip_bad = check_trip_energy_contract()
+    for b in trip_bad:
+        print("  ✗ %s" % b)
+    if not trip_bad:
+        print("  ✓ %-26s %-24s 「这趟为什么费电」与服务端是**同一份**（结论/实测/差值）"
+              % ("teslamate_trip_energy", "行程能耗契约"))
+    bad.extend(trip_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

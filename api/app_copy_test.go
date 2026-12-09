@@ -9,6 +9,50 @@ import (
 )
 
 // TestCopyVisualWidthSameAsClient 宽度口径与客户端棘轮一致（汉字/全角=2，半角=1，空格不计）。
+// TestTripEnergyCopyWithinWidth 「这一趟为什么费电」的常驻文案：**极端值**也不许超宽。
+//
+// ⚠️ 数字位数会变（百分比 12 → 999、爬升 93 → 9999 米、度数 0.9 → 9999.9 度）
+// ⇒ 一律用极端值渲染一遍（与 app_copy_test.go 的老规矩同款）。
+func TestTripEnergyCopyWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		fmt.Sprintf(appCopyTripEnergyHighTmpl, 999),
+		fmt.Sprintf(appCopyTripEnergyLowTmpl, 999),
+		fmt.Sprintf(appCopyTripEnergyEvenTmpl, 999),
+		fmt.Sprintf(appCopyTripEnergyHighClimbTmpl, 999, 9999),
+		fmt.Sprintf(appCopyTripEnergyLowClimbTmpl, 999, 9999),
+		fmt.Sprintf(appCopyTripEnergyClimbUpTmpl, 9999.9),
+		fmt.Sprintf(appCopyTripEnergyClimbDownTmpl, 9999.9),
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("常驻文案宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+		}
+	}
+	// 口径说明：ⓘ 里**逐行**印 ⇒ 每行 ≤ noteLineWidthLimit。
+	note := tripInsightNote("130 km/h 以上", 999, 0.064, []float64{0.01, 0.118})
+	for _, line := range strings.Split(note, "\n") {
+		if w := copyVisualWidth(line); w > noteLineWidthLimit {
+			t.Errorf("口径行宽度 %d > %d：%q", w, noteLineWidthLimit, line)
+		}
+	}
+}
+
+// TestChargePlaceSubtitleWithinWidth 「常充地点」事实行：**极端值**也不许超宽。
+//
+// ⚠️ **v0.228.0 补的欠账**：这行原来是 charge_places.go 里 fmt.Sprintf 拼的
+// ⇒ 不在宽度管辖里 ⇒ 极端值下能到 45 宽（> 44）。
+func TestChargePlaceSubtitleWithinWidth(t *testing.T) {
+	p := ChargePlace{
+		Sessions:   999,
+		Kwh:        9999.9,
+		AvgMinutes: placeIntPtr(999),
+		AvgPowerKw: placeIntPtr(999),
+		Kind:       chargePlaceKindMixed,
+	}
+	s := chargePlaceSubtitle(p)
+	if w := copyVisualWidth(s); w > appCopyWidthLimit {
+		t.Errorf("「常充地点」事实行宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+	}
+}
 func TestCopyVisualWidthSameAsClient(t *testing.T) {
 	cases := []struct {
 		s    string
@@ -350,4 +394,37 @@ func TestDecayNoteLinesWithinWidth(t *testing.T) {
 
 	// 方法说明（也是服务端下发、进 App ⓘ 的那一行）
 	assertNoteLinesWithinWidth(t, "方法说明", decayMethodTmpl)
+}
+
+// TestTripEnergyCaveatCopyWithinWidth 「这一趟为什么费电」的 caveat（**常驻** ⇒ ≤ 44）。
+//
+// ⚠️ 这几条是服务端**直接下发**给 App 常驻印的 ⇒ 必须在宽度管辖里（ADR #83）。
+func TestTripEnergyCaveatCopyWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		appCopyTripEnergyCaveatNoWh,
+		appCopyTripEnergyCaveatNoBaseline,
+		appCopyTripEnergyCaveatShortTrip,
+		appCopyTripEnergyCaveatFewSamples,
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("caveat 宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+		}
+	}
+}
+
+// TestChargePlaceSubtitleTemplatesWithinWidth 「常充地点」事实行的三个模板。
+//
+// ⚠️ **v0.228.0**：这三个模板搬进 app_copy.go ⇒ 从此**受宽度管辖**
+//
+//	（此前它们是 charge_places.go 里 fmt.Sprintf 拼的 ⇒ 极端值能到 45 宽）。
+func TestChargePlaceSubtitleTemplatesWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		fmt.Sprintf(appCopyChargePlaceSessionsTmpl, 999, "9999.9"),
+		fmt.Sprintf(appCopyChargePlaceAvgMinutesTmpl, 999),
+		fmt.Sprintf(appCopyChargePlaceAvgPowerTmpl, 999),
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("模板宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+		}
+	}
 }

@@ -343,6 +343,8 @@ internal fun DriveDetail(
     var err by remember { mutableStateOf<String?>(null) }
     // 充电记录：用来关联「这趟行程到达时充的是哪一次电」
     var charges by remember { mutableStateOf<List<com.teslamate.app.Charge>>(emptyList()) }
+    // ⚠️ **v0.228.0**：「这一趟为什么费电」的结论（**服务端算的**）。
+    var insight by remember { mutableStateOf<com.teslamate.app.TripEnergyInsight?>(null) }
 
     LaunchedEffect(drive.id) {
         if (api != null) {
@@ -355,6 +357,14 @@ internal fun DriveDetail(
         if (api != null) {
             runCatching { withContext(Dispatchers.IO) { api.charges(settings.carId, 200) } }
                 .onSuccess { charges = it }
+        }
+    }
+    // ⚠️ **v0.228.0**：基线与归因都在**服务端**算 ⇒ 这里只取结论（ADR #38）。
+    LaunchedEffect(drive.id, api) {
+        if (api != null) {
+            runCatching {
+                withContext(Dispatchers.IO) { api.tripEnergyInsight(settings.carId, drive.id) }
+            }.onSuccess { insight = it }
         }
     }
 
@@ -584,6 +594,13 @@ internal fun DriveDetail(
                             )
                         }
                     }
+                }
+            }
+            // ⚠️ **v0.228.0**：「这趟为什么费电」卡 ——
+            //   放在**主角条下面** ⇒ 先看到「为什么费」，再看功率剖面。
+            insight?.let { ins ->
+                item(key = "energy") {
+                    TripEnergyCard(ins)
                 }
             }
             // ── 功率剖面 ──────────────────────────────────────────

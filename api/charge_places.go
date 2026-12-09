@@ -257,12 +257,14 @@ func sortPlaces(ps []ChargePlace) {
 //
 // ⚠️ 客户端只**透传**这一句 ⇒ 不在 App / 推送里再拼一次（两处各拼一次迟早漂）。
 func chargePlaceSubtitle(p ChargePlace) string {
-	parts := []string{fmt.Sprintf("%d 场 · %s 度", p.Sessions, fmtKwh(p.Kwh))}
+	// ⚠️ **v0.228.0**：模板**搬进 app_copy.go** ⇒ 这条常驻文案从此受宽度管辖
+	//   （极端值 43 宽 ≤ 44；此前它是 fmt.Sprintf 拼的 ⇒ **没人管长度**）。
+	parts := []string{fmt.Sprintf(appCopyChargePlaceSessionsTmpl, p.Sessions, fmtKwh(p.Kwh))}
 	if p.AvgMinutes != nil {
-		parts = append(parts, fmt.Sprintf("平均 %d 分钟", *p.AvgMinutes))
+		parts = append(parts, fmt.Sprintf(appCopyChargePlaceAvgMinutesTmpl, *p.AvgMinutes))
 	}
 	if p.AvgPowerKw != nil {
-		parts = append(parts, fmt.Sprintf("平均 %d kW", *p.AvgPowerKw))
+		parts = append(parts, fmt.Sprintf(appCopyChargePlaceAvgPowerTmpl, *p.AvgPowerKw))
 	}
 	if p.Kind != "" {
 		parts = append(parts, p.Kind)

@@ -133,6 +133,9 @@ func main() {
 	mux.HandleFunc("GET /api/v1/cars/{id}/status", auth(handleStatus))
 	mux.HandleFunc("GET /api/v1/cars/{id}/drives", auth(handleDrives))
 	mux.HandleFunc("GET /api/v1/drives/{id}/track", auth(handleTrack))
+	// ⚠️ **v0.228.0**：「这一趟为什么费电」—— 事实 ＋ 同速度档基线 ＋ 标定爬升归因。
+	//   基线与系数都在**服务端**算（App 与飞书同一个数，ADR #38）。
+	mux.HandleFunc("GET /api/v1/cars/{car_id}/trip_energy/{drive_id}", auth(handleTripEnergyInsight))
 	// ⚠️ v0.24.0：真实逐公里 SOC 剖面（长途规划用）。
 	mux.HandleFunc("GET /api/v1/drives/{id}/soc_profile", auth(handleSocProfile))
 	// ⚠️ v0.26.0：整条路线（多趟行程拼成一条）的逐公里 SOC 剖面。

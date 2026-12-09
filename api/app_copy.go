@@ -102,6 +102,44 @@ const appCopyOdometerSourceOnly = "（车端）"
 
 const appCopyOdometerWithDayTmpl = "（车端 · %s 读数）"
 
+// ── ⚠️ **v0.228.0**：「常充地点」那条事实行（**搬进这里 ⇒ 受宽度管辖**）────────
+//
+// ⚠️ **v0.227.0 留下的欠账**：那行原来是 charge_places.go 里 fmt.Sprintf 拼的，
+//
+//	⇒ **不在宽度管辖里** ⇒ 极端数值下（999 场 / 9999.9 度）能超 44 宽（实测 45）。
+//	⇒ 搬进来 ＋ 把功率那段的「平均」收成「均」⇒ 极端值 43 宽（≤ 44 ✔）。
+const appCopyChargePlaceSessionsTmpl = "%d 场 · %s 度"
+
+const appCopyChargePlaceAvgMinutesTmpl = "平均 %d 分钟"
+
+const appCopyChargePlaceAvgPowerTmpl = "均 %d kW"
+
+// ── ⚠️ **v0.228.0**：「这一趟为什么费电」的结论句（**常驻** ⇒ ≤ 44）────────
+//
+// ⚠️ **为什么放在服务端**：App 只透传（ADR #41）⇒ 飞书里说的也是同一句。
+const appCopyTripEnergyHighTmpl = "这趟偏费电：比同档基线高 %d%%"
+
+const appCopyTripEnergyLowTmpl = "这趟偏省电：比同档基线低 %d%%"
+
+const appCopyTripEnergyEvenTmpl = "这趟与同档基线差不多（%d%%）"
+
+const appCopyTripEnergyHighClimbTmpl = "这趟偏费电：比同档基线高 %d%%，多爬约 %d 米"
+
+const appCopyTripEnergyLowClimbTmpl = "这趟偏省电：比同档基线低 %d%%，少爬约 %d 米"
+
+const appCopyTripEnergyClimbUpTmpl = "爬升多耗约 %.1f 度"
+
+const appCopyTripEnergyClimbDownTmpl = "下坡回充多约 %.1f 度"
+
+// 算不出来时**明说**（不给数，不编）。
+const appCopyTripEnergyCaveatNoWh = "这一趟算不出 Wh/km（标定续航没降，或缺里程）"
+
+const appCopyTripEnergyCaveatNoBaseline = "同速度档样本还不够 ⇒ 不给基线"
+
+const appCopyTripEnergyCaveatShortTrip = "这一趟不到 20 公里 ⇒ 不跟长途基线比"
+
+const appCopyTripEnergyCaveatFewSamples = "同速度档样本太少 ⇒ 不下结论（只给基线）"
+
 // ── ⚠️ **v0.198.0**：当前充电状态（官方 charge_state）的文案零件 ───────────────
 //
 // ⚠️ 枚举**只认官方列出来的**（与 api/charge_outcome.go 同一份：

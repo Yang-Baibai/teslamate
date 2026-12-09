@@ -841,6 +841,62 @@ data class Drive(
     val charge_after_trip: Boolean = false,
 )
 
+/**
+ * ⚠️ **v0.228.0**：「这一趟为什么费电」的结论（**服务端算的**，客户端只渲染）。
+ *
+ * ⚠️ **基线** = 本车**同速度档**历史趟次的标定法 Wh/km 中位数（**已排除这一趟**）。
+ * ⚠️ **爬升归因** = 标定系数 × 与该档**典型坡度**之差（同 climb_calib.go 那套系数）。
+ * ⚠️ 结论句（[verdict]）、归因句（[effect_line]）、口径（[note]）**都是服务端原文**
+ *   ⇒ 客户端一个字都不加（ADR #41）。
+ */
+@Serializable
+data class TripEnergyInsight(
+    val drive_id: Int = 0,
+    val distance_km: Double? = null,
+    val duration_min: Int? = null,
+    val avg_speed_kph: Int? = null,
+    /** 这一趟的实测 Wh/km（标定法净值）。 */
+    val wh_per_km: Double? = null,
+    /** 这一趟用掉的度。 */
+    val kwh_used: Double? = null,
+    val ascent_m: Int? = null,
+    val descent_m: Int? = null,
+    val outside_temp_avg: Double? = null,
+    val inside_temp_avg: Double? = null,
+    /** 空调开启时长（分钟，按采样跨度估）。 */
+    val climate_on_minutes: Int? = null,
+    /** 空调开启时长占本趟的比例（%）。 */
+    val climate_on_pct: Int? = null,
+    /** 同速度档的基线 Wh/km。 */
+    val baseline_wh_per_km: Double? = null,
+    /** 基线的样本数（趟）。 */
+    val baseline_samples: Int = 0,
+    /** 基线那一档的标签（例：「60~90 km/h」）。 */
+    val baseline_label: String = "",
+    /** 比基线高/低多少（%，正 = 更费电）。 */
+    val delta_pct: Double? = null,
+    /** 该档典型上坡坡度（m/km）。 */
+    val grade_up_typ_m_per_km: Double? = null,
+    /** 爬升造成的差（Wh/km，负 = 回充抵扣）。 */
+    val climb_extra_wh_per_km: Double? = null,
+    /** 爬升造成的差折算成米（正 = 比该档典型多爬）。 */
+    val climb_extra_meters: Double? = null,
+    /** 标定法上坡系数（Wh/米）。 */
+    val c_up_calib_net_wh_per_m: Double? = null,
+    /** 参与标定的行程数。 */
+    val model_n_calib: Int = 0,
+    /** 标定回归的 R²。 */
+    val model_r2_calib: Double? = null,
+    /** 结论句（**服务端原文**，常驻 ≤ 44）。 */
+    val verdict: String = "",
+    /** 归因句（**服务端原文**，常驻 ≤ 44）。 */
+    val effect_line: String = "",
+    /** 口径说明（**服务端原文**，ⓘ 里逐行印，每行 ≤ 96）。 */
+    val note: String = "",
+    /** 算不出来时**明说**（服务端原文，常驻 ≤ 44）。 */
+    val caveat: String = "",
+)
+
 @Serializable
 data class TrackPoint(
     @Serializable(with = InstantSer::class) val date: Instant,
@@ -2567,6 +2623,13 @@ class Api private constructor(private val base: String, private val token: Strin
     
 
     fun curve(chargeId: Int): List<CurvePoint> = get("/api/v1/charges/$chargeId/curve")
+    /**
+     * ⚠️ **v0.228.0**：「这一趟为什么费电」—— 基线与归因**都在服务端算**。
+     *
+     * ⚠️ 客户端不许自己拿充电/行程数据算一套（ADR #38）⇒ 这里只取结论。
+     */
+    fun tripEnergyInsight(carId: Int, driveId: Int): TripEnergyInsight =
+        get("/api/v1/cars/$carId/trip_energy/$driveId")
     fun stats(carId: Int, period: String): Stats =
         get("/api/v1/cars/$carId/stats?period=$period")
     /**

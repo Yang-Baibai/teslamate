@@ -1930,6 +1930,59 @@ def teslamate_drives(limit: int = 10) -> dict:
 
 
 @mcp.tool(annotations=RO)
+def teslamate_trip_energy(drive_id: int = 0) -> dict:
+    """查**某一趟为什么费电**：这一趟比同速度档基线高/低多少、爬升贡献多少。
+
+    **什么时候用**：用户问「这趟为什么这么费电」「刚才那趟 85 公里为什么用了 15 度」
+    「我今天这趟省还是费」「这趟能耗正常吗」—— 都归它。
+
+    ⚠️ **不给 drive_id 就查最近一趟**（用户说「刚才那趟」时最常用）。
+
+    ⚠️ **基线** = 本车**同速度档**历史趟次的中位数（**服务端算**，已排除这一趟）；
+    爬升归因用**本车标定系数** ⇒ 与 App 那张卡是**同一个数**（ADR #38）。
+
+    ⚠️ **短途（不到 20 公里）不给对比** —— 短途每公里的固定开销摊得少，
+    跟长途基线比会得出误导结论（服务端会**明说**为什么没有结论）。
+    """
+    try:
+        if not drive_id:
+            recent = _get(f"/api/v1/cars/{CAR_ID}/drives")
+            items = recent.get("items") if isinstance(recent, dict) else recent
+            if not isinstance(items, list) or not items:
+                return {"错误": "取不到最近的行程"}
+            drive_id = int(items[0].get("id") or 0)
+        if not drive_id:
+            return {"错误": "取不到最近的行程 id"}
+        data = _get(f"/api/v1/cars/{CAR_ID}/trip_energy/{drive_id}")
+    except Exception as e:
+        return {"错误": "取不到这趟的能耗复盘", "详情": str(e)}
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到这趟的能耗复盘", "详情": data}
+    out = {
+        "行程id": data.get("drive_id"),
+        "结论": data.get("verdict"),
+        "归因": data.get("effect_line"),
+        "实测Wh/km": data.get("wh_per_km"),
+        "基线Wh/km": data.get("baseline_wh_per_km"),
+        "基线档位": data.get("baseline_label"),
+        "基线样本": data.get("baseline_samples"),
+        "比基线%": data.get("delta_pct"),
+        "距离km": data.get("distance_km"),
+        "时长分钟": data.get("duration_min"),
+        "均速kph": data.get("avg_speed_kph"),
+        "爬升m": data.get("ascent_m"),
+        "车外温℃": data.get("outside_temp_avg"),
+        "空调分钟": data.get("climate_on_minutes"),
+        "空调占比%": data.get("climate_on_pct"),
+    }
+    if data.get("caveat"):
+        out["为什么没有结论"] = data.get("caveat")
+    if data.get("note"):
+        out["口径"] = data.get("note")
+    return out
+
+
+@mcp.tool(annotations=RO)
 def teslamate_stats(period: str = "week") -> dict:
     """查**一段时间的用量汇总**：里程、行驶耗电、充入电量、行程数、充电次数。
 
