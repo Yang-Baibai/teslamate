@@ -1402,7 +1402,7 @@ def teslamate_station_stats(name: str = "", sort: str = "") -> dict:
     return out
 # ⚠️ **v0.183.0**：实测能耗模型 —— Hermes 也能问了。
 #
-# 为什么加：这���模型原来在**客户端**现拟合 ⇒ 飞书里问不出来（mission §2.1；
+# 为什么加：这个能耗模型原来在**客户端**现拟合 ⇒ 飞书里问不出来（mission §2.1；
 # docs/app-conclusions.json 的 consumption_model 那条 gap），而且服务端 /energy_profile
 # 那个是**车轮功率曲线**、**不是同一个口径** ⇒ 用户在 App 与飞书里可能看到两个数。
 # ⇒ 现在标定法那份模型在**服务端**（/consumption_model），这里**只透传**。

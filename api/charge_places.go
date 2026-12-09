@@ -48,6 +48,10 @@ SELECT cp.start_date,
        cp.duration_min,
        COALESCE(cd.is_dc, false) AS is_dc,
        COALESCE('g' || g.id::text, 'a' || an.comp_min::text) AS place_key,
+       -- ⚠️ **v0.225.0 踩坑留痕**：这里原来试过「地址第一段 + POI 名」的 CASE
+       --   （想把「D栋」补成「西乡体育中心 D栋」）⇒ **线上 /charge_stats 直接 500**
+       --   （operator does not exist: text ->> unknown）⇒ **已还原**成下面这版
+       --   （上一轮验证过能跑的）⇒ 「地点标签带完整地址」这条**本轮放弃**（见 CHANGELOG）。
        COALESCE(NULLIF(ao.raw->>'name', ''), NULLIF(a.raw->>'name', ''),
                 NULLIF(split_part(ao.display_name, ',', 1), ''),
                 NULLIF(split_part(a.display_name, ',', 1), ''),
@@ -105,6 +109,11 @@ type ChargePlace struct {
 	Kind string `json:"kind"`
 	// AvgMinutes 平均时长（分钟）；nil = 这一处没有带时长的场次（不给数，不编）。
 	AvgMinutes *int `json:"avg_minutes"`
+	// AvgPowerKw 平均充电功率（kW）= 度数 ÷ 时长（**时间加权**，与 App 其它地方同一口径）。
+	// nil = 这一处没有带时长的场次（不给数，不编）。
+	AvgPowerKw *int `json:"avg_power_kw"`
+	// Subtitle **渲染好的事实行**（服务端唯一一份，ADR #41）⇒ App / 飞书只透传。
+	Subtitle string `json:"subtitle"`
 }
 
 // ChargePlaces 简报的「充电地点」段。
@@ -125,6 +134,7 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargePlaces {
 		kwh          float64
 		minutes      float64
 		withDuration int
+		kwhTimed     float64 // ⚠️ **有时长**那几场的度数（算平均功率用）
 		dcSessions   int
 	}
 	m := map[string]*agg{}
@@ -155,6 +165,7 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargePlaces {
 		if r.DurationMin != nil {
 			a.minutes += float64(*r.DurationMin)
 			a.withDuration++
+			a.kwhTimed += r.EnergyAdded
 		}
 		if r.IsDC {
 			a.dcSessions++
@@ -187,7 +198,15 @@ func aggregateChargePlaces(rows []chargePlaceRow) *ChargePlaces {
 		if a.withDuration > 0 {
 			avg := int(math.Round(a.minutes / float64(a.withDuration)))
 			p.AvgMinutes = &avg
+			// ⚠️ **平均功率 = 度数 ÷ 时长**（时间加权，与 App 其它地方同一口径）。
+			//   只用**有时长**那几场（没时长的场次不能参与，否则分母对不上）。
+			if a.minutes > 0 {
+				kw := int(math.Round(a.kwhTimed / (a.minutes / 60.0)))
+				p.AvgPowerKw = &kw
+			}
 		}
+		// ⚠️ 事实行**在服务端渲染**（ADR #41）⇒ App / 飞书只透传，不各拼一次。
+		p.Subtitle = chargePlaceSubtitle(p)
 		out.Places = append(out.Places, p)
 	}
 	// 排序：场次倒序 ⇒ 同数再按度数倒序 ⇒ **第一个就是最常去的那个**。
@@ -210,6 +229,23 @@ func sortPlaces(ps []ChargePlace) {
 	}
 }
 
+// chargePlaceSubtitle 渲染一个地点的**事实行**（服务端唯一一份，ADR #41）。
+//
+// ⚠️ 客户端只**透传**这一句 ⇒ 不在 App / 推送里再拼一次（两处各拼一次迟早漂）。
+func chargePlaceSubtitle(p ChargePlace) string {
+	parts := []string{fmt.Sprintf("%d 场 · %s 度", p.Sessions, fmtKwh(p.Kwh))}
+	if p.AvgMinutes != nil {
+		parts = append(parts, fmt.Sprintf("平均 %d 分钟", *p.AvgMinutes))
+	}
+	if p.AvgPowerKw != nil {
+		parts = append(parts, fmt.Sprintf("平均 %d kW", *p.AvgPowerKw))
+	}
+	if p.Kind != "" {
+		parts = append(parts, p.Kind)
+	}
+	return strings.Join(parts, " · ")
+}
+
 // renderChargePlacesLine 渲染「充电地点」那一行（纯函数，可单测）。
 //
 // ⚠️ **最多报三个地点**（再多就成清单了 ⇒ 啰嗦棘轮）。
@@ -223,12 +259,10 @@ func renderChargePlacesLine(p *ChargePlaces) string {
 		if i >= 3 {
 			break
 		}
-		s := fmt.Sprintf("%s %d 场 · %s 度", pl.Label, pl.Sessions, fmtKwh(pl.Kwh))
-		if pl.AvgMinutes != nil {
-			s += fmt.Sprintf(" · 平均 %d 分钟", *pl.AvgMinutes)
-		}
-		if pl.Kind != "" {
-			s += "（" + pl.Kind + "）"
+		// ⚠️ 事实行是**服务端渲染好的**（[chargePlaceSubtitle]）⇒ 这里只拼「地点名 + 事实行」。
+		s := pl.Label
+		if pl.Subtitle != "" {
+			s += " " + pl.Subtitle
 		}
 		parts = append(parts, s)
 	}

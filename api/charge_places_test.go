@@ -116,8 +116,12 @@ func TestRenderChargePlacesLine(t *testing.T) {
 	if strings.Count(line, "场") != 3 {
 		t.Fatalf("最多报三个地点，实际 %q", line)
 	}
-	if !strings.Contains(line, "（直流）") || !strings.Contains(line, "（交流）") {
+	if !strings.Contains(line, "· 直流") || !strings.Contains(line, "· 交流") {
 		t.Fatalf("该标出快慢类型：%q", line)
+	}
+	// ⚠️ **v0.225.0**：平均功率（那里快不快）⇒ 由服务端从同一批聚合算。
+	if !strings.Contains(line, "kW") {
+		t.Fatalf("该给平均功率：%q", line)
 	}
 	// 甲有两场（60 + 30 分钟）⇒ 平均 45 分钟。
 	if !strings.Contains(line, "平均 45 分钟") {

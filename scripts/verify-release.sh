@@ -37,7 +37,7 @@ if [ ! -f .env ]; then
 fi
 
 # ⚠️ 用 python 读 .env（不用 grep|cut）：`.env` 在 Windows 上是 CRLF、可能带 BOM、
-#    值可能带引号 ⇒ 手工切容易切出多余的  或引号 ⇒ 比对必然不等（假红）。
+#    值可能带引号 ⇒ 手工切容易切出多余的回车或引号 ⇒ 比对必然不等（假红）。
 env_get() {
   python - "$1" <<'PY'
 import sys, pathlib
@@ -112,4 +112,47 @@ if [ "$LIVE" != "$ENV_CODE" ]; then
 fi
 
 echo "✅ 线上版本号 = .env 的版本号（$ENV_CODE / $ENV_NAME）"
+
+# ── ⚠️ **v0.225.0**：再回读几个**关键端点** —— 版本号对，不等于接口没坏 ──────
+#
+# ⚠️ **本轮真的踩了**：v0.225.0 改了一条 SQL（充电地点的标签表达式）⇒
+#   部署后 /charge_stats **直接 500**（operator does not exist: text ->> unknown）
+#   ⇒ 车主的 App 上「充电统计」卡会退化成「充电统计没加载出来」
+#   ⇒ 而**版本号那道护栏照样绿**（版本号确实对上了）⇒ 抓不到。
+#
+# ⇒ 这里补一道：**部署后把关键端点挨个打一遍**，返回体带 error / 非 JSON ⇒ 一律判失败。
+#   （AGENTS.md 的纪律本来就是「改了 SQL ⇒ 必须回读线上接口」⇒ 这道把它**自动化**。）
+echo "── 回读关键端点（部署完有没有把接口打坏？）──"
+EP_OK=0
+EP_BAD=""
+for EP in "/api/v1/cars/1/status" "/api/v1/cars/1/charge_stats" "/api/v1/cars/1/charge_brief?period=30d"; do
+  RAW=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B$EP" 2>/dev/null)
+  RES=$(printf '%s' "$RAW" | python -c "
+import json, sys
+raw = sys.stdin.read()
+try:
+    d = json.loads(raw)
+except Exception:
+    print('BAD\t不是 JSON（可能是 500 的纯文本 / 空响应）')
+    raise SystemExit(0)
+if isinstance(d, dict) and d.get('error'):
+    print('BAD\t' + str(d.get('error'))[:160])
+    raise SystemExit(0)
+print('OK\t')
+" 2>/dev/null)
+  if [ "${RES%%	*}" = "OK" ]; then
+    EP_OK=$((EP_OK+1))
+    echo "  ✓ $EP"
+  else
+    EP_BAD="$EP_BAD
+  ✗ $EP ⇒ ${RES#*	}"
+  fi
+done
+if [ -n "$EP_BAD" ]; then
+  echo "❌ 关键端点回读失败（版本号对，但接口坏了）：$EP_BAD"
+  echo "   ⇒ 改 SQL 之后**必须回读线上接口**（AGENTS.md 的纪律）"
+  echo "   ⇒ 修法：把 SQL 还原 / 改对 ⇒ docker compose build api && docker compose up -d --force-recreate api"
+  exit 1
+fi
+echo "✅ 关键端点回读正常（$EP_OK 个）"
 exit 0
