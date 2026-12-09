@@ -351,7 +351,7 @@
       "id": "charge_places",
       "结论": "我常在哪儿充电（按地点聚合：场次 / 度数 / 平均时长 / 快慢）",
       "界面": "记录页",
-      "服务端": "/charge_stats places label sessions kwh",
+      "服务端": "/charge_stats places label sessions kwh subtitle",
       "mcp": [
         "teslamate_charge_brief"
       ],

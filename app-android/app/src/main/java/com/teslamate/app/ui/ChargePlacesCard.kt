@@ -10,57 +10,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.teslamate.app.ChargePlace
-import com.teslamate.app.fmt
 
 /**
- * ⚠️ **v0.224.0**：「常充地点」卡（充电记录页）。
+ * ⚠️ **v0.224.0 / v0.226.0**：「常充地点」卡（充电记录页）。
  *
  * ## 为什么要有它
  *
  * 充电记录页原来只说「充了多少度」—— **不说在哪儿充的** ⇒ 车主看不出
  * 自己的充电**习惯**（「我平时到底在哪儿充？那里快不快？」）。
  *
- * ⚠️ **数据全部来自服务端**（`/charge_stats` 的每个区间里的 `places`）：
- * 地点身份键、场次、度数、平均时长、快慢类型**都是服务端算的**
- * ⇒ 这里只做排版，一个数都不自己算（ADR #38 / #41）。
+ * ## 事实行是**服务端的原文**（v0.226.0）
  *
- * ⚠️ **跟上面的区间切换同一个窗口** ⇒ 不会一个说「近 7 天」、
- * 一个说「全部历史」（同一屏两个口径是最容易让用户对不上账的）。
+ * 「15 场 · 607.8 度 · 平均 70 分钟 · 平均 35 kW（直流）」这一句
+ * **由服务端渲染**（`chargePlaceSubtitle`）⇒ 这里**逐字透传**，
+ * 不在客户端再拼一次（两处各拼一次迟早漂 —— ADR #41）。
+ *
+ * ⚠️ **跟上面的区间切换同一个窗口** ⇒ 不会一个说「近 7 天」、一个说「全部历史」。
  */
 data class ChargePlacesRow(
     /** 地点名（第一行）。 */
     val label: String,
-    /** 场次。 */
-    val sessions: Int,
-    /** 度数文本（保留 1 位小数，与 App 其它地方一致）。 */
-    val kwhText: String,
-    /** 平均时长（分钟）；null = 没有带时长的场次 ⇒ **不写这一段**。 */
-    val avgMinutes: Int?,
-    /** 快慢类型（服务端这一份）；空串 = 不写。 */
-    val kind: String,
-) {
-    /**
-     * 第二行：「4 场 · 231.7 度 · 平均 112 分钟 · 直流」。
-     *
-     * ⚠️ 缺哪个就少说哪个（**不填占位**）—— 与其它卡片同一套规矩。
-     */
-    val subtitle: String
-        get() = buildString {
-            append(sessions)
-            append(" 场 · ")
-            append(kwhText)
-            append(" 度")
-            if (avgMinutes != null) {
-                append(" · 平均 ")
-                append(avgMinutes)
-                append(" 分钟")
-            }
-            if (kind.isNotBlank()) {
-                append(" · ")
-                append(kind)
-            }
-        }
-}
+    /** 事实行（**服务端渲染好的原文** ⇒ 逐字透传；空 = 服务端没给就不显示）。 */
+    val subtitle: String,
+)
 
 /**
  * 把服务端的地点列表整理成显示用的行（纯函数，可单测）。
@@ -71,15 +43,7 @@ data class ChargePlacesRow(
 fun chargePlacesRows(places: List<ChargePlace>, limit: Int = 3): List<ChargePlacesRow> =
     places.filter { it.label.isNotBlank() }
         .take(limit)
-        .map { p ->
-            ChargePlacesRow(
-                label = p.label,
-                sessions = p.sessions,
-                kwhText = p.kwh.fmt(1),
-                avgMinutes = p.avg_minutes,
-                kind = p.kind,
-            )
-        }
+        .map { ChargePlacesRow(label = it.label, subtitle = it.subtitle) }
 
 /**
  * ⚠️ **v0.224.0**：车况页之外的「常充地点」卡。
@@ -102,11 +66,13 @@ fun ChargePlacesCard(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    r.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (r.subtitle.isNotBlank()) {
+                    Text(
+                        r.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

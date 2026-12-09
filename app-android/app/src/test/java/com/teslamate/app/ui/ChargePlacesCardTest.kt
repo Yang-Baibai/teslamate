@@ -6,38 +6,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ⚠️ **v0.224.0**：「常充地点」那张卡。
+ * ⚠️ **v0.226.0**：「常充地点」那张卡。
  *
- * 钉的是：① **只印服务端给的数**（不自己算）；② 最多三个；
- * ③ 没名字的地点**不显示**；④ 缺哪个数就少说哪个（不填占位）。
+ * 钉的是：① **事实行逐字透传服务端**（客户端不自己拼 —— ADR #41）；
+ * ② 最多三个；③ 没名字的地点**不显示**。
  */
 class ChargePlacesCardTest {
 
     private fun place(
-        label: String = "石化大道西",
-        sessions: Int = 4,
-        kwh: Double = 231.72,
-        avgMinutes: Int? = 112,
-        kind: String = "直流",
+        label: String = "西乡体育中心 D栋",
+        subtitle: String = "3 场 · 84.2 度 · 平均 28 分钟 · 平均 59 kW（直流）",
     ) = ChargePlace(
         label = label,
-        place_key = "a10",
-        sessions = sessions,
-        kwh = kwh,
-        minutes = 448.0,
-        with_duration = 4,
-        dc_sessions = 4,
-        kind = kind,
-        avg_minutes = avgMinutes,
+        place_key = "a83",
+        sessions = 3,
+        kwh = 84.16,
+        minutes = 85.0,
+        with_duration = 3,
+        dc_sessions = 3,
+        kind = "直流",
+        avg_minutes = 28,
+        subtitle = subtitle,
     )
 
-    /** 第二行：场次 · 度数 · 平均时长 · 快慢类型（**逐字来自服务端**）。 */
+    /** 事实行**逐字**来自服务端（客户端一个字都不改）。 */
     @Test
-    fun subtitleIsVerbatimFromServer() {
+    fun subtitleIsPassedThroughVerbatim() {
         val rows = chargePlacesRows(listOf(place()))
         assertEquals(1, rows.size)
-        assertEquals("4 场 · 231.7 度 · 平均 112 分钟 · 直流", rows[0].subtitle)
-        assertEquals("石化大道西", rows[0].label)
+        assertEquals("西乡体育中心 D栋", rows[0].label)
+        assertEquals("3 场 · 84.2 度 · 平均 28 分钟 · 平均 59 kW（直流）", rows[0].subtitle)
     }
 
     /** 最多三个 ⇒ 再多就成清单了（啰嗦棘轮）。 */
@@ -53,17 +51,10 @@ class ChargePlacesCardTest {
         assertTrue(chargePlacesRows(listOf(place(label = "   "))).isEmpty())
     }
 
-    /** 缺平均时长 ⇒ **不写那一段**（不填占位数字）。 */
+    /** 服务端没给事实行 ⇒ 不显示那一行（不编）。 */
     @Test
-    fun missingAverageIsOmitted() {
-        val rows = chargePlacesRows(listOf(place(avgMinutes = null)))
-        assertEquals("4 场 · 231.7 度 · 直流", rows[0].subtitle)
-    }
-
-    /** 服务端没给快慢类型 ⇒ 也不写。 */
-    @Test
-    fun missingKindIsOmitted() {
-        val rows = chargePlacesRows(listOf(place(kind = "")))
-        assertEquals("4 场 · 231.7 度 · 平均 112 分钟", rows[0].subtitle)
+    fun missingSubtitleIsKeptEmpty() {
+        val rows = chargePlacesRows(listOf(place(subtitle = "")))
+        assertEquals("", rows[0].subtitle)
     }
 }

@@ -48,14 +48,32 @@ SELECT cp.start_date,
        cp.duration_min,
        COALESCE(cd.is_dc, false) AS is_dc,
        COALESCE('g' || g.id::text, 'a' || an.comp_min::text) AS place_key,
-       -- ⚠️ **v0.225.0 踩坑留痕**：这里原来试过「地址第一段 + POI 名」的 CASE
-       --   （想把「D栋」补成「西乡体育中心 D栋」）⇒ **线上 /charge_stats 直接 500**
-       --   （operator does not exist: text ->> unknown）⇒ **已还原**成下面这版
-       --   （上一轮验证过能跑的）⇒ 「地点标签带完整地址」这条**本轮放弃**（见 CHANGELOG）。
-       COALESCE(NULLIF(ao.raw->>'name', ''), NULLIF(a.raw->>'name', ''),
-                NULLIF(split_part(ao.display_name, ',', 1), ''),
-                NULLIF(split_part(a.display_name, ',', 1), ''),
-                pc.place_text) AS place_label
+       -- ⚠️ **v0.226.0**：标签 = 「地址第一段 + POI 名」（两者不同时）。
+       --   实测：只给 POI 名时是「D栋」⇒ 车主看不出是哪儿 ⇒ 补上地址第一段
+       --   ⇒ 「西乡体育中心 D栋」。
+       --
+       -- ⚠️⚠️ **v0.225.0 踩坑的根因（这次查清了）**：
+       --   上一轮把这段写成
+       --       split_part(ao.display_name, ',', 1) || ' ' || ao.raw->>'name'
+       --   ⇒ **线上 /charge_stats 直接 500**（operator does not exist: text ->> unknown）
+       --   ⇒ 根因**不是** raw 的类型（实测在查询上下文里它就是 jsonb），
+       --   而是 **|| 的优先级高于 ->>** ⇒ 解析成
+       --       (split_part(...) || ' ') ->> 'name'
+       --   ⇒ 左操作数是 text ⇒ 必然报错。
+       --   ⇒ **凡是把 jsonb 取值与字符串拼接，必须给取值加括号**（下面那行）。
+       CASE
+         WHEN ao.raw->>'name' IS NOT NULL AND ao.raw->>'name' <> ''
+              -- ⚠️ **POI 名本身就是路名时不要拼**（与 sqlCharges 的 place_label 同一套判据）
+              --   ⇒ 「建华路」不要变成「岗东路 建华路」。
+              AND ao.raw->>'name' <> COALESCE(ao.raw->'address'->>'road', '')
+              AND split_part(a.display_name, ',', 1) <> ''
+              AND split_part(a.display_name, ',', 1) <> ao.raw->>'name'
+           THEN split_part(a.display_name, ',', 1) || ' ' || (ao.raw->>'name')
+         ELSE COALESCE(NULLIF(ao.raw->>'name', ''), NULLIF(a.raw->>'name', ''),
+                       NULLIF(split_part(ao.display_name, ',', 1), ''),
+                       NULLIF(split_part(a.display_name, ',', 1), ''),
+                       pc.place_text)
+       END AS place_label
 FROM charging_processes cp
 LEFT JOIN addr_norm an ON an.id = cp.address_id
 LEFT JOIN addresses a ON a.id = an.canonical_id
