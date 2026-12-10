@@ -315,6 +315,8 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 | `window_key` / `window_label` | 窗口键 / 中文名（「本周」「本月」） |
 | `window_start` / `window_end` | 窗口两端（RFC3339，UTC） |
 | `server_timezone` | 窗口按哪个时区切的（默认 Asia/Shanghai） |
+| `windows` | **可选的时间窗**（`key` + `label`）—— **标签也由服务端下发** ⇒ App 不自己写「本周 / 本月」（ADR #41） |
+| `scope_line` | 结论**覆盖了几趟**（**服务端渲染**，常驻 ≤ 44）⇒ 免得把「窗口内 N 趟」当成「N 趟都进了结论」 |
 | `total_trips` / `total_km` / `total_minutes` | **事实**：窗口内**全部**行程的趟数 / 里程 / 时长（**含短途**） |
 | `total_kwh` | 窗口内用掉的度数（kWh）；**只算能量可测的趟** ⇒ 算不出的见 `unmeasured_trips` |
 | `conclusion_trips` / `conclusion_km` / `conclusion_kwh` | **结论范围**（≥ 20 公里、Wh/km 可算、同档基线样本 ≥ 5）的趟数 / 里程 / 度数 |

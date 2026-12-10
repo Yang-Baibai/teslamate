@@ -113,6 +113,18 @@ type EnergyPeriodTrip struct {
 	EffectLine string `json:"effect_line"`
 }
 
+// EnergyPeriodWindow 一个可选的时间窗。
+//
+// ⚠️ **标签由服务端下发** ⇒ App 不自己写「本周 / 本月」
+//
+//	⇒ 同一件事只有一份说法（ADR #41）⇒ 改窗口名只改服务端一处。
+type EnergyPeriodWindow struct {
+	// Key 窗口键（week / month）。
+	Key string `json:"key"`
+	// Label 中文名（「本周」/「本月」）。
+	Label string `json:"label"`
+}
+
 // EnergyPeriod 「这段时间开得费不费电」的结论（服务端唯一一份，ADR #41）。
 type EnergyPeriod struct {
 	// CarID 这台车。
@@ -128,6 +140,13 @@ type EnergyPeriod struct {
 	ServerTimezone string `json:"server_timezone"`
 	// GeneratedAt 生成时刻（RFC3339，UTC）。
 	GeneratedAt time.Time `json:"generated_at"`
+	// Windows **可选的时间窗**（含服务端下发的中文标签）⇒ App 不自己写窗口名。
+	Windows []EnergyPeriodWindow `json:"windows"`
+	// ScopeLine 结论**覆盖了几趟**（**服务端渲染**，常驻 ≤ 44）。
+	//
+	// ⚠️ **为什么要有它**：摘要句里的「N 趟」是**窗口内全部**的趟，
+	//   而结论只覆盖**可比的那几趟** ⇒ 不说清楚 ⇒ 用户会把「27 趟」当成「27 趟都进了结论」。
+	ScopeLine string `json:"scope_line"`
 
 	// ── 事实（窗口内**全部**行程）──
 	// TotalTrips 趟数。
@@ -588,6 +607,15 @@ func buildEnergyPeriod(spec energyPeriodWindowSpec, ws, we time.Time, loc *time.
 		if hasClimb {
 			out.EffectLine = energyPeriodEffectLine(*climbKwh)
 		}
+	}
+	// 可选的时间窗（**标签由服务端下发** ⇒ App 不自己写「本周 / 本月」）。
+	out.Windows = []EnergyPeriodWindow{}
+	for _, w := range energyPeriodWindows {
+		out.Windows = append(out.Windows, EnergyPeriodWindow{Key: w.key, Label: w.label})
+	}
+	if len(st.conclusion) > 0 {
+		out.ScopeLine = fmt.Sprintf(appCopyEnergyPeriodScopeTmpl,
+			len(st.conclusion), int(consumptionMinKm))
 	}
 	out.Summary = energyPeriodSummary(spec.label, st, out.AboveCount, out.BelowCount)
 	out.Note = energyPeriodNote(ws, we, loc, tz, st, tripRankThresholdPct)

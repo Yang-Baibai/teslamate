@@ -154,6 +154,9 @@ const appCopyEnergyPeriodSummaryHotTmpl = "%s %d 趟 %d 公里 · %d 度电 · %
 
 const appCopyEnergyPeriodSummaryCoolTmpl = "%s %d 趟 %d 公里 · %d 度电 · %d 趟明显省电"
 
+// 结论覆盖范围（免得把「窗口内 N 趟」当成「N 趟都进了结论」）。
+const appCopyEnergyPeriodScopeTmpl = "结论覆盖 %d 趟（≥ %d 公里）"
+
 const appCopyEnergyPeriodHighTmpl = "这段时间比同档基线高 %d%%"
 
 const appCopyEnergyPeriodLowTmpl = "这段时间比同档基线低 %d%%"

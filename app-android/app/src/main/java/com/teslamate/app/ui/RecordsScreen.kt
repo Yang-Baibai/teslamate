@@ -354,6 +354,25 @@ fun RecordsScreen(
         }
     }
 
+    // ⚠️ **v0.230.0**：「这段时间开得费不费电」（本周 / 本月聚合）。
+    //
+    // ⚠️ 判定、差值、结论句、口径**都在服务端**（/energy_period）
+    //   ⇒ 客户端只渲染，**不自己算、不自己判**（ADR #38 / ADR #41 / ADR #143）。
+    //
+    // ⚠️ 切窗口 ⇒ 重新拉一次（服务端按窗口切，客户端不缓存别的窗口的数）。
+    var periodWindow by rememberSaveable { mutableStateOf("week") }
+    var periodState by remember { mutableStateOf<com.teslamate.app.EnergyPeriod?>(null) }
+    LaunchedEffect(settings.carId, api, periodWindow) {
+        if (api != null) {
+            runCatching {
+                // ⚠️ 只取 3 趟（卡片就展示 3 趟 ⇒ 啰嗦棘轮；完整排行在下面那张卡）。
+                withContext(Dispatchers.IO) { api.energyPeriod(settings.carId, periodWindow, 3) }
+            }
+                .onSuccess { periodState = it }
+                .onFailure { periodState = null }
+        }
+    }
+
     // ⚠️ v0.24.0（性能评审 P0-2 / P1-1）：**拉取交给 App 级 store**。
     //
     // 原来这里是页面级的一次性 `LaunchedEffect(settings) { load() }` ——
@@ -457,6 +476,14 @@ fun RecordsScreen(
                     onSelectRouteKey = { selectedRouteKey = it },
                     rankState = rankState,
                     onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
+                    periodState = periodState,
+                    periodWindow = periodWindow,
+                    onSelectPeriodWindow = { periodWindow = it },
+                    onSelectPeriodTrip = { id ->
+                        // ⚠️ 点时段里的某一趟 ⇒ 进那一趟的行程详情（那儿有「这趟为什么费电」卡）。
+                        val d = drives.firstOrNull { it.id == id }
+                        if (d != null) onSelectionChange(RecordSelection.Dr(d))
+                    },
                     onSelect = { item ->
                                     onSelectionChange(
                                         when (item) {
@@ -478,6 +505,14 @@ fun RecordsScreen(
                                 onSelectRouteKey = { selectedRouteKey = it },
                                 rankState = rankState,
                                 onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
+                    periodState = periodState,
+                    periodWindow = periodWindow,
+                    onSelectPeriodWindow = { periodWindow = it },
+                    onSelectPeriodTrip = { id ->
+                        // ⚠️ 点时段里的某一趟 ⇒ 进那一趟的行程详情（那儿有「这趟为什么费电」卡）。
+                        val d = drives.firstOrNull { it.id == id }
+                        if (d != null) onSelectionChange(RecordSelection.Dr(d))
+                    },
                                 onSelect = { item ->
                                 onSelectionChange(
                                     when (item) {
@@ -578,6 +613,14 @@ private fun RecordTimeline(
     rankState: com.teslamate.app.TripEnergyRank? = null,
     /** ⚠️ **v0.229.0**：进排行页的出口。 */
     onOpenRank: () -> Unit = {},
+    /** ⚠️ **v0.230.0**：「这段时间开得费不费电」那份数据（服务端算的）。 */
+    periodState: com.teslamate.app.EnergyPeriod? = null,
+    /** ⚠️ **v0.230.0**：当前选中的时间窗（week / month）。 */
+    periodWindow: String = "week",
+    /** ⚠️ **v0.230.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectPeriodWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
+    onSelectPeriodTrip: (Int) -> Unit = {},
 ) {
     TimelineList(
         records = records,
@@ -590,6 +633,10 @@ private fun RecordTimeline(
         onSelectRouteKey = onSelectRouteKey,
         rankState = rankState,
         onOpenRank = onOpenRank,
+        periodState = periodState,
+        periodWindow = periodWindow,
+        onSelectPeriodWindow = onSelectPeriodWindow,
+        onSelectPeriodTrip = onSelectPeriodTrip,
         onSelect = onSelect,
     )
 }
@@ -663,6 +710,14 @@ private fun TimelineList(
     rankState: com.teslamate.app.TripEnergyRank? = null,
     /** ⚠️ **v0.229.0**：进排行页的出口。 */
     onOpenRank: () -> Unit = {},
+    /** ⚠️ **v0.230.0**：「这段时间开得费不费电」那份数据（服务端算的）。 */
+    periodState: com.teslamate.app.EnergyPeriod? = null,
+    /** ⚠️ **v0.230.0**：当前选中的时间窗（week / month）。 */
+    periodWindow: String = "week",
+    /** ⚠️ **v0.230.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectPeriodWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
+    onSelectPeriodTrip: (Int) -> Unit = {},
     onSelect: (RecordItem) -> Unit,
 ) {
     // 按月份分组，但保持整体的时间倒序
@@ -751,6 +806,21 @@ private fun TimelineList(
             item(key = "range-segments") {
                 RangeSegmentsCard(
                     data = fullChargeRange,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        // ⚠️ **v0.230.0**：「这段时间开得费不费电」卡（本周 / 本月可切）——
+        //   放在「实测满电续航」之后、「能耗排行」之前 ⇒ 从**面**（这段时间）到**点**（哪几趟）。
+        //
+        // ⚠️ 服务端没给数（服务器挂掉 / 老服务端）⇒ **整张卡不出现**（不编半句）。
+        periodState?.let { pd ->
+            item(key = "energy-period") {
+                EnergyPeriodCard(
+                    period = pd,
+                    selectedKey = periodWindow,
+                    onSelectWindow = onSelectPeriodWindow,
+                    onSelectTrip = onSelectPeriodTrip,
                     modifier = Modifier.animateItem(),
                 )
             }

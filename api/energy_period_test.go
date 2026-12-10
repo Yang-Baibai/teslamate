@@ -288,7 +288,7 @@ func TestEnergyPeriodShortWithoutEnergyCountedOnce(t *testing.T) {
 		t.Fatalf("短途里算不出度数的趟数 = %d，期望 1", out.ShortUnmeasuredTrips)
 	}
 	if out.UnmeasuredTrips != 1 {
-		t.Fatalf("算不出度数的趟数 = %d，期望 1（**只算一次**）", out.UnmeasuredTrips)
+		t.Fatalf("算不出度数的趟数 = %d，期望 1（只算一次）", out.UnmeasuredTrips)
 	}
 	if out.ShortKwh != nil {
 		t.Fatalf("短途里那趟没有度数 ⇒ short_kwh 不该有数：%v", *out.ShortKwh)
@@ -296,6 +296,44 @@ func TestEnergyPeriodShortWithoutEnergyCountedOnce(t *testing.T) {
 	// 口径说明要说清「上面的度数不含它们」。
 	if !strings.Contains(out.Note, "算不出度数") || !strings.Contains(out.Note, "不含它们") {
 		t.Fatalf("口径说明里没有写清「算不出度数 ⇒ 度数不含它们」：%q", out.Note)
+	}
+}
+
+// --------------------------------------------------------------------------
+// ⑨ 时间窗的**标签由服务端下发**（App 不自己写「本周/本月」）＋ 结论覆盖范围。
+// --------------------------------------------------------------------------
+
+func TestEnergyPeriodWindowsAndScopeLine(t *testing.T) {
+	loc := epLoc(t)
+	now := epAt(2026, time.December, 10, 22, 23, loc)
+	spec, _ := energyPeriodWindowSpecByKey("week")
+	pool := epPool(150, 5, 70)
+	rows := []energyPeriodRow{
+		epRow(1, 100, 180, 70, now.Add(-2*time.Hour)),
+		epRow(2, 90, 170, 70, now.Add(-3*time.Hour)),
+	}
+	out := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
+		rows, pool, nil, nil, 3)
+
+	// 两个窗口都要给，**标签逐字来自服务端**。
+	if len(out.Windows) != 2 {
+		t.Fatalf("时间窗个数 = %d，期望 2", len(out.Windows))
+	}
+	if out.Windows[0].Key != "week" || out.Windows[0].Label != appCopyEnergyPeriodLabelWeek {
+		t.Fatalf("第一个时间窗 = %+v", out.Windows[0])
+	}
+	if out.Windows[1].Key != "month" || out.Windows[1].Label != appCopyEnergyPeriodLabelMonth {
+		t.Fatalf("第二个时间窗 = %+v", out.Windows[1])
+	}
+	// 结论覆盖范围：2 趟进结论 ⇒ 一句话说清（免得把「窗口内全部趟」当成「都进了结论」）。
+	if out.ScopeLine != "结论覆盖 2 趟（≥ 20 公里）" {
+		t.Fatalf("结论覆盖范围句 = %q", out.ScopeLine)
+	}
+	// 没有结论 ⇒ 不给那句（不许显示「结论覆盖 0 趟」这种像故障的字样）。
+	empty := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
+		nil, pool, nil, nil, 3)
+	if empty.ScopeLine != "" {
+		t.Fatalf("没有结论时不该给覆盖范围句：%q", empty.ScopeLine)
 	}
 }
 
@@ -340,7 +378,7 @@ func TestEnergyPeriodTripsLimit(t *testing.T) {
 		t.Fatalf("返回趟数 = %d，期望 2", len(out.Trips))
 	}
 	if out.ConclusionTrips != 3 {
-		t.Fatalf("结论趟数 = %d，期望 3（**趟数上限只管返回几趟**，不改结论范围）", out.ConclusionTrips)
+		t.Fatalf("结论趟数 = %d，期望 3（趟数上限只管返回几趟，不改结论范围）", out.ConclusionTrips)
 	}
 }
 
@@ -348,7 +386,7 @@ func TestEnergyPeriodTripsLimit(t *testing.T) {
 // ⑦ 宽度：常驻 ≤ 44、ⓘ 每行 ≤ 96（极端值渲染）。
 // --------------------------------------------------------------------------
 
-func TestEnergyPeriodCopyWithinWidth(t *testing.T) {
+func TestEnergyPeriodNoteWidth(t *testing.T) {
 	// 常驻（≤ 44）
 	for _, s := range []string{
 		fmt.Sprintf(appCopyEnergyPeriodSummaryTmpl, appCopyEnergyPeriodLabelWeek, 999, 9999, 9999),
