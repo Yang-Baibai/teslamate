@@ -412,6 +412,18 @@ func TestTripEnergyCaveatCopyWithinWidth(t *testing.T) {
 	}
 }
 
+// TestTripRankSummaryWithinWidth 「哪几趟比平时费电」那张卡的摘要句（**常驻** ⇒ ≤ 44）。
+func TestTripRankSummaryWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		fmt.Sprintf(appCopyTripRankSummaryTmpl, 999, 999, 999),
+		fmt.Sprintf(appCopyTripRankSummaryNoneTmpl, 999),
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("摘要句宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+		}
+	}
+}
+
 // TestChargePlaceSubtitleTemplatesWithinWidth 「常充地点」事实行的三个模板。
 //
 // ⚠️ **v0.228.0**：这三个模板搬进 app_copy.go ⇒ 从此**受宽度管辖**

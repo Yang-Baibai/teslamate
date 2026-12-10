@@ -1983,6 +1983,51 @@ def teslamate_trip_energy(drive_id: int = 0) -> dict:
 
 
 @mcp.tool(annotations=RO)
+def teslamate_trip_energy_rank(limit: int = 10) -> dict:
+    """查**哪几趟比平时费电**：最近若干趟里，哪些明显比自己的常态费电。
+
+    **什么时候用**：用户问「最近哪趟最费电」「我这段时间开车费电吗」
+    「有没有哪几趟特别费」「最费电的是哪条路」—— 都归它。
+
+    ⚠️ **基线** = 本车**同速度档**历史趟次的中位数（**服务端算**，已排除这一趟）。
+    ⚠️ 排名池 = **最近 60 趟可比的**（≥ 20 公里）⇒ 半年前那趟不算「最近」。
+    ⚠️ **短途不给结论**（每趟固定开销摊在几公里上 ⇒ 跟长途比会误导）⇒ 这里只列长途。
+    """
+    try:
+        n = max(1, min(int(limit), 50))
+        data = _get(f"/api/v1/cars/{CAR_ID}/trip_energy_rank?limit={n}")
+    except Exception as e:
+        return {"错误": "取不到能耗排行", "详情": str(e)}
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到能耗排行", "详情": data}
+    return {
+        # ⚠️ 摘要句**逐字透传服务端**（ADR #41）
+        "摘要": data.get("summary"),
+        "排名池": data.get("pool_size"),
+        "基线样本": data.get("sample_size"),
+        "门槛%": data.get("threshold_pct"),
+        "明显费电": data.get("above_count"),
+        "明显省电": data.get("below_count"),
+        "排行": [
+            {
+                "行程id": t.get("drive_id"),
+                "时间": t.get("start_date"),
+                "起点": t.get("start_place"),
+                "终点": t.get("end_place"),
+                "里程km": t.get("distance_km"),
+                "实测Wh/km": t.get("wh_per_km"),
+                "基线Wh/km": t.get("baseline_wh_per_km"),
+                "比基线%": t.get("delta_pct"),
+                "结论": t.get("verdict"),
+                "归因": t.get("effect_line"),
+            }
+            for t in (data.get("trips") or [])
+        ],
+        "口径": data.get("note"),
+    }
+
+
+@mcp.tool(annotations=RO)
 def teslamate_stats(period: str = "week") -> dict:
     """查**一段时间的用量汇总**：里程、行驶耗电、充入电量、行程数、充电次数。
 

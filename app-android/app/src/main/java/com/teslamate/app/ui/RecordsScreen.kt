@@ -165,6 +165,11 @@ sealed interface RecordSelection {
         val label: String,
         val rangeKey: String,
     ) : RecordSelection
+
+    /**
+     * ⚠️ **v0.229.0**：「能耗排行」页（哪几趟比平时费电）。
+     */
+    data object ChRank : RecordSelection
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -337,6 +342,18 @@ fun RecordsScreen(
     // 这里用**同一份分组**做对比，避免两处口径不一致。
     val routeHistoryMap = remember(drives) { buildRouteHistory(drives) }
 
+    // ⚠️ **v0.229.0**：「哪几趟比平时费电」的排行（**服务端算** ⇒ 客户端只渲染）。
+    var rankState by remember { mutableStateOf<com.teslamate.app.TripEnergyRank?>(null) }
+    LaunchedEffect(settings.carId, api) {
+        if (api != null) {
+            runCatching {
+                withContext(Dispatchers.IO) { api.tripEnergyRank(settings.carId) }
+            }
+                .onSuccess { rankState = it }
+                .onFailure { rankState = null }
+        }
+    }
+
     // ⚠️ v0.24.0（性能评审 P0-2 / P1-1）：**拉取交给 App 级 store**。
     //
     // 原来这里是页面级的一次性 `LaunchedEffect(settings) { load() }` ——
@@ -438,6 +455,8 @@ fun RecordsScreen(
                     routeTemplates = routeTemplates,
                     selectedRouteKey = selectedRouteKey,
                     onSelectRouteKey = { selectedRouteKey = it },
+                    rankState = rankState,
+                    onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
                     onSelect = { item ->
                                     onSelectionChange(
                                         when (item) {
@@ -457,6 +476,8 @@ fun RecordsScreen(
                                 routeTemplates = routeTemplates,
                                 selectedRouteKey = selectedRouteKey,
                                 onSelectRouteKey = { selectedRouteKey = it },
+                                rankState = rankState,
+                                onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
                                 onSelect = { item ->
                                 onSelectionChange(
                                     when (item) {
@@ -516,6 +537,15 @@ fun RecordsScreen(
                     api = api,
                     onBack = { onSelectionChange(null) },
                 )
+                // ⚠️ **v0.229.0**：能耗排行页 ⇒ 点某行进那一趟的行程详情。
+                is RecordSelection.ChRank -> TripEnergyRankPage(
+                    rank = rankState,
+                    onSelect = { r ->
+                        val d = drives.firstOrNull { it.id == r.drive_id }
+                        if (d != null) onSelectionChange(RecordSelection.Dr(d))
+                    },
+                    onBack = { onSelectionChange(null) },
+                )
             }
             // ⚠️ v0.71.0：`edgeActive` 把投影限制在**转场期间**。
             if (sel != null && edgeActive) PushEdgeShadow(Modifier.align(Alignment.CenterStart))
@@ -544,6 +574,10 @@ private fun RecordTimeline(
      * 插在中间会让后面所有位置参数**整体错位**。
      */
     fullChargeRange: FullChargeRange? = null,
+    /** ⚠️ **v0.229.0**：「能耗排行」那份数据（服务端算的）。 */
+    rankState: com.teslamate.app.TripEnergyRank? = null,
+    /** ⚠️ **v0.229.0**：进排行页的出口。 */
+    onOpenRank: () -> Unit = {},
 ) {
     TimelineList(
         records = records,
@@ -554,6 +588,8 @@ private fun RecordTimeline(
         routeTemplates = routeTemplates,
         selectedRouteKey = selectedRouteKey,
         onSelectRouteKey = onSelectRouteKey,
+        rankState = rankState,
+        onOpenRank = onOpenRank,
         onSelect = onSelect,
     )
 }
@@ -623,6 +659,10 @@ private fun TimelineList(
     onSelectRouteKey: (String) -> Unit = {},
     /** ⚠️ v0.25.0：电价（按车隔离）—— 充电行用它算估算费用。 */
     rates: com.teslamate.app.ChargeRates? = null,
+    /** ⚠️ **v0.229.0**：「能耗排行」那份数据（服务端算的）。 */
+    rankState: com.teslamate.app.TripEnergyRank? = null,
+    /** ⚠️ **v0.229.0**：进排行页的出口。 */
+    onOpenRank: () -> Unit = {},
     onSelect: (RecordItem) -> Unit,
 ) {
     // 按月份分组，但保持整体的时间倒序
@@ -711,6 +751,17 @@ private fun TimelineList(
             item(key = "range-segments") {
                 RangeSegmentsCard(
                     data = fullChargeRange,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        // ⚠️ **v0.229.0**：「能耗排行」卡（哪几趟比平时费电）——
+        //   放在「实测满电续航」之后 ⇒ 两个都是「这台车的常态」类结论，连着读。
+        rankState?.let { rk ->
+            item(key = "energy-rank") {
+                TripEnergyRankCard(
+                    rank = rk,
+                    onOpenAll = onOpenRank,
                     modifier = Modifier.animateItem(),
                 )
             }

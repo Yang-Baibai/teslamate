@@ -1346,6 +1346,36 @@ def check_trip_energy_contract() -> list:
     return bad
 
 
+def check_trip_energy_rank_contract() -> list:
+    """「哪几趟比平时费电」：MCP 的排行必须与服务端**同一份**（ADR #38）。
+
+    ⚠️ 比对**摘要句 ＋ 条数 ＋ 顺序 ＋ 实测值** ⇒ 两端不许各排各的。
+    """
+    bad = []
+    try:
+        srv = T._get("/api/v1/cars/%s/trip_energy_rank?limit=5" % T.CAR_ID)
+        tool = T.teslamate_trip_energy_rank(5)
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(srv, dict) or "error" in srv:
+        return ["服务端排行取不到：%r" % (srv,)]
+    if not isinstance(tool, dict) or "错误" in tool:
+        return ["MCP 排行工具取不到：%r" % (tool,)]
+    if tool.get("摘要") != srv.get("summary"):
+        bad.append("MCP 的「摘要」与服务端 summary 不一致 ⇒ 两端各写一句")
+    mine = tool.get("排行") or []
+    theirs = srv.get("trips") or []
+    if len(mine) != len(theirs):
+        bad.append("MCP 的排行条数=%d 与服务端 %d 不一致" % (len(mine), len(theirs)))
+    for i, (a, b) in enumerate(zip(mine, theirs)):
+        if a.get("行程id") != b.get("drive_id"):
+            bad.append("第 %d 条的行程 id 不一致（MCP %r vs 服务端 %r）"
+                       % (i + 1, a.get("行程id"), b.get("drive_id")))
+        if a.get("实测Wh/km") != b.get("wh_per_km"):
+            bad.append("第 %d 条的实测 Wh/km 不一致" % (i + 1))
+    return bad
+
+
 def check_low_battery_contract() -> list:
     """「低电量」必须**与服务端同一份**，MCP 不许自己重算。
 
@@ -2482,6 +2512,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 「这趟为什么费电」与服务端是**同一份**（结论/实测/差值）"
               % ("teslamate_trip_energy", "行程能耗契约"))
     bad.extend(trip_bad)
+
+    rank_bad = check_trip_energy_rank_contract()
+    for b in rank_bad:
+        print("  ✗ %s" % b)
+    if not rank_bad:
+        print("  ✓ %-26s %-24s 「哪几趟比平时费电」与服务端是**同一份**（摘要/顺序/实测）"
+              % ("teslamate_trip_energy_rank", "能耗排行契约"))
+    bad.extend(rank_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

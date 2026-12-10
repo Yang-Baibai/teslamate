@@ -423,6 +423,7 @@ ORDER BY drive_id`
 // ⚠️ 与客户端 `ConsumptionModel.EDGES = [0, 60, 90, 110, 130, MAX]` 同边界。
 const sqlClimbCalib = `
 SELECT d.id AS drive_id,
+       d.start_date AS start_date,
        d.distance::float8 AS km,
        d.duration_min::float8 AS minutes,
        COALESCE(d.ascent, 0)::float8 AS ascent_m,

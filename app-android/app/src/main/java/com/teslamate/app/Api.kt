@@ -849,6 +849,53 @@ data class Drive(
  * ⚠️ 结论句（[verdict]）、归因句（[effect_line]）、口径（[note]）**都是服务端原文**
  *   ⇒ 客户端一个字都不加（ADR #41）。
  */
+/**
+ * ⚠️ **v0.229.0**：排行里的一趟（「哪几趟比平时费电」）。
+ *
+ * ⚠️ [verdict] / [effect_line] / [note] **都是服务端原文** ⇒ 客户端一个字都不加（ADR #41）。
+ */
+@Serializable
+data class TripEnergyRankRow(
+    val drive_id: Int = 0,
+    @Serializable(with = InstantSer::class) val start_date: Instant? = null,
+    val start_place: String = "",
+    val end_place: String = "",
+    val distance_km: Double = 0.0,
+    val duration_min: Int = 0,
+    val avg_speed_kph: Int = 0,
+    val wh_per_km: Double = 0.0,
+    /** 同速度档的基线 Wh/km（**排除这一趟**）。 */
+    val baseline_wh_per_km: Double = 0.0,
+    /** 比基线高/低多少（%，正 = 更费电）。 */
+    val delta_pct: Double = 0.0,
+    /** 结论句（**服务端原文**）。 */
+    val verdict: String = "",
+    /** 归因句（**服务端原文**）。 */
+    val effect_line: String = "",
+)
+
+/**
+ * ⚠️ **v0.229.0**：「哪几趟比平时费电」（排行）。
+ */
+@Serializable
+data class TripEnergyRank(
+    val car_id: Int = 0,
+    /** 池子大小（最近 N 趟里**可比**的趟数）。 */
+    val pool_size: Int = 0,
+    /** 基线池的样本数（全部历史可比的趟数）。 */
+    val sample_size: Int = 0,
+    /** 「明显费电」的门槛（%）。 */
+    val threshold_pct: Int = 0,
+    val above_count: Int = 0,
+    val below_count: Int = 0,
+    /** 排行（按差值倒序 ⇒ 最费电的在前）。 */
+    val trips: List<TripEnergyRankRow> = emptyList(),
+    /** 摘要句（**服务端原文**，常驻 ≤ 44）。 */
+    val summary: String = "",
+    /** 口径说明（**服务端原文**，ⓘ 里逐行印）。 */
+    val note: String = "",
+)
+
 @Serializable
 data class TripEnergyInsight(
     val drive_id: Int = 0,
@@ -2630,6 +2677,11 @@ class Api private constructor(private val base: String, private val token: Strin
      */
     fun tripEnergyInsight(carId: Int, driveId: Int): TripEnergyInsight =
         get("/api/v1/cars/$carId/trip_energy/$driveId")
+    /**
+     * ⚠️ **v0.229.0**：「哪几趟比平时费电」—— 排行（**基线与差值都在服务端算**）。
+     */
+    fun tripEnergyRank(carId: Int, limit: Int = 20): TripEnergyRank =
+        get("/api/v1/cars/$carId/trip_energy_rank?limit=$limit")
     fun stats(carId: Int, period: String): Stats =
         get("/api/v1/cars/$carId/stats?period=$period")
     /**

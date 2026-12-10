@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 )
 
 // ⚠️ **v0.34.0（第 21 轮口径审计 P0-2 + 独立复算）：标定法口径的爬升系数。**
@@ -50,7 +51,9 @@ var climbSpeedEdges = []int{0, 60, 90, 110, 130, 0}
 
 // climbCalibRow 一趟行程的拟合输入。
 type climbCalibRow struct {
-	driveID           int
+	driveID int
+	// ⚠️ **v0.229.0**：开始时刻（排行要按时间排 ⇒ 标定样本表也得带时刻）。
+	startDate         time.Time
 	km, minutes       float64
 	avgSpeedKph       float64
 	ascentM, descentM float64
@@ -69,7 +72,7 @@ func computeClimbCalib(carID int) (ClimbModel, error) {
 	for rows.Next() {
 		var r climbCalibRow
 		var ascent, descent int
-		if err := rows.Scan(&r.driveID, &r.km, &r.minutes, &ascent, &descent, &r.avgSpeedKph, &r.whPerKm); err != nil {
+		if err := rows.Scan(&r.driveID, &r.startDate, &r.km, &r.minutes, &ascent, &descent, &r.avgSpeedKph, &r.whPerKm); err != nil {
 			return ClimbModel{}, err
 		}
 		r.ascentM = float64(ascent)

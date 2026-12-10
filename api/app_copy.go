@@ -134,6 +134,11 @@ const appCopyTripEnergyClimbDownTmpl = "下坡回充多约 %.1f 度"
 // 算不出来时**明说**（不给数，不编）。
 const appCopyTripEnergyCaveatNoWh = "这一趟算不出 Wh/km（标定续航没降，或缺里程）"
 
+// ── ⚠️ **v0.229.0**：「哪几趟比平时费电」那张卡的摘要句（**常驻** ⇒ ≤ 44）────────
+const appCopyTripRankSummaryTmpl = "最近 %d 趟里 %d 趟明显费电、%d 趟明显省电"
+
+const appCopyTripRankSummaryNoneTmpl = "最近 %d 趟都在常态范围内"
+
 const appCopyTripEnergyCaveatNoBaseline = "同速度档样本还不够 ⇒ 不给基线"
 
 const appCopyTripEnergyCaveatShortTrip = "这一趟不到 20 公里 ⇒ 不跟长途基线比"

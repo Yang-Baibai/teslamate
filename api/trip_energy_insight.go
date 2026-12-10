@@ -503,7 +503,7 @@ func loadClimbCalibRows(ctx context.Context, carID int) ([]climbCalibRow, error)
 	out := []climbCalibRow{}
 	for rows.Next() {
 		var r climbCalibRow
-		if err := rows.Scan(&r.driveID, &r.km, &r.minutes, &r.ascentM, &r.descentM, &r.avgSpeedKph, &r.whPerKm); err != nil {
+		if err := rows.Scan(&r.driveID, &r.startDate, &r.km, &r.minutes, &r.ascentM, &r.descentM, &r.avgSpeedKph, &r.whPerKm); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
