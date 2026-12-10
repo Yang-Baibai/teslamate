@@ -55,7 +55,9 @@ param(
   [string]$BriefFile = '',   # 从 JSON 文件读充电简报（自测用；不给就走 HTTP）
   [switch]$BriefPushFail,    # 测试钩子：模拟 Hermes 推送失败（自测用）
   [string]$BatteryBriefFile = '',   # 从 JSON 文件读电池体检报告（自测用；不给就走 HTTP）
-  [switch]$BatteryBriefPushFail    # 测试钩子：模拟电池报告推送失败（自测用）
+  [switch]$BatteryBriefPushFail,   # 测试钩子：模拟电池报告推送失败（自测用）
+  [string]$EnergyPeriodFile = '',   # 从 JSON 文件读用车时段结论（自测用；不给就走 HTTP）
+  [switch]$EnergyPeriodPushFail    # 测试钩子：模拟用车时段结论推送失败（自测用）
 )
 
 $ErrorActionPreference = 'Stop'
@@ -119,6 +121,27 @@ $BatteryBriefHour = 9
 $batBriefHourRaw = Get-EnvValue 'WATCH_BATTERY_BRIEF_HOUR' '9'
 if ($batBriefHourRaw -match '^\d+$') { $BatteryBriefHour = [int]$batBriefHourRaw }
 if ($BatteryBriefHour -lt 0 -or $BatteryBriefHour -gt 23) { $BatteryBriefHour = 9 }
+
+# ── 每周一条用车时段结论（v0.231.0）────────────────────────────────
+#
+# ⚠️ **分工**与充电简报同款（ADR #41）：这里管「**什么时候发**」，
+#   服务端管「**正文怎么写**」（/energy_period 的 title / body）⇒ 脚本**只转述**。
+#
+# ⚠️ **为什么默认报「上周」**：周一上午「本周」才过了几个小时 ⇒ 报它多半是
+#   「没有可比行程」⇒ 等于没推 ⇒ 所以窗口固定 last_week（上周一 → 本周一）。
+#
+# ⚠️ 默认 **周一 10:00**（充电简报是 09:00）⇒ 同一分钟不连着来两条。
+$EnergyPeriodEnabled = Get-EnvValue 'WATCH_ENERGY_PERIOD_ENABLED' '1'
+$EnergyPeriodWindow  = Get-EnvValue 'WATCH_ENERGY_PERIOD_WINDOW' 'last_week'
+if ($EnergyPeriodWindow -notin @('week', 'last_week', 'month')) { $EnergyPeriodWindow = 'last_week' }
+$EnergyPeriodWeekday = 1
+$epWdRaw = Get-EnvValue 'WATCH_ENERGY_PERIOD_WEEKDAY' '1'
+if ($epWdRaw -match '^\d+$') { $EnergyPeriodWeekday = [int]$epWdRaw }
+if ($EnergyPeriodWeekday -lt 1 -or $EnergyPeriodWeekday -gt 7) { $EnergyPeriodWeekday = 1 }
+$EnergyPeriodHour = 10
+$epHourRaw = Get-EnvValue 'WATCH_ENERGY_PERIOD_HOUR' '10'
+if ($epHourRaw -match '^\d+$') { $EnergyPeriodHour = [int]$epHourRaw }
+if ($EnergyPeriodHour -lt 0 -or $EnergyPeriodHour -gt 23) { $EnergyPeriodHour = 10 }
 
 # ⚠️ DryRun / 自测模式**不要求**令牌与 Hermes 可执行文件存在 ——
 # 自测就是要能在没有 Hermes 的机器上跑。
@@ -953,6 +976,72 @@ try {
   }
 } catch {
   Write-LogQuiet "⚠️ 电池体检报告分支异常: $($_.Exception.Message)"
+}
+
+# ═════════════════════════════════════════════════════════════════
+# 五之四、每周一条用车时段结论（v0.231.0）
+# ═════════════════════════════════════════════════════════════════
+#
+# 「这段时间开得费不费电」⇒ **每周一条**（周一上午，报**上周**那一周）。
+#
+# ⚠️ **脚本只转述**：标题与正文都是服务端给的（api/energy_period.go 的 title / body）
+#    ⇒ 这里**不自己拼**任何句子（ADR #41）。
+#
+# ⚠️ **没有结论 ⇒ 不推**（推了是噪音），但**要记槽位**
+#    —— 否则每 5 分钟重试一次（告警风暴同款）。
+try {
+  $epOn = ($EnergyPeriodEnabled -eq '1' -or $EnergyPeriodEnabled -eq 'true' -or $EnergyPeriodEnabled -eq 'yes')
+  if ($epOn) {
+    $nowLocal = Get-Date
+    # 复用**每周一次**的槽位函数（周一为一周之始 ⇒ 一周一个槽位 ⇒ 同一周不重复推）。
+    $epSlot = Get-BriefSlot $nowLocal $EnergyPeriodWeekday $EnergyPeriodHour
+    $lastEpSlot = [string](Get-Prop $prev 'last_energy_period_slot' '')
+    if ($nowLocal -ge $epSlot.DueAt -and $lastEpSlot -ne $epSlot.Slot) {
+      $ep = $null
+      if ($EnergyPeriodFile) {
+        try { $ep = Get-Content -LiteralPath $EnergyPeriodFile -Raw -Encoding utf8 | ConvertFrom-Json }
+        catch { $ep = $null }
+      } else {
+        try {
+          $ep = Invoke-RestMethod -Uri "$ApiBase/api/v1/cars/$CarId/energy_period?window=$EnergyPeriodWindow" `
+            -Headers @{ Authorization = "Bearer $ApiToken" } -TimeoutSec 20
+        } catch { $ep = $null }
+      }
+      if ($null -eq $ep) {
+        # 取不到 ⇒ **不推、也不记槽位** ⇒ 下一轮再试（没拿到就没告知）。
+        Write-LogQuiet "⏳ 用车时段结论取不到（下一轮再试）"
+      } else {
+        $epCaveat = [string](Get-Prop $ep 'caveat' '')
+        if ($epCaveat) {
+          # 服务端**明说**「这段时间给不出结论」⇒ **不推**（推了是噪音），
+          # 但**要记槽位** —— 否则每 5 分钟重试一次。
+          Save-State @{ last_energy_period_slot = $epSlot.Slot }
+          Write-LogQuiet "ℹ️ 用车时段结论：服务端说这段时间给不出结论 ⇒ 不推送（已记槽位）"
+        } else {
+          $epTitle = [string](Get-Prop $ep 'title' '')
+          $epBody  = [string](Get-Prop $ep 'body' '')
+          if ($epTitle -and $epBody) {
+            $epPushed = $false
+            if ($EnergyPeriodPushFail) {
+              # 测试钩子：模拟 Hermes 推送失败（自测用）。
+              Write-LogQuiet "⚠️ [测试钩子] 模拟用车时段结论推送失败"
+            } else {
+              $epPushed = Send-Hermes $epTitle $epBody
+            }
+            if ($epPushed) {
+              Save-State @{ last_energy_period_slot = $epSlot.Slot }
+              Write-LogQuiet "✅ 用车时段结论已推送（$($epSlot.Slot)，窗口 $EnergyPeriodWindow）"
+            }
+            # ⚠️ 推失败 ⇒ **不记槽位** ⇒ 下一轮重试（没送到 = 没告知）
+          } else {
+            Write-LogQuiet "⚠️ 用车时段结论缺标题或正文（服务端返回不完整）⇒ 不推送"
+          }
+        }
+      }
+    }
+  }
+} catch {
+  Write-LogQuiet "⚠️ 用车时段结论分支异常: $($_.Exception.Message)"
 }
 
 # ═════════════════════════════════════════════════════════════════

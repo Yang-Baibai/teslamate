@@ -88,7 +88,7 @@ func TestEnergyPeriodWindowPinned(t *testing.T) {
 
 // 未知窗口键 ⇒ **不认**（不默默夹到本周）。
 func TestEnergyPeriodWindowKeyWhitelist(t *testing.T) {
-	for _, k := range []string{"week", "month"} {
+	for _, k := range []string{"week", "last_week", "month"} {
 		if _, ok := energyPeriodWindowSpecByKey(k); !ok {
 			t.Fatalf("窗口 %q 应当被认", k)
 		}
@@ -97,6 +97,114 @@ func TestEnergyPeriodWindowKeyWhitelist(t *testing.T) {
 		if _, ok := energyPeriodWindowSpecByKey(k); ok {
 			t.Fatalf("窗口 %q 不该被认", k)
 		}
+	}
+}
+
+// --------------------------------------------------------------------------
+// ① 之二「上周」窗口：**钉具体时刻**（每周推送靠它报「已经走完的那一周」）。
+// --------------------------------------------------------------------------
+
+func TestEnergyPeriodLastWeekWindowPinned(t *testing.T) {
+	loc := epLoc(t)
+	// 2026-12-10 是周四 ⇒ 本周一 = 2026-12-07、上周一 = 2026-11-30。
+	now := epAt(2026, time.December, 10, 22, 23, loc)
+	wantStart := epAt(2026, time.November, 30, 0, 0, loc)
+	wantEnd := epAt(2026, time.December, 7, 0, 0, loc)
+	if got := lastWeekStart(loc, now); !got.Equal(wantStart) {
+		t.Fatalf("上周起点 = %s，期望 %s", got.Format(time.RFC3339), wantStart.Format(time.RFC3339))
+	}
+	if got := lastWeekEnd(loc, now); !got.Equal(wantEnd) {
+		t.Fatalf("上周终点 = %s，期望 %s", got.Format(time.RFC3339), wantEnd.Format(time.RFC3339))
+	}
+	// ⚠️ **终点是固定边界，不是「现在」** ⇒ 窗口不随查询时刻漂（对得上账）。
+	spec, ok := energyPeriodWindowSpecByKey("last_week")
+	if !ok {
+		t.Fatalf("服务端不认 last_week")
+	}
+	if spec.end == nil {
+		t.Fatalf("「上周」必须有固定终点（否则窗口会随查询时刻漂）")
+	}
+	if got := spec.end(loc, now); !got.Equal(wantEnd) {
+		t.Fatalf("窗口定义的终点 = %s，期望 %s", got.Format(time.RFC3339), wantEnd.Format(time.RFC3339))
+	}
+	if got := spec.start(loc, now); !got.Equal(wantStart) {
+		t.Fatalf("窗口定义的起点 = %s，期望 %s", got.Format(time.RFC3339), wantStart.Format(time.RFC3339))
+	}
+	// 「本周 / 本月」是**进行中**的窗口 ⇒ 终点就是「现在」（end = nil）。
+	for _, k := range []string{"week", "month"} {
+		s, ok := energyPeriodWindowSpecByKey(k)
+		if !ok {
+			t.Fatalf("窗口 %q 应当被认", k)
+		}
+		if s.end != nil {
+			t.Fatalf("窗口 %q 是进行中的 ⇒ 不该有固定终点", k)
+		}
+	}
+}
+
+// --------------------------------------------------------------------------
+// ① 之三 推送的标题与正文：**服务端渲染**（脚本一个字都不加）。
+// --------------------------------------------------------------------------
+
+func TestEnergyPeriodPushTitleAndBody(t *testing.T) {
+	loc := epLoc(t)
+	ws := epAt(2026, time.November, 30, 0, 0, loc).UTC()
+	we := epAt(2026, time.December, 7, 0, 0, loc).UTC()
+	out := &EnergyPeriod{
+		WindowKey:      "last_week",
+		WindowLabel:    appCopyEnergyPeriodLabelLastWeek,
+		WindowStart:    ws,
+		WindowEnd:      we,
+		ServerTimezone: "Asia/Shanghai",
+		Summary:        "上周 23 趟 312 公里 · 58 度电",
+		ScopeLine:      "结论覆盖 4 趟（≥ 20 公里）",
+		Verdict:        "这段时间比同档基线低 3%",
+		EffectLine:     "爬升少耗 1.2 度电",
+	}
+	title, body := renderEnergyPeriodPush("测试车", out, loc)
+	if title != "⚡ 测试车 · 上周用车能耗" {
+		t.Fatalf("推送标题 = %q", title)
+	}
+	// 正文里的每一句都是**服务端自己的句子**（逐字透传）。
+	for _, want := range []string{out.Summary, out.ScopeLine, out.Verdict, out.EffectLine} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("推送正文里少了 %q：%q", want, body)
+		}
+	}
+	// 窗口两端也在（**与 ⓘ 里那一句同一句**）。
+	if !strings.Contains(body, "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）") {
+		t.Fatalf("推送正文里没有窗口两端：%q", body)
+	}
+	// 每行 ≤ 96（ⓘ 的行宽上限；推送正文逐行印在飞书里）。
+	for _, line := range strings.Split(body, "\n") {
+		if w := copyVisualWidth(line); w > noteLineWidthLimit {
+			t.Errorf("推送正文行宽 %d > %d：%q", w, noteLineWidthLimit, line)
+		}
+	}
+	// 标题的**骨架**也要窄（≤ 44 的常驻上限；车名另有其宽度）。
+	if w := copyVisualWidth(fmt.Sprintf(appCopyEnergyPeriodTitleTmpl, "车", appCopyEnergyPeriodLabelLastWeek)); w > appCopyWidthLimit {
+		t.Errorf("推送标题骨架宽度 %d > %d", w, appCopyWidthLimit)
+	}
+	// ⚠️ **没有结论时**：正文**不许**出现「0 趟 0 公里」那种像故障的字样
+	//    （空窗口的摘要句是服务端给的，但结论句与覆盖句都不该出现）。
+	empty := &EnergyPeriod{
+		WindowKey:      "last_week",
+		WindowLabel:    appCopyEnergyPeriodLabelLastWeek,
+		WindowStart:    ws,
+		WindowEnd:      we,
+		ServerTimezone: "Asia/Shanghai",
+		Summary:        "上周 0 趟 0 公里 · 0 度电",
+		Caveat:         appCopyEnergyPeriodCaveatNoData,
+	}
+	_, emptyBody := renderEnergyPeriodPush("测试车", empty, loc)
+	if strings.Contains(emptyBody, "结论覆盖") || strings.Contains(emptyBody, "这段时间比") {
+		t.Fatalf("没有结论时正文里出现了结论句：%q", emptyBody)
+	}
+	if !strings.Contains(emptyBody, appCopyEnergyPeriodCaveatNoData) {
+		t.Fatalf("空窗口的正文里没有服务端那句说明：%q", emptyBody)
+	}
+	if strings.Contains(emptyBody, "0 趟") {
+		t.Fatalf("空窗口的正文不该出现「0 趟 0 公里」（像 App 出故障）：%q", emptyBody)
 	}
 }
 
@@ -315,15 +423,18 @@ func TestEnergyPeriodWindowsAndScopeLine(t *testing.T) {
 	out := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
 		rows, pool, nil, nil, 3)
 
-	// 两个窗口都要给，**标签逐字来自服务端**。
-	if len(out.Windows) != 2 {
-		t.Fatalf("时间窗个数 = %d，期望 2", len(out.Windows))
+	// 三个窗口都要给，**标签逐字来自服务端**。
+	if len(out.Windows) != 3 {
+		t.Fatalf("时间窗个数 = %d，期望 3", len(out.Windows))
 	}
 	if out.Windows[0].Key != "week" || out.Windows[0].Label != appCopyEnergyPeriodLabelWeek {
 		t.Fatalf("第一个时间窗 = %+v", out.Windows[0])
 	}
-	if out.Windows[1].Key != "month" || out.Windows[1].Label != appCopyEnergyPeriodLabelMonth {
+	if out.Windows[1].Key != "last_week" || out.Windows[1].Label != appCopyEnergyPeriodLabelLastWeek {
 		t.Fatalf("第二个时间窗 = %+v", out.Windows[1])
+	}
+	if out.Windows[2].Key != "month" || out.Windows[2].Label != appCopyEnergyPeriodLabelMonth {
+		t.Fatalf("第三个时间窗 = %+v", out.Windows[2])
 	}
 	// 结论覆盖范围：2 趟进结论 ⇒ 一句话说清（免得把「窗口内全部趟」当成「都进了结论」）。
 	if out.ScopeLine != "结论覆盖 2 趟（≥ 20 公里）" {
@@ -350,13 +461,42 @@ func TestEnergyPeriodVerdictBranches(t *testing.T) {
 		{20, false, "这段时间比同档基线高 20%"},
 		{20, true, "这段时间比同档基线高 20%，多爬约 300 米"},
 		{-15, false, "这段时间比同档基线低 15%"},
-		{-15, true, "这段时间比同档基线低 15%，少爬约 300 米"},
 		{1, false, "这段时间与同档基线差不多（1%）"},
 	}
 	for _, c := range cases {
 		got := energyPeriodVerdict(c.delta, c.climb, 300)
 		if got != c.want {
 			t.Fatalf("energyPeriodVerdict(%v, %v) = %q，期望 %q", c.delta, c.climb, got, c.want)
+		}
+	}
+}
+
+// ⚠️ **v0.231.0 实测修正**：爬升那半句只在**说得通**时才出现。
+//
+// 根因：原来按「**能量差**的符号」选词（多爬 / 少爬）⇒ 实测「少爬 408 米」
+// 也印成「多爬约 408 米」⇒ 与同一屏的归因句「下坡回充多约 4.6 度」自相矛盾 ⇒ 假事实。
+// ⇒ 现在按「**爬升偏差与能量偏差同向**才说那半句」来钉。
+func TestEnergyPeriodVerdictClimbClauseDirection(t *testing.T) {
+	cases := []struct {
+		delta  float64
+		climb  bool
+		meters float64
+		want   string
+	}{
+		// 费电 ＋ 多爬 ⇒ 那半句说得通 ⇒ 说它。
+		{3.84, true, 408, "这段时间比同档基线高 4%，多爬约 408 米"},
+		// ⚠️ 费电 ＋ **少爬** ⇒ 说不通 ⇒ **不说**（实测踩到的那一条）。
+		{3.84, true, -408, "这段时间比同档基线高 4%"},
+		// 省电 ＋ 少爬 ⇒ 说得通 ⇒ 说它。
+		{-3.84, true, -408, "这段时间比同档基线低 4%，少爬约 408 米"},
+		// 省电 ＋ 多爬 ⇒ 说不通 ⇒ 不说。
+		{-3.84, true, 408, "这段时间比同档基线低 4%"},
+	}
+	for _, c := range cases {
+		got := energyPeriodVerdict(c.delta, c.climb, c.meters)
+		if got != c.want {
+			t.Errorf("energyPeriodVerdict(%v, %v, %v) = %q，期望 %q",
+				c.delta, c.climb, c.meters, got, c.want)
 		}
 	}
 }

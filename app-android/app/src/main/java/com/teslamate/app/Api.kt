@@ -914,10 +914,10 @@ data class TripEnergyRank(
  */
 @Serializable
 data class EnergyPeriodWindow(
-    /** 窗口键（week / month）。 */
+    /** 窗口键（week / last_week / month）。 */
     val key: String = "",
     /**
-     * 窗口的中文名（**服务端下发**）⇒ App 不自己写「本周 / 本月」
+     * 窗口的中文名（**服务端下发**）⇒ App 不自己写「本周 / 上周 / 本月」
      * ⇒ 同一件事只有一份说法（ADR #41）。
      */
     val label: String = "",
@@ -956,7 +956,7 @@ data class EnergyPeriodTrip(
 @Serializable
 data class EnergyPeriod(
     val car_id: Int = 0,
-    /** 窗口键（week / month）。 */
+    /** 窗口键（week / last_week / month）。 */
     val window_key: String = "",
     /** 窗口的中文名（**服务端原文**）。 */
     val window_label: String = "",
@@ -970,6 +970,14 @@ data class EnergyPeriod(
      * ⇒ 免得把「窗口内 N 趟」当成「N 趟都进了结论」。
      */
     val scope_line: String = "",
+    /**
+     * 推送用的标题（**服务端渲染** ⇒ 脚本只转述，ADR #41）。
+     *
+     * ⚠️ 记录页**不印**它（那是飞书那条的标题）⇒ 这里只是把服务端的 JSON 如实建模。
+     */
+    val title: String = "",
+    /** 推送用的正文（**服务端渲染**，多行）⇒ 同上，记录页不印。 */
+    val body: String = "",
     // ── 事实（窗口内**全部**行程）──
     val total_trips: Int = 0,
     val total_km: Double = 0.0,

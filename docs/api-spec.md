@@ -24,7 +24,7 @@
 | GET | /api/v1/cars/{id}/energy_profile | 能耗-车速曲线（车轮功率积分；含 `covered_km` 使平均能耗的分子分母同源） |
 | GET | /api/v1/cars/{id}/trip_energy/{drive_id} | **单趟复盘**：这一趟为什么费电（同速度档基线对比 ＋ 爬升归因；**短途不给对比**，服务端明说原因） |
 | GET | /api/v1/cars/{id}/trip_energy_rank?limit=20 | **能耗排行**：最近哪几趟比平时费电（池子 = 最近 60 趟**可比的**；基线 = 全部历史同速度档中位数；门槛 10%） |
-| GET | /api/v1/cars/{id}/energy_period?window=week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
+| GET | /api/v1/cars/{id}/energy_period?window=week\|last_week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 上周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
@@ -305,9 +305,10 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 
 `GET /api/v1/cars/{id}/energy_period?window=week|month&trips=5`
 
-- `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起）/ `month`（**自然月**：1 号 00:00 起）；
+- `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起 → 现在）/ `last_week`（**上一个自然周**：上周一 00:00 → 本周一 00:00，**固定边界**）/ `month`（**自然月**：1 号 00:00 起 → 现在）；
   未知值 **400**（不默默夹到本周）；不传 = `week`。
   ⚠️ 「本周」**不是** `/stats` 的 `period=week`（那是**近 7 个自然日**）⇒ 窗口两端写在 `note` 里。
+  ⚠️ `last_week` 是**为每周一次的推送**加的（ADR #145）：周一早上「本周」才过了几个小时 ⇒ 报它多半「没有可比行程」⇒ 推送报**已经走完的那一周**。
 - `trips`：返回最费的几趟（默认 5，最大 20；**只影响返回几趟**，不改结论范围）。
 
 | 字段 | 说明 |
@@ -315,7 +316,8 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 | `window_key` / `window_label` | 窗口键 / 中文名（「本周」「本月」） |
 | `window_start` / `window_end` | 窗口两端（RFC3339，UTC） |
 | `server_timezone` | 窗口按哪个时区切的（默认 Asia/Shanghai） |
-| `windows` | **可选的时间窗**（`key` + `label`）—— **标签也由服务端下发** ⇒ App 不自己写「本周 / 本月」（ADR #41） |
+| `windows` | **可选的时间窗**（`key` + `label`）—— **标签也由服务端下发** ⇒ App 不自己写「本周 / 上周 / 本月」（ADR #41） |
+| `title` / `body` | **推送用的标题与正文**（**服务端渲染**，ADR #145）⇒ 推送脚本**只转述**；`body` 里是服务端自己的句子（窗口 / 摘要 / 覆盖 / 结论 / 归因），**没有结论时给 `caveat` 那句**（不写「0 趟 0 公里」） |
 | `scope_line` | 结论**覆盖了几趟**（**服务端渲染**，常驻 ≤ 44）⇒ 免得把「窗口内 N 趟」当成「N 趟都进了结论」 |
 | `total_trips` / `total_km` / `total_minutes` | **事实**：窗口内**全部**行程的趟数 / 里程 / 时长（**含短途**） |
 | `total_kwh` | 窗口内用掉的度数（kWh）；**只算能量可测的趟** ⇒ 算不出的见 `unmeasured_trips` |

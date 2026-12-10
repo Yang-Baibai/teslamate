@@ -217,6 +217,7 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyOdometerWithDayTmpl,
 		// ⚠️ **v0.230.0**：「这段时间开得费不费电」的常驻文案（时段结论）。
 		appCopyEnergyPeriodLabelWeek,
+		appCopyEnergyPeriodLabelLastWeek,
 		appCopyEnergyPeriodLabelMonth,
 		appCopyEnergyPeriodSummaryTmpl,
 		appCopyEnergyPeriodSummaryHotTmpl,

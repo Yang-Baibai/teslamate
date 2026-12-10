@@ -44,6 +44,8 @@ $LogFile    = Join-Path $Tmp 'watch.log'
 $BriefFile  = Join-Path $Tmp 'brief.json'
 # ⚠️ **v0.191.0**：电池体检报告的罐头（与服务端 JSON 同形）。
 $BatteryBriefFile = Join-Path $Tmp 'battery-brief.json'
+# ⚠️ **v0.231.0**：用车时段结论的罐头（与服务端 JSON 同形）。
+$EnergyPeriodFile = Join-Path $Tmp 'energy-period.json'
 
 # ⚠️ **默认关掉简报**（v0.111.0）：否则「今天是周一 12 点」时它会自己到点，
 # 把下面 23 个场景的「只推了 N 条」断言全搅了
@@ -52,6 +54,9 @@ $env:WATCH_BRIEF_ENABLED = '0'
 # ⚠️ **v0.191.0**：电池体检报告也是**默认关掉**（同上 ——
 # 它默认「每月 1 号 09:00」，自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）。
 $env:WATCH_BATTERY_BRIEF_ENABLED = '0'
+# ⚠️ **v0.231.0**：用车时段结论也**默认关掉**（同上 —— 它默认「周一 10:00」，
+#   自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）⇒ 它的场景自己再打开。
+$env:WATCH_ENERGY_PERIOD_ENABLED = '0'
 
 # 一个**必然连不上**的本地端口：模拟「家里那台电脑/服务挂了」。
 $DeadApi = 'http://127.0.0.1:45999'
@@ -98,7 +103,7 @@ function Set-Status([hashtable]$fields) {
 # ⚠️ 这里**绝不能**删状态文件 ——
 #    引擎的价值全在「跨轮记住什么」，删了状态就等于每次都是首轮，
 #    测出来的东西毫无意义。要重置状态由各场景自己显式删。
-function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail) {
+function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail, [switch]$EnergyFail) {
   $argv = @('-NoProfile', '-File', $WatchCar,
             '-StateFile', $StateFile, '-LogFile', $LogFile,
             '-DryRun', '-CarName', '测试车')
@@ -120,6 +125,11 @@ function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail
   $argv += @('-BatteryBriefFile', $BatteryBriefFile)
   if ($BatteryFail) {
     $argv += @('-BatteryBriefPushFail')
+  }
+  # ⚠️ **v0.231.0**：用车时段结论同理（罐头 + 失败钩子）。
+  $argv += @('-EnergyPeriodFile', $EnergyPeriodFile)
+  if ($EnergyFail) {
+    $argv += @('-EnergyPeriodPushFail')
   }
   # ⚠️ 子进程的 stderr 会被 2>&1 变成错误记录；ErrorActionPreference=Stop 下
   #    那可能被当成终止错误 —— 自测要的是「跑完」，不是「别出错」。
@@ -281,6 +291,44 @@ function Set-BriefSlot([string]$slot) {
   $s = Read-StateJson
   if ($null -eq $s) { $s = [pscustomobject]@{} }
   $s | Add-Member -NotePropertyName 'last_brief_slot' -NotePropertyValue $slot -Force
+  ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
+}
+
+# ⚠️ **v0.231.0**：喂一份**罐头的**用车时段结论（与服务端 JSON 同形）。
+#
+# ⚠️ $hasConclusion = $false ⇒ 服务端给了 caveat（明说给不出结论）
+#    ⇒ 脚本**不该推**（推了是噪音）⇒ 那一支要**记槽位**。
+function Set-EnergyPeriod([bool]$hasConclusion) {
+  $body = if ($hasConclusion) {
+    "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
+    "上周 23 趟 312 公里 · 58 度电" + [char]10 +
+    "结论覆盖 4 趟（≥ 20 公里）" + [char]10 +
+    "这段时间比同档基线低 3%"
+  } else {
+    "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
+    "这段时间还没有行程记录"
+  }
+  $ep = @{
+    car_id           = 1
+    window_key       = 'last_week'
+    window_label     = '上周'
+    window_start     = '2026-11-29T16:00:00Z'
+    window_end       = '2026-12-06T16:00:00Z'
+    server_timezone  = 'Asia/Shanghai'
+    title            = '⚡ 测试车 · 上周用车能耗'
+    body             = $body
+    caveat           = if ($hasConclusion) { '' } else { '这段时间还没有行程记录' }
+    summary          = '上周 23 趟 312 公里 · 58 度电'
+    verdict          = if ($hasConclusion) { '这段时间比同档基线低 3%' } else { '' }
+  }
+  ($ep | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $EnergyPeriodFile -Encoding utf8
+}
+
+# 把状态文件里的**用车时段结论**槽位改成指定值（模拟「换了槽位」）。
+function Set-EnergyPeriodSlot([string]$slot) {
+  $s = Read-StateJson
+  if ($null -eq $s) { $s = [pscustomobject]@{} }
+  $s | Add-Member -NotePropertyName 'last_energy_period_slot' -NotePropertyValue $slot -Force
   ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
 }
 
@@ -954,6 +1002,59 @@ if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Fo
 Set-Status @{ active_charge = $stallCharging }
 Invoke-Watch | Out-Null
 Assert-Eq 0 (Count-Push @(Get-Pushes) '充电停住了') "服务端没给 charge_stall ⇒ 不推（不知道 ≠ 停住）"
+
+# ═════════════════════════════════════════════════════════════════
+# 场景：每周一条用车时段结论（v0.231.0）
+#
+# 守的是**通知策略**那几条（与充电简报同款）：
+#   ① 到点只推一次（同一槽位不重复推）；
+#   ② **没有结论 ⇒ 不推，但记槽位**（不许推成「0 趟 0 公里」）；
+#   ③ 推送失败**不记槽位** ⇒ 下一轮重试。
+#
+# ⚠️ 内容用罐头的（-EnergyPeriodFile）⇒ 断言不依赖真实数据。
+Write-Host "── 场景：每周用车时段结论 ──"
+$env:WATCH_BRIEF_ENABLED = '0'
+$env:WATCH_ENERGY_PERIOD_ENABLED  = '1'
+$env:WATCH_ENERGY_PERIOD_WEEKDAY = "$isoToday"
+$env:WATCH_ENERGY_PERIOD_HOUR    = '0'
+Set-EnergyPeriod $true
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '用车能耗') "到点了 ⇒ 推了 1 条用车时段结论"
+Assert-True ((Get-LastBody) -match '2026-11-30 00:00 ~ 2026-12-07 00:00') "正文带上了服务端给的窗口两端（钉具体值）"
+# ⚠️ 多行正文只有**第一行**带 "[DryRun] 正文:" 前缀 ⇒ 结论句要去原始日志里找。
+Assert-True ((Get-Content -LiteralPath $LogFile -Raw -Encoding utf8) -match '这段时间比同档基线低 3%') "正文里有服务端给的结论句（脚本不自己拼）"
+$s = Read-StateJson
+Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "推完记住了槽位（同一周不再推）"
+
+Write-Host "── 场景：同一槽位再跑一轮 ⇒ 不重复推"
+Invoke-Watch | Out-Null
+Assert-Eq 1 (Count-Push @(Get-Pushes) '用车能耗') "同一槽位再跑 ⇒ 不会重复推（告警风暴同款）"
+
+Write-Host "── 场景：换了槽位 ⇒ 又推 1 条"
+Set-EnergyPeriodSlot '2000-01-01'
+Invoke-Watch | Out-Null
+Assert-Eq 2 (Count-Push @(Get-Pushes) '用车能耗') "槽位变了 ⇒ 又推了 1 条"
+
+Write-Host "── 场景：推送失败 ⇒ 不记槽位 ⇒ 下一轮重试"
+Set-EnergyPeriod $true
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch -EnergyFail | Out-Null
+$s = Read-StateJson
+Assert-Eq '2000-01-01' (Get-JsonProp $s 'last_energy_period_slot') "推送失败 ⇒ 槽位没被更新（下一轮会重试）"
+
+Write-Host "── 场景：没有结论 ⇒ 不推，但记槽位（不许推成「0 趟 0 公里」）"
+Set-EnergyPeriod $false
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "服务端说给不出结论 ⇒ 不推（推了是噪音）"
+$s = Read-StateJson
+Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "没有结论也**记了槽位**（否则每 5 分钟重试一次）"
+$env:WATCH_ENERGY_PERIOD_ENABLED = '0'
 
 # ═════════════════════════════════════════════════════════════════
 # 清理 + 汇总

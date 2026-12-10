@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -76,6 +77,12 @@ const (
 	energyPeriodWindowWeek = "week"
 	// energyPeriodWindowMonth 本月（自然月：1 号 00:00 起）。
 	energyPeriodWindowMonth = "month"
+	// energyPeriodWindowLastWeek 上周（**上一个自然周**：上周一 00:00 → 本周一 00:00）。
+	//
+	// ⚠️ **为什么需要它（v0.231.0）**：周一早上问「本周」⇒ 窗口才过了几个小时
+	//    ⇒ 每周一次的推送若报「本周」，多半是「没有可比行程」⇒ **等于没推**。
+	//    ⇒ 推送报**已经走完的那一周**（终点固定在「本周一 00:00」）。
+	energyPeriodWindowLastWeek = "last_week"
 	// energyPeriodDefaultTrips 返回最费的几趟（默认）。
 	energyPeriodDefaultTrips = 5
 	// energyPeriodMaxTrips 返回趟数上限（别把手机变表格）。
@@ -147,6 +154,14 @@ type EnergyPeriod struct {
 	// ⚠️ **为什么要有它**：摘要句里的「N 趟」是**窗口内全部**的趟，
 	//   而结论只覆盖**可比的那几趟** ⇒ 不说清楚 ⇒ 用户会把「27 趟」当成「27 趟都进了结论」。
 	ScopeLine string `json:"scope_line"`
+
+	// Title 推送标题（**服务端渲染** ⇒ 脚本只转述，ADR #41）。
+	Title string `json:"title"`
+	// Body 推送正文（**服务端渲染**，多行）。
+	//
+	// ⚠️ 里面是**服务端自己写的句子**（窗口 / 摘要 / 覆盖 / 结论 / 归因），
+	//    ⓘ 里的口径说明**不进这里**（太长 ⇒ 推送不是文档）。
+	Body string `json:"body"`
 
 	// ── 事实（窗口内**全部**行程）──
 	// TotalTrips 趟数。
@@ -238,19 +253,36 @@ const (
 	appCopyEnergyPeriodCaveatNoTrips = "这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论"
 )
 
+// 推送标题（**服务端渲染** ⇒ 脚本只转述，ADR #41）。
+//
+// ⚠️ 不在 api/app_copy.go：那儿是**常驻**文案（≤ 44）的定义处，
+//
+//	而这一句只出现在**推送标题**里（App 不印它）⇒ 宽度由本模块的单测钉。
+const appCopyEnergyPeriodTitleTmpl = "⚡ %s · %s用车能耗"
+
 // energyPeriodWindowSpec 一个时间窗的定义。
 type energyPeriodWindowSpec struct {
 	key   string
 	label string
-	// start 本地时区里的窗口起点（周一 00:00 / 1 号 00:00）。
+	// start 本地时区里的窗口起点（周一 00:00 / 1 号 00:00 / 上周一 00:00）。
 	start func(loc *time.Location, now time.Time) time.Time
+	// end 窗口终点；nil = 「到现在」（**进行中**的窗口）。
+	//
+	// ⚠️ 「上周」要的是**已经走完**的一周 ⇒ 终点固定在「本周一 00:00」，
+	//    不是「现在」（否则窗口会随查询时刻漂 ⇒ 两处对不上账）。
+	end func(loc *time.Location, now time.Time) time.Time
 }
 
-// energyPeriodWindows 服务端认的两个窗口。
+// energyPeriodWindows 服务端认的三个窗口。
 //
 // ⚠️ **白名单**：未知值一律 400（不默默夹到本周）—— 与 /stats 的 period 同款纪律。
+//
+// ⚠️ **这一份同时是 App 界面上的时间窗标签**（随响应下发给客户端）
+//
+//	⇒ App 不自己写「本周 / 上周 / 本月」（ADR #41）。
 var energyPeriodWindows = []energyPeriodWindowSpec{
 	{key: energyPeriodWindowWeek, label: appCopyEnergyPeriodLabelWeek, start: weekStart},
+	{key: energyPeriodWindowLastWeek, label: appCopyEnergyPeriodLabelLastWeek, start: lastWeekStart, end: lastWeekEnd},
 	{key: energyPeriodWindowMonth, label: appCopyEnergyPeriodLabelMonth, start: monthStart},
 }
 
@@ -276,6 +308,20 @@ func weekStart(loc *time.Location, now time.Time) time.Time {
 	// Go 的 Weekday：周日 = 0 … 周六 = 6 ⇒ 换算成「周一 = 0 … 周日 = 6」。
 	offset := (int(now.Weekday()) + 6) % 7
 	return time.Date(y, m, d, 0, 0, 0, 0, loc).AddDate(0, 0, -offset)
+}
+
+// lastWeekStart **上一个自然周**的起点（上周一 00:00，服务器时区）。
+//
+// ⚠️ 复用 [weekStart]（不另写一套「周」的定义 ⇒ 口径不分叉）。
+func lastWeekStart(loc *time.Location, now time.Time) time.Time {
+	return weekStart(loc, now).AddDate(0, 0, -7)
+}
+
+// lastWeekEnd 上一个自然周的终点（本周一 00:00）—— **固定边界**。
+//
+// ⚠️ 不是「现在」：窗口两端写进 ⓘ 与推送正文 ⇒ 固定边界才能对得上账。
+func lastWeekEnd(loc *time.Location, now time.Time) time.Time {
+	return weekStart(loc, now)
 }
 
 // energyPeriodRow 窗口内一趟行程的原始行（DB）。
@@ -647,14 +693,19 @@ func energyPeriodVerdict(deltaPct float64, hasClimb bool, extraMeters float64) s
 	pct := int(math.Round(math.Abs(deltaPct)))
 	high := deltaPct >= 0
 	meters := int(math.Round(math.Abs(extraMeters)))
+	// ⚠️ **v0.231.0 实测修正**：那半句是**因** ⇒ 只有**爬升偏差与能量偏差同向**
+	//    （费电 + 多爬 / 省电 + 少爬）时才说它；否则**不说**（归因句仍给净效果）。
+	//    ⚠️ 原来按「能量差的符号」选词 ⇒ 实测「少爬 408 米」印成「多爬约 408 米」，
+	//    与同一屏的归因句「下坡回充多约 4.6 度」自相矛盾 ⇒ 假事实。
+	climbExplains := hasClimb && ((high && extraMeters > 0) || (!high && extraMeters < 0))
 	switch {
 	case pct < 3:
 		return fmt.Sprintf(appCopyEnergyPeriodEvenTmpl, pct)
-	case high && hasClimb:
+	case high && climbExplains:
 		return fmt.Sprintf(appCopyEnergyPeriodHighClimbTmpl, pct, meters)
 	case high:
 		return fmt.Sprintf(appCopyEnergyPeriodHighTmpl, pct)
-	case hasClimb:
+	case climbExplains:
 		return fmt.Sprintf(appCopyEnergyPeriodLowClimbTmpl, pct, meters)
 	default:
 		return fmt.Sprintf(appCopyEnergyPeriodLowTmpl, pct)
@@ -709,6 +760,50 @@ func energyPeriodCaveat(st *energyPeriodStats) string {
 	return ""
 }
 
+// renderEnergyPeriodPush 渲染**推送**用的标题与正文（**服务端渲染** ⇒ 脚本只转述）。
+//
+// ⚠️ **为什么在服务端渲染**：推送正文要是脚本自己拼的，就多了一份措辞
+//
+//	⇒ App 那张卡与飞书那条可能各说各话（ADR #41）。
+//	⇒ 标题与正文都在这里出，**脚本一个字都不加**。
+//
+// ⚠️ 正文里的每一句都是**服务端自己的句子**（窗口 / 摘要 / 覆盖 / 结论 / 归因）；
+//
+//	ⓘ 的口径说明**不进这里**（七行 ⇒ 推送不是文档）。
+func renderEnergyPeriodPush(carName string, out *EnergyPeriod, loc *time.Location) (string, string) {
+	if carName == "" {
+		carName = "车辆"
+	}
+	title := fmt.Sprintf(appCopyEnergyPeriodTitleTmpl, carName, out.WindowLabel)
+	lines := []string{}
+	// 窗口两端：**复用 ⓘ 里那一句**（不多写一份措辞）。
+	lines = append(lines, fmt.Sprintf(appCopyEnergyPeriodNoteWindowTmpl,
+		out.WindowStart.In(loc).Format("2006-01-02 15:04"),
+		out.WindowEnd.In(loc).Format("2006-01-02 15:04"),
+		out.ServerTimezone))
+	// ⚠️ **没有结论** ⇒ 正文给服务端那句「为什么给不出结论」，
+	//    **不写「0 趟 0 公里」**（那看起来像 App 出故障 ⇒ 假故障）。
+	if out.Caveat != "" {
+		lines = append(lines, out.Caveat)
+		return title, strings.Join(lines, "\n")
+	}
+	// 事实摘要句（服务端原文）。
+	lines = append(lines, out.Summary)
+	// 结论覆盖范围（空 ⇒ 这段没有可比行程，服务端已给了 caveat）。
+	if out.ScopeLine != "" {
+		lines = append(lines, out.ScopeLine)
+	}
+	// 结论句（服务端原文；没有结论时为空 ⇒ 不给）。
+	if out.Verdict != "" {
+		lines = append(lines, out.Verdict)
+	}
+	// 归因句（服务端原文；爬升那半句）。
+	if out.EffectLine != "" {
+		lines = append(lines, out.EffectLine)
+	}
+	return title, strings.Join(lines, "\n")
+}
+
 // joinLines 拼多行（ⓘ 里逐行印 ⇒ 每行各自算宽度）。
 func joinLines(lines []string) string {
 	out := ""
@@ -736,7 +831,7 @@ func handleEnergyPeriod(w http.ResponseWriter, r *http.Request) {
 	}
 	spec, ok := energyPeriodWindowSpecByKey(key)
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "window 只认 week / month")
+		writeErr(w, http.StatusBadRequest, "window 只认 week / last_week / month")
 		return
 	}
 	tz := getenv("TZ_NAME", "Asia/Shanghai")
@@ -754,6 +849,10 @@ func handleEnergyPeriod(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	ws := spec.start(loc, now).UTC()
 	we := now.UTC()
+	if spec.end != nil {
+		// 「上周」这类**已经走完**的窗口 ⇒ 终点是固定边界（不是「现在」）。
+		we = spec.end(loc, now).UTC()
+	}
 	ctx := context.Background()
 	rows, err := loadEnergyPeriodRows(ctx, carID, ws, we)
 	if err != nil {
@@ -771,5 +870,7 @@ func handleEnergyPeriod(w http.ResponseWriter, r *http.Request) {
 	labels := loadTripRankLabels(ctx, carID, ws)
 	out := buildEnergyPeriod(spec, ws, we, loc, tz, rows, pool, &model, labels, limit)
 	out.CarID = carID
+	// 推送用的标题与正文**也在服务端渲染** ⇒ 脚本只转述（ADR #41）。
+	out.Title, out.Body = renderEnergyPeriodPush(carDisplayName(carID), out, loc)
 	writeJSON(w, out)
 }

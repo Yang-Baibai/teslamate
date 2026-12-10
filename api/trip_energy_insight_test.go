@@ -114,11 +114,25 @@ func TestTripInsightClimbAttribution(t *testing.T) {
 }
 
 func TestTripInsightVerdict(t *testing.T) {
+	// ⚠️ **v0.231.0 就地订正**：原来这里断言「偏低时一律「少爬约 N 米」」
+	//    ⇒ 那条断言**把「按能量差的符号选词」这个 bug 写进了测试**
+	//    （extraMeters = +40 是**多爬** 40 米，却要求印成「少爬」）
+	//    ⇒ 现在按「**爬升偏差与能量偏差同向**才说那半句」来钉。
 	if v := tripInsightVerdict(12, true, 93); v != "这趟偏费电：比同档基线高 12%，多爬约 93 米" {
 		t.Fatalf("偏高且爬升多时的结论句不对：%q", v)
 	}
-	if v := tripInsightVerdict(-8, true, 40); v != "这趟偏省电：比同档基线低 8%，少爬约 40 米" {
-		t.Fatalf("偏低时的结论句不对：%q", v)
+	// 省电 ＋ **少爬** ⇒ 那半句说得通（少爬 ⇒ 省电）⇒ 说它。
+	if v := tripInsightVerdict(-8, true, -40); v != "这趟偏省电：比同档基线低 8%，少爬约 40 米" {
+		t.Fatalf("偏低且爬升少时的结论句不对：%q", v)
+	}
+	// ⚠️ 省电 ＋ **多爬** ⇒ 那半句**说不通**（多爬怎么会省电？）⇒ **不说它**
+	//    （原来这里印「少爬约 40 米」⇒ 事实是反的 ⇒ 假事实）。
+	if v := tripInsightVerdict(-8, true, 40); v != "这趟偏省电：比同档基线低 8%" {
+		t.Fatalf("省电却多爬 ⇒ 不该带爬升半句：%q", v)
+	}
+	// ⚠️ 费电 ＋ **少爬** ⇒ 同理**不说那半句**（原来印「多爬约 N 米」⇒ 说反了）。
+	if v := tripInsightVerdict(12, true, -93); v != "这趟偏费电：比同档基线高 12%" {
+		t.Fatalf("费电却少爬 ⇒ 不该带爬升半句：%q", v)
 	}
 	if v := tripInsightVerdict(1, false, 0); v != "这趟与同档基线差不多（1%）" {
 		t.Fatalf("差不多时的结论句不对：%q", v)

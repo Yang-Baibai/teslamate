@@ -262,18 +262,29 @@ func tripInsightClimb(model *ClimbModel, minKph, maxKph int, gradeUp, gradeDown,
 }
 
 // tripInsightVerdict 结论句（**服务端渲染**，宽度受 app_copy.go 约束）。
+//
+// ⚠️ **v0.231.0 实测修正**：爬升那半句是**因**（解释这趟为什么偏费/偏省），
+//
+//	⇒ 只有当**爬升偏差与能量偏差同向**时才说它（费电 + 多爬 / 省电 + 少爬）；
+//	否则**不说**（归因句 [tripInsightEffectLine] 仍给出爬升的净效果）。
+//
+// ⚠️ **原来按「能量差的符号」选词** ⇒ 明明**少爬**也说「多爬约 N 米」
+//
+//	（实测：期内少爬 408 米，结论句印成「多爬约 408 米」，
+//	与同一张卡里的归因句「下坡回充多约 4.6 度」自相矛盾 ⇒ 假事实）。
 func tripInsightVerdict(deltaPct float64, hasClimb bool, extraMeters float64) string {
 	pct := int(math.Round(math.Abs(deltaPct)))
 	high := deltaPct >= 0
 	climbMeters := int(math.Round(math.Abs(extraMeters)))
+	climbExplains := hasClimb && ((high && extraMeters > 0) || (!high && extraMeters < 0))
 	switch {
 	case pct < 3:
 		return fmt.Sprintf(appCopyTripEnergyEvenTmpl, pct)
-	case high && hasClimb:
+	case high && climbExplains:
 		return fmt.Sprintf(appCopyTripEnergyHighClimbTmpl, pct, climbMeters)
 	case high:
 		return fmt.Sprintf(appCopyTripEnergyHighTmpl, pct)
-	case hasClimb:
+	case climbExplains:
 		return fmt.Sprintf(appCopyTripEnergyLowClimbTmpl, pct, climbMeters)
 	default:
 		return fmt.Sprintf(appCopyTripEnergyLowTmpl, pct)
