@@ -144,6 +144,25 @@ const appCopyTripEnergyCaveatNoBaseline = "同速度档样本还不够 ⇒ 不�
 const appCopyTripEnergyCaveatShortTrip = "这一趟不到 20 公里 ⇒ 不跟长途基线比"
 
 const appCopyTripEnergyCaveatFewSamples = "同速度档样本太少 ⇒ 不下结论（只给基线）"
+const appCopyEnergyPeriodLabelWeek = "本周"
+
+const appCopyEnergyPeriodLabelMonth = "本月"
+
+const appCopyEnergyPeriodSummaryTmpl = "%s %d 趟 %d 公里 · %d 度电"
+
+const appCopyEnergyPeriodSummaryHotTmpl = "%s %d 趟 %d 公里 · %d 度电 · %d 趟明显费电"
+
+const appCopyEnergyPeriodSummaryCoolTmpl = "%s %d 趟 %d 公里 · %d 度电 · %d 趟明显省电"
+
+const appCopyEnergyPeriodHighTmpl = "这段时间比同档基线高 %d%%"
+
+const appCopyEnergyPeriodLowTmpl = "这段时间比同档基线低 %d%%"
+
+const appCopyEnergyPeriodEvenTmpl = "这段时间与同档基线差不多（%d%%）"
+
+const appCopyEnergyPeriodHighClimbTmpl = "这段时间比同档基线高 %d%%，多爬约 %d 米"
+
+const appCopyEnergyPeriodLowClimbTmpl = "这段时间比同档基线低 %d%%，少爬约 %d 米"
 
 // ── ⚠️ **v0.198.0**：当前充电状态（官方 charge_state）的文案零件 ───────────────
 //
