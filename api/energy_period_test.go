@@ -197,6 +197,34 @@ func TestEnergyPeriodPushTitleAndBody(t *testing.T) {
 		Caveat:         appCopyEnergyPeriodCaveatNoData,
 	}
 	_, emptyBody := renderEnergyPeriodPush("测试车", empty, loc)
+	// ⚠️ **v0.231.0（实测修正）**：caveat 有**两种** ⇒ 正文要能区分：
+	//   ① 确实没有行程 ⇒ 正文**只有**那句说明（不许出现「0 趟」那种像故障的字样）；
+	//   ② **开了车但没有一趟 ≥ 20 公里** ⇒ 正文**还要给摘要**
+	//      （否则车主只看到「没有可比行程」，看不到「上周开了 12 趟」）。
+	short := &EnergyPeriod{
+		WindowKey:      "last_week",
+		WindowLabel:    appCopyEnergyPeriodLabelLastWeek,
+		WindowStart:    ws,
+		WindowEnd:      we,
+		ServerTimezone: "Asia/Shanghai",
+		TotalTrips:     12,
+		Summary:        "上周 12 趟 45 公里 · 3 度电",
+		Caveat:         appCopyEnergyPeriodCaveatNoTrips,
+	}
+	_, shortBody := renderEnergyPeriodPush("测试车", short, loc)
+	if !strings.Contains(shortBody, short.Summary) {
+		t.Fatalf("开了车但没有可比长途时，正文里应有摘要（让车主看到开了多少趟）：%q", shortBody)
+	}
+	if !strings.Contains(shortBody, appCopyEnergyPeriodCaveatNoTrips) {
+		t.Fatalf("正文里应有服务端那句「为什么给不出结论」：%q", shortBody)
+	}
+	if strings.Contains(shortBody, "结论覆盖") || strings.Contains(shortBody, "这段时间比") {
+		t.Fatalf("给不出结论时正文里不该出现结论句：%q", shortBody)
+	}
+	// 确实没有行程（total_trips = 0）⇒ 正文**不许**带摘要（那会写出「0 趟 0 公里」）。
+	if strings.Contains(emptyBody, empty.Summary) {
+		t.Fatalf("空窗口的正文不该带摘要（会出现「0 趟 0 公里」）：%q", emptyBody)
+	}
 	if strings.Contains(emptyBody, "结论覆盖") || strings.Contains(emptyBody, "这段时间比") {
 		t.Fatalf("没有结论时正文里出现了结论句：%q", emptyBody)
 	}
