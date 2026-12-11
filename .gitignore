@@ -62,6 +62,11 @@ app-android/local.properties
 # 里面是**用户自己的屏幕**（可能带车牌/位置）⇒ 绝不进版本库。
 media/
 
+# ── Git 工作树（跨轮并行改动用的**完整仓库副本**）──
+# ⚠️ 绝不能进库：它是整份仓库的拷贝（还带自己的 .git）
+#    ⇒ 一旦被 git add -A 提交进去，仓库体积与历史都会烂掉。
+.worktrees/
+
 # ── IDE / OS ──
 .idea/
 .vscode/
