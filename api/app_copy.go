@@ -173,6 +173,28 @@ const appCopyEnergyPeriodHighClimbTmpl = "这段时间比同档基线高 %d%%，
 
 const appCopyEnergyPeriodLowClimbTmpl = "这段时间比同档基线低 %d%%，少爬约 %d 米"
 
+// ── ⚠️ **v0.231.0**：阶段③「充电成本账单」的常驻文案（服务端唯一定义处）──────
+//
+// ⚠️ **「本周 / 上周 / 本月」三个标签直接复用上面那三条**（ADR #41：同一件事只有一份说法）
+//
+//	⇒ 这里只**新增**「上月」那一条 ⇒ 两处不会各写一遍窗口名。
+const appCopyChargeCostLabelLastMonth = "上月"
+
+// 事实摘要句（**服务端渲染** ⇒ App 与飞书同一句）。
+const appCopyChargeCostSummaryTmpl = "%s充了 %s 度 · 花了 %s 元"
+
+// 窗口内**一场充电都没有**。
+const appCopyChargeCostSummaryEmptyTmpl = "%s没有充电记录"
+
+// 窗口内有充电，但**全部**算不出度数 ⇒ 不给数（不写「0 度 0 元」冒充「没花钱」）。
+const appCopyChargeCostSummaryUnknownTmpl = "%s的充电没有度数记录 ⇒ 算不出费用"
+
+// 有一部分场次算不出（caveat；**必须明说**，不许默默少算）。
+const appCopyChargeCostCaveatPartialTmpl = "%d 场充电没有度数记录 ⇒ 费用按可算的算"
+
+// 全部场次都算不出（caveat）。
+const appCopyChargeCostCaveatNoneTmpl = "%d 场充电没有度数记录 ⇒ 算不出费用"
+
 // ── ⚠️ **v0.198.0**：当前充电状态（官方 charge_state）的文案零件 ───────────────
 //
 // ⚠️ 枚举**只认官方列出来的**（与 api/charge_outcome.go 同一份：

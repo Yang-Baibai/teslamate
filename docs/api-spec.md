@@ -25,6 +25,7 @@
 | GET | /api/v1/cars/{id}/trip_energy/{drive_id} | **单趟复盘**：这一趟为什么费电（同速度档基线对比 ＋ 爬升归因；**短途不给对比**，服务端明说原因） |
 | GET | /api/v1/cars/{id}/trip_energy_rank?limit=20 | **能耗排行**：最近哪几趟比平时费电（池子 = 最近 60 趟**可比的**；基线 = 全部历史同速度档中位数；门槛 10%） |
 | GET | /api/v1/cars/{id}/energy_period?window=week\|last_week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 上周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
+| GET | /api/v1/cars/{id}/charge_cost?window=week\|last_week\|month\|last_month | **充电成本账单**（这段时间充了多少度、花了多少钱、**每次**各花了多少）。电价**固定 1 元/度**（车主 2026-12-12 定，ADR #146）；结算度数 = **桩的网侧送出**（`charge_energy_used`）；窗口与 `/energy_period` **同一套**；未知 window **400** |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
@@ -342,6 +343,37 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 
 ⚠️ **短途为什么不进结论**：ADR #141 / #142 —— 实测短途相对同距离档中位数的偏离中位 16~20%、P90 近 48%
 ⇒ 那是**噪声** ⇒ 不给「偏费电」结论；**但必须明说**（`short_*` 字段 ＋ `note` 里那一句）⇒ 不许默默不报。
+
+### /cars/{id}/charge_cost（充电成本账单 · **服务端唯一一份判定**）
+
+`GET /api/v1/cars/{id}/charge_cost?window=week|last_week|month|last_month`
+
+- `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起 → 现在）/ `last_week`（**上一个自然周**：上周一 00:00 → 本周一 00:00，**固定边界**）/ `month`（**自然月**：1 号 00:00 起 → 现在）/ `last_month`（**上一个自然月**：上月 1 号 00:00 → 本月 1 号 00:00，**固定边界**）；
+  未知值 **400**（不默默夹到本周）；不传 = `week`。
+  ⚠️ **窗口起点函数与 `/energy_period` 是同一批**（`weekStart` / `lastWeekStart` / `monthStart`）⇒ 同一个「上周」在两个端点里指的是**同一段时间**（ADR #146）。
+- **电价固定 1 元/度**（车主 2026-12-12 定）：不分峰谷，**家充与公共充电同档** ⇒ 服务端下发 `price_yuan_per_kwh = 1`。
+
+| 字段 | 说明 |
+|---|---|
+| `window_key` / `window_label` | 窗口键 / 中文名（「本周」「上周」「本月」「上月」） |
+| `window_start` / `window_end` | 窗口两端（RFC3339，UTC） |
+| `server_timezone` | 窗口按哪个时区切的（默认 Asia/Shanghai） |
+| `price_yuan_per_kwh` / `currency` | 用的电价（元/度）＋ 币种（服务端下发 ⇒ 客户端不自己算钱） |
+| `windows` | **可选的时间窗**（`key` + `label`）—— 标签也由服务端下发（ADR #41） |
+| `sessions` / `billable_sessions` / `unknown_sessions` | 窗口内**全部**场次 / **算得出费用**的场次 / **算不出度数**的场次（后者**必须明说**） |
+| `total_kwh` / `total_cost_yuan` | **结算度数**合计（kWh）／**总花费**（元）；**没有可算的场次 ⇒ 为 null**（不写 0 冒充「没花钱」） |
+| `total_added_kwh` | **电池实充**合计（kWh；另一个口径的事实；**只算与结算同一批场次** ⇒ 可直接比） |
+| `avg_cost_per_session_yuan` / `max_cost_per_session_yuan` / `max_cost_session_id` | 每场平均 / 最贵一场 / 最贵那场的 id（点进去看依据） |
+| `session_list[]` | **每一场**（按开始时刻倒序）：`session_id` / `start_date` / `duration_min` / `energy_used_kwh`（网侧送出）/ `energy_added_kwh`（电池实充）/ `bill_kwh`（结算度数）/ `cost_yuan` / `start_soc` / `end_soc` / `is_dc` |
+| `summary` | **事实摘要句**（服务端渲染，常驻 ≤ 44） |
+| `note` | **口径说明**（ⓘ 里逐行印，每行 ≤ 96）：电价、结算度数口径、两个口径的差、家充归属的可用性、TeslaMate 自己记的费用、算不出的场次、窗口口径 |
+| `caveat` | 算不出费用的场次**明说**（不给数，不编） |
+| `title` / `body` | **推送用的标题与正文**（**服务端渲染** ⇒ 推送脚本**只转述**） |
+
+⚠️ **结算度数的三条规则**（ADR #146）：① 有 `charge_energy_used` ⇒ 用它（桩的计量 ⇒ 电费按它算）；
+② 网侧没记但**电池实充明确是 0** ⇒ 0 度（必为 0 元，**不是「不知道」**）；③ 其余 ⇒ **不知道** ⇒ 费用 `null`、单独计数、进 caveat。
+⚠️ **不读 TeslaMate 的 `cost` 列**：官方语义是「本场总费用」且**默认不填** ⇒ 本机 107 场**全为 NULL** ⇒ 拿它当费用来源会**永远是 0 元**（假数字）。
+⚠️ **分不出家充 / 公共充电**：本机 `geofence_id` **全为 NULL** ⇒ 本轮**不区分**，在 `note` 里写明这个限制。
 
 ### ⚠️ v0.100.0：`/api/v1/feedback`（用户反馈）
 
