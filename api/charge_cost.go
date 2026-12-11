@@ -22,7 +22,7 @@ import (
 //	· **每次**充电各花了多少（逐场明细）；
 //	· 算不出度数的场次**单独计数并明说**（不许装成 0）。
 //
-// ## 口径（ADR #146）
+// ## 口径（ADR #147）
 //
 // · **电价固定 1 元/度**（车主 2026-12-12 定：「电价按固定的1元来计算。」）
 //
@@ -314,7 +314,7 @@ func loadChargeCostRows(ctx context.Context, carID int, ws, we time.Time) ([]cha
 
 // chargeCostBillableKwh 这一场能**结算**多少度（kWh）。
 //
-// ⚠️ 口径（ADR #146）：
+// ⚠️ 口径（ADR #147）：
 //
 //  1. **网侧送出**（`charge_energy_used`）有值 ⇒ 就用它（**桩的计量** ⇒ 电费按它算）；
 //  2. 网侧没记、但**电池实充明确是 0** ⇒ 充进去 0 度 ⇒ 电费**必为 0 元**（不是「不知道」）；
@@ -485,7 +485,7 @@ func chargeCostCaveat(agg *chargeCostAgg) string {
 
 // chargeCostNote 口径说明（ⓘ 里逐行印 ⇒ 每行 ≤ 96）。
 //
-// ⚠️ **这里只写事实与限制**，不写「怎么算」的推导 —— 推导在 ADR #146。
+// ⚠️ **这里只写事实与限制**，不写「怎么算」的推导 —— 推导在 ADR #147。
 func chargeCostNote(ws, we time.Time, loc *time.Location, tz string, agg *chargeCostAgg) string {
 	lines := []string{}
 	lines = append(lines, fmt.Sprintf(appCopyEnergyPeriodNoteWindowTmpl,

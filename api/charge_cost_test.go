@@ -100,7 +100,7 @@ func TestChargeCostWindowWhitelist(t *testing.T) {
 
 // TestChargeCostPriceFixed 电价**钉死**在 1 元/度（车主 2026-12-12 定）。
 //
-// ⚠️ 这是**账单的事实源** ⇒ 有人改它 ⇒ 必须先改 ADR #146。
+// ⚠️ 这是**账单的事实源** ⇒ 有人改它 ⇒ 必须先改 ADR #147。
 func TestChargeCostPriceFixed(t *testing.T) {
 	if chargeCostPriceYuanPerKwh != 1.0 {
 		t.Fatalf("电价 = %v，期望 1.0（车主定的是固定 1 元/度）", chargeCostPriceYuanPerKwh)
@@ -110,7 +110,7 @@ func TestChargeCostPriceFixed(t *testing.T) {
 	}
 }
 
-// TestChargeCostBillableKwh 结算度数的**三条规则**（ADR #146）。
+// TestChargeCostBillableKwh 结算度数的**三条规则**（ADR #147）。
 func TestChargeCostBillableKwh(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 
@@ -297,7 +297,7 @@ func TestChargeCostPushTopSessions(t *testing.T) {
 //
 // ⚠️ 为什么：若把「算不出度数的场次」的电池实充也加进来 ⇒ 「两个口径差多少」
 //
-//	就是拿两批场次相减 ⇒ 没有意义（ADR #146）。
+//	就是拿两批场次相减 ⇒ 没有意义（ADR #147）。
 func TestChargeCostAddedOnlySameSessions(t *testing.T) {
 	loc := chargeCostTestLoc(t)
 	ws := time.Date(2026, 11, 1, 0, 0, 0, 0, loc)

@@ -25,7 +25,7 @@
 | GET | /api/v1/cars/{id}/trip_energy/{drive_id} | **单趟复盘**：这一趟为什么费电（同速度档基线对比 ＋ 爬升归因；**短途不给对比**，服务端明说原因） |
 | GET | /api/v1/cars/{id}/trip_energy_rank?limit=20 | **能耗排行**：最近哪几趟比平时费电（池子 = 最近 60 趟**可比的**；基线 = 全部历史同速度档中位数；门槛 10%） |
 | GET | /api/v1/cars/{id}/energy_period?window=week\|last_week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 上周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
-| GET | /api/v1/cars/{id}/charge_cost?window=week\|last_week\|month\|last_month | **充电成本账单**（这段时间充了多少度、花了多少钱、**每次**各花了多少）。电价**固定 1 元/度**（车主 2026-12-12 定，ADR #146）；结算度数 = **桩的网侧送出**（`charge_energy_used`）；窗口与 `/energy_period` **同一套**；未知 window **400** |
+| GET | /api/v1/cars/{id}/charge_cost?window=week\|last_week\|month\|last_month | **充电成本账单**（这段时间充了多少度、花了多少钱、**每次**各花了多少）。电价**固定 1 元/度**（车主 2026-12-12 定，ADR #147）；结算度数 = **桩的网侧送出**（`charge_energy_used`）；窗口与 `/energy_period` **同一套**；未知 window **400** |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
@@ -350,7 +350,7 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 
 - `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起 → 现在）/ `last_week`（**上一个自然周**：上周一 00:00 → 本周一 00:00，**固定边界**）/ `month`（**自然月**：1 号 00:00 起 → 现在）/ `last_month`（**上一个自然月**：上月 1 号 00:00 → 本月 1 号 00:00，**固定边界**）；
   未知值 **400**（不默默夹到本周）；不传 = `week`。
-  ⚠️ **窗口起点函数与 `/energy_period` 是同一批**（`weekStart` / `lastWeekStart` / `monthStart`）⇒ 同一个「上周」在两个端点里指的是**同一段时间**（ADR #146）。
+  ⚠️ **窗口起点函数与 `/energy_period` 是同一批**（`weekStart` / `lastWeekStart` / `monthStart`）⇒ 同一个「上周」在两个端点里指的是**同一段时间**（ADR #147）。
 - **电价固定 1 元/度**（车主 2026-12-12 定）：不分峰谷，**家充与公共充电同档** ⇒ 服务端下发 `price_yuan_per_kwh = 1`。
 
 | 字段 | 说明 |
@@ -370,7 +370,7 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 | `caveat` | 算不出费用的场次**明说**（不给数，不编） |
 | `title` / `body` | **推送用的标题与正文**（**服务端渲染** ⇒ 推送脚本**只转述**） |
 
-⚠️ **结算度数的三条规则**（ADR #146）：① 有 `charge_energy_used` ⇒ 用它（桩的计量 ⇒ 电费按它算）；
+⚠️ **结算度数的三条规则**（ADR #147）：① 有 `charge_energy_used` ⇒ 用它（桩的计量 ⇒ 电费按它算）；
 ② 网侧没记但**电池实充明确是 0** ⇒ 0 度（必为 0 元，**不是「不知道」**）；③ 其余 ⇒ **不知道** ⇒ 费用 `null`、单独计数、进 caveat。
 ⚠️ **不读 TeslaMate 的 `cost` 列**：官方语义是「本场总费用」且**默认不填** ⇒ 本机 107 场**全为 NULL** ⇒ 拿它当费用来源会**永远是 0 元**（假数字）。
 ⚠️ **分不出家充 / 公共充电**：本机 `geofence_id` **全为 NULL** ⇒ 本轮**不区分**，在 `note` 里写明这个限制。

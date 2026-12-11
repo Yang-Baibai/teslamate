@@ -228,7 +228,7 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyEnergyPeriodEvenTmpl,
 		appCopyEnergyPeriodHighClimbTmpl,
 		appCopyEnergyPeriodLowClimbTmpl,
-		// ⚠️ **v0.231.0**：阶段③「充电成本账单」的常驻文案。
+		// ⚠️ **v0.233.0**：阶段③「充电成本账单」的常驻文案。
 		appCopyChargeCostLabelLastMonth,
 		appCopyChargeCostSummaryTmpl,
 		appCopyChargeCostSummaryEmptyTmpl,
