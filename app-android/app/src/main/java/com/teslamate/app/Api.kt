@@ -1090,6 +1090,83 @@ data class TrackPoint(
     val elevation: Int? = null,
 )
 
+/**
+ * ⚠️ **v0.233.0**：「充电成本账单」的**服务端结论**（阶段③ · /charge_cost）。
+ *
+ * ⚠️ **客户端一个字都不算**：电价（固定 1 元/度）、结算度数（桩的网侧送出）、
+ *   每场费用、窗口标签 —— **全在服务端算**（ADR #38 / #147）
+ * ⇒ 这里只**如实建模**服务端下发的 JSON。
+ */
+@Serializable
+data class ChargeCostBill(
+    val car_id: Int = 0,
+    val window_key: String = "",
+    val window_label: String = "",
+    @Serializable(with = InstantSer::class) val window_start: Instant? = null,
+    @Serializable(with = InstantSer::class) val window_end: Instant? = null,
+    val server_timezone: String = "",
+    @Serializable(with = InstantSer::class) val generated_at: Instant? = null,
+    /** 用的电价（元/度；服务端下发 ⇒ 客户端不自己算钱）。 */
+    val price_yuan_per_kwh: Double = 0.0,
+    val currency: String = "",
+    /** 窗口内**全部**充电场次。 */
+    val sessions: Int = 0,
+    /** 算得出费用的场次。 */
+    val billable_sessions: Int = 0,
+    /** 算不出度数的场次（**必须明说**，不许装成 0 元）。 */
+    val unknown_sessions: Int = 0,
+    /** 结算度数合计（kWh；没有可算的场次 ⇒ null）。 */
+    val total_kwh: Double? = null,
+    /** 总花费（元；没有可算的场次 ⇒ null）。 */
+    val total_cost_yuan: Double? = null,
+    /** 电池实充合计（kWh；另一个口径的事实）。 */
+    val total_added_kwh: Double? = null,
+    val avg_cost_per_session_yuan: Double? = null,
+    val max_cost_per_session_yuan: Double? = null,
+    /** 最贵那一场的会话 id（点进去看依据）。 */
+    val max_cost_session_id: Int? = null,
+    /** **可选的时间窗**（标签也由服务端下发 ⇒ App 不自己写「本周 / 上月」）。 */
+    val windows: List<ChargeCostWindow> = emptyList(),
+    /** **每一场**（按开始时刻倒序）。 */
+    val session_list: List<ChargeCostSession> = emptyList(),
+    /** 事实摘要句（**服务端原文**，常驻 ≤ 44）。 */
+    val summary: String = "",
+    /** 口径说明（**服务端原文**，ⓘ 里逐行印，每行 ≤ 96）。 */
+    val note: String = "",
+    /** 算不出费用的部分**明说**（**服务端原文**）。 */
+    val caveat: String = "",
+    /** 推送标题（服务端渲染；记录页不印）。 */
+    val title: String = "",
+    /** 推送正文（服务端渲染；记录页不印）。 */
+    val body: String = "",
+)
+
+/** 一个可选的时间窗（**标签由服务端下发**）。 */
+@Serializable
+data class ChargeCostWindow(
+    val key: String = "",
+    val label: String = "",
+)
+
+/** 一场充电（**「每次充电花了多少」的逐场明细**）。 */
+@Serializable
+data class ChargeCostSession(
+    val session_id: Int = 0,
+    @Serializable(with = InstantSer::class) val start_date: Instant? = null,
+    val duration_min: Int? = null,
+    /** 网侧送出（kWh；结算度数；没记 = null）。 */
+    val energy_used_kwh: Double? = null,
+    /** 电池实充（kWh；另一个口径；没记 = null）。 */
+    val energy_added_kwh: Double? = null,
+    /** 结算度数（kWh；算不出来 = null ⇒ **不是 0**）。 */
+    val bill_kwh: Double? = null,
+    /** 这场花了多少钱（元；算不出来 = null ⇒ **不是 0**）。 */
+    val cost_yuan: Double? = null,
+    val start_soc: Int? = null,
+    val end_soc: Int? = null,
+    val is_dc: Boolean = false,
+)
+
 @Serializable
 data class Charge(
     val id: Int,
@@ -2826,6 +2903,18 @@ class Api private constructor(private val base: String, private val token: Strin
      */
     fun energyPeriod(carId: Int, window: String = "week", trips: Int = 3): EnergyPeriod =
         get("/api/v1/cars/$carId/energy_period?window=$window&trips=$trips")
+
+    /**
+     * ⚠️ **v0.233.0**：「这段时间充电花了多少钱」（阶段③ · 充电成本账单）。
+     *
+     * ⚠️ 电价、结算度数、每场费用**都在服务端**（ADR #38 / #147）
+     * ⇒ App 只渲染，**不自己算钱、不自己判窗口**。
+     *
+     * ⚠️ `window` 走**白名单**（week / last_week / month / last_month），
+     * 未知值服务端回 400（不默默夹到本周）。
+     */
+    fun chargeCost(carId: Int, window: String = "week"): ChargeCostBill =
+        get("/api/v1/cars/$carId/charge_cost?window=$window")
     fun stats(carId: Int, period: String): Stats =
         get("/api/v1/cars/$carId/stats?period=$period")
     /**
