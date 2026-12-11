@@ -284,6 +284,24 @@ SPEC = [
     ("teslamate_status", {}, "停着不动还低电量", "停着不动还低电量（服务端判的）"),
     ("teslamate_status", {}, "低电量阈值%", "低电量阈值（服务端一份）"),
     ("teslamate_status", {}, "严重偏低阈值%", "严重偏低阈值（服务端一份）"),
+    # ⚠️ **v0.231.0**：「这段时间开得费不费电」的**时段结论**（服务端唯一一份）。
+    #    ⚠️ 只断言**恒在**的字段 ——「实测Wh/km」「比基线%」这类**没有结论时合法为 null**，
+    #    **不进 SPEC**（那是「不知道」，不是「0」）。
+    ("teslamate_energy_period", {"window": "week"}, "窗口", "时段结论的窗口键"),
+    ("teslamate_energy_period", {"window": "week"}, "窗口名", "窗口的中文名（服务端原文）"),
+    ("teslamate_energy_period", {"window": "week"}, "窗口起点", "窗口起点（服务器时区）"),
+    ("teslamate_energy_period", {"window": "week"}, "窗口终点", "窗口终点（服务器时区）"),
+    ("teslamate_energy_period", {"window": "week"}, "结论", "这段时间费不费电的结论（没有结论时是服务端那句说明）"),
+    ("teslamate_energy_period", {"window": "week"}, "摘要", "事实摘要句（服务端原文）"),
+    ("teslamate_energy_period", {"window": "week"}, "口径", "口径说明（服务端原文）"),
+    ("teslamate_energy_period", {"window": "week"}, "趟数", "窗口内的趟数"),
+    ("teslamate_energy_period", {"window": "week"}, "里程km", "窗口内的里程"),
+    ("teslamate_energy_period", {"window": "week"}, "结论覆盖趟数", "进了结论的趟数"),
+    ("teslamate_energy_period", {"window": "week"}, "门槛%", "「明显费电」的门槛"),
+    ("teslamate_energy_period", {"window": "week"}, "明显费电趟数", "明显费电的趟数"),
+    ("teslamate_energy_period", {"window": "week"}, "明显省电趟数", "明显省电的趟数"),
+    #    「上月」那一档也要能问（**别名只是近义词**，不是第二套口径）。
+    ("teslamate_energy_period", {"window": "month"}, "窗口名", "本月那一档的窗口名"),
 ]
 
 
@@ -1373,6 +1391,70 @@ def check_trip_energy_rank_contract() -> list:
                        % (i + 1, a.get("行程id"), b.get("drive_id")))
         if a.get("实测Wh/km") != b.get("wh_per_km"):
             bad.append("第 %d 条的实测 Wh/km 不一致" % (i + 1))
+    return bad
+
+
+def _note_body(note):
+    """口径说明里**去掉窗口那一行**（进行中的窗口终点 = 「现在」⇒ 两次调用必差几秒）。"""
+    return "\n".join(l for l in (note or "").split("\n") if not l.startswith("窗口："))
+
+
+def check_energy_period_contract() -> list:
+    """「这段时间开得费不费电」：MCP 必须与服务端**同一份**（ADR #38 / ADR #41）。
+
+    ⚠️ 比对：窗口 / 窗口名 / 摘要 / 结论 / 口径 / 覆盖 / 归因 / 趟列表
+    ⇒ 两端不许各算一套、也不许各写一句。
+    ⚠️ **三个窗口都查**（week / last_week / month）⇒ 少一档就等于那个档没人守。
+    ⚠️ **空窗口也算**：那时「结论」= 服务端那句 caveat（**不是**「0 趟 0 公里」）。
+    """
+    bad = []
+    for key in ("week", "last_week", "month"):
+        try:
+            srv = T._get("/api/v1/cars/%s/energy_period?window=%s" % (T.CAR_ID, key))
+            tool = T.teslamate_energy_period(key)
+        except Exception as e:
+            return ["调用异常 %r" % (e,)]
+        if not isinstance(srv, dict) or "error" in srv:
+            return ["服务端时段结论取不到（window=%s）：%r" % (key, srv)]
+        if not isinstance(tool, dict) or "错误" in tool:
+            return ["MCP 时段结论工具取不到（window=%s）：%r" % (key, tool)]
+        if tool.get("窗口") != srv.get("window_key"):
+            bad.append("window=%s：MCP 的「窗口」与服务端 window_key 不一致" % key)
+        if tool.get("窗口名") != srv.get("window_label"):
+            bad.append("window=%s：MCP 的「窗口名」与服务端 window_label 不一致" % key)
+        if tool.get("摘要") != srv.get("summary"):
+            bad.append("window=%s：MCP 的「摘要」与服务端 summary 不一致 ⇒ 两端各写一句" % key)
+        # ⚠️ **口径说明里的第一行带窗口两端**；对**进行中**的窗口（week / month）
+        #    终点就是「现在」⇒ 两次调用必然差几秒 ⇒ 那行不比（其余行逐字比）。
+        if _note_body(tool.get("口径")) != _note_body(srv.get("note")):
+            bad.append("window=%s：MCP 的「口径」与服务端 note 不一致" % key)
+        if tool.get("覆盖说明") != srv.get("scope_line"):
+            bad.append("window=%s：MCP 的「覆盖说明」与服务端 scope_line 不一致" % key)
+        if tool.get("归因") != srv.get("effect_line"):
+            bad.append("window=%s：MCP 的「归因」与服务端 effect_line 不一致" % key)
+        # 结论：服务端有结论 ⇒ 逐字相同；没有结论 ⇒ 给 caveat（**不是**「0 趟」）。
+        want = srv.get("verdict") or srv.get("caveat") or ""
+        if tool.get("结论") != want:
+            bad.append("window=%s：MCP 的「结论」与服务端 verdict/caveat 不一致" % key)
+        if tool.get("为什么没有结论") != (srv.get("caveat") or ""):
+            bad.append("window=%s：MCP 的「为什么没有结论」与服务端 caveat 不一致" % key)
+        mine = tool.get("明显费电的趟") or []
+        theirs = srv.get("trips") or []
+        if len(mine) != len(theirs):
+            bad.append("window=%s：MCP 的趟列表长度 %d 与服务端 %d 不一致"
+                       % (key, len(mine), len(theirs)))
+        for i, (a, b) in enumerate(zip(mine, theirs)):
+            if a.get("行程id") != b.get("drive_id"):
+                bad.append("window=%s：第 %d 条的行程 id 不一致" % (key, i + 1))
+            if a.get("实测Wh/km") != b.get("wh_per_km"):
+                bad.append("window=%s：第 %d 条的实测 Wh/km 不一致" % (key, i + 1))
+    # 别名只是「近义词」：认得的落到同一个窗口；**认不得的要明确报错**。
+    aliased = T.teslamate_energy_period("上周")
+    if not isinstance(aliased, dict) or aliased.get("窗口") != "last_week":
+        bad.append("「上周」这个别名没落到 last_week ⇒ 别名表坏了")
+    bogus = T.teslamate_energy_period("近 7 天")
+    if not isinstance(bogus, dict) or "错误" not in bogus:
+        bad.append("「近 7 天」被当成了某个窗口 ⇒ 服务端没有那个口径，别乱映射（ADR #40）")
     return bad
 
 
@@ -2520,6 +2602,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 「哪几趟比平时费电」与服务端是**同一份**（摘要/顺序/实测）"
               % ("teslamate_trip_energy_rank", "能耗排行契约"))
     bad.extend(rank_bad)
+
+    ep_bad = check_energy_period_contract()
+    for b in ep_bad:
+        print("  ✗ %s" % b)
+    if not ep_bad:
+        print("  ✓ %-26s %-24s 「这段时间开得费不费电」与服务端是**同一份**（窗口/摘要/结论/口径）"
+              % ("teslamate_energy_period", "时段结论契约"))
+    bad.extend(ep_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

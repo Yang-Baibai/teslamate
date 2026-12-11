@@ -1152,6 +1152,21 @@ _CHARGE_RANGE_ALIAS = {
     "all": "all", "全部": "all", "全部历史": "all", "历史": "all", "total": "all",
 }
 
+# LLM 可能传的中文说法 → 服务端的**时间窗** key（v0.231.0）。
+#
+# ⚠️ 别名**不新增口径**：只解决「LLM 传了个近义词」（与上面那张表同一规矩）。
+# ⚠️ 「近 7 天 / 最近一周」**故意不映射** —— 服务端没有那个窗口：
+#    /stats 的 period=week 是「近 7 个自然日」，本端点的 week 是**自然周**
+#    ⇒ 映射过去就是把两套口径混成一套（ADR #40 的教训）。
+_ENERGY_PERIOD_ALIAS = {
+    "week": "week", "w": "week", "本周": "week", "这周": "week", "这一周": "week",
+    "周": "week", "自然周": "week", "calendar_week": "week",
+    "last_week": "last_week", "lastweek": "last_week", "上周": "last_week",
+    "上一周": "last_week", "前一周": "last_week", "上个星期": "last_week",
+    "month": "month", "m": "month", "本月": "month", "这个月": "month",
+    "当月": "month", "自然月": "month", "calendar_month": "month", "月": "month",
+}
+
 
 def _fmt_tz(ts: Any, tz: str) -> str:
     """把服务端给的 ISO 时刻按**服务器时区**渲染（回答时直接说这个时间）。"""
@@ -2024,6 +2039,82 @@ def teslamate_trip_energy_rank(limit: int = 10) -> dict:
             for t in (data.get("trips") or [])
         ],
         "口径": data.get("note"),
+    }
+
+
+@mcp.tool(annotations=RO)
+def teslamate_energy_period(window: str = "week") -> dict:
+    """查**这段时间开得费不费电**：按自然周 / 上周 / 自然月聚合的用车能耗结论。
+
+    **什么时候用**：用户问「这周费不费电」「上周开车省不省」「这个月开得多不多」
+    「这段时间我开得费电吗」「上周有没有特别费电的一趟」—— 都归它。
+
+    ⚠️ **判定与文案全在服务端**（`/energy_period`）⇒ 这里**只转述**，
+    不自己算差值、不自己写结论句（ADR #38 / ADR #41 / ADR #143）。
+    ⚠️ window 只认 **week（本周）/ last_week（上周）/ month（本月）**，
+    全是**自然**窗口（本周 = 周一 00:00 起）—— **没有**「近 7 天」那个口径。
+    ⚠️ **没有结论时**（「结论」是服务端那句「为什么给不出结论」）：
+    **别**把「摘要」里的趟数/公里当结论报出去。
+    """
+    key = _ENERGY_PERIOD_ALIAS.get(str(window or "").strip().lower())
+    if not key:
+        return {"错误": "取不到用车时段结论",
+                "详情": "window 只认 week / last_week / month，收到 %r" % (window,)}
+    try:
+        data = _get(f"/api/v1/cars/{CAR_ID}/energy_period?window={key}")
+    except Exception as e:
+        return {"错误": "取不到用车时段结论", "详情": str(e)}
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到用车时段结论", "详情": data}
+    tz = data.get("server_timezone") or ""
+    verdict = data.get("verdict") or ""
+    caveat = data.get("caveat") or ""
+    return {
+        "标题": data.get("title"),
+        "窗口": data.get("window_key"),
+        "窗口名": data.get("window_label"),
+        "窗口起点": _fmt_tz(data.get("window_start"), tz),
+        "窗口终点": _fmt_tz(data.get("window_end"), tz),
+        "服务器时区": tz,
+        # ⚠️ **没有结论时，「结论」给服务端那句「为什么给不出结论」**
+        #    ⇒ 模型不会把「0 趟 0 公里」当成结论报出去（宁可说不知道，不可编）。
+        "结论": verdict or caveat,
+        "摘要": data.get("summary"),
+        "口径": data.get("note"),
+        "覆盖说明": data.get("scope_line"),
+        "归因": data.get("effect_line"),
+        "为什么没有结论": caveat,
+        "趟数": data.get("total_trips"),
+        "里程km": data.get("total_km"),
+        "用时分钟": data.get("total_minutes"),
+        "用电量(度)": data.get("total_kwh"),
+        "结论覆盖趟数": data.get("conclusion_trips"),
+        "结论覆盖里程km": data.get("conclusion_km"),
+        "结论覆盖用电量(度)": data.get("conclusion_kwh"),
+        "实测Wh/km": data.get("wh_per_km"),
+        "基线Wh/km": data.get("baseline_wh_per_km"),
+        "比基线%": data.get("delta_pct"),
+        "门槛%": data.get("threshold_pct"),
+        "明显费电趟数": data.get("above_count"),
+        "明显省电趟数": data.get("below_count"),
+        "短途趟数": data.get("short_trips"),
+        "短途里程km": data.get("short_km"),
+        "算不出度数的趟数": data.get("unmeasured_trips"),
+        "明显费电的趟": [
+            {
+                "行程id": t.get("drive_id"),
+                "时间": _fmt_tz(t.get("start_date"), tz),
+                "起点": t.get("start_place"),
+                "终点": t.get("end_place"),
+                "里程km": t.get("distance_km"),
+                "实测Wh/km": t.get("wh_per_km"),
+                "基线Wh/km": t.get("baseline_wh_per_km"),
+                "比基线%": t.get("delta_pct"),
+                "结论": t.get("verdict"),
+                "归因": t.get("effect_line"),
+            }
+            for t in (data.get("trips") or [])
+        ],
     }
 
 

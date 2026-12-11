@@ -144,6 +144,34 @@ const appCopyTripEnergyCaveatNoBaseline = "同速度档样本还不够 ⇒ 不�
 const appCopyTripEnergyCaveatShortTrip = "这一趟不到 20 公里 ⇒ 不跟长途基线比"
 
 const appCopyTripEnergyCaveatFewSamples = "同速度档样本太少 ⇒ 不下结论（只给基线）"
+const appCopyEnergyPeriodLabelWeek = "本周"
+
+const appCopyEnergyPeriodLabelMonth = "本月"
+
+// ⚠️ **v0.231.0**：「上周」= **上一个自然周**（上周一 00:00 → 本周一 00:00）。
+//
+// 每周一次的推送报**已经走完的那一周** ⇒ 周一早上推的时候窗口才刚开始（几小时）
+// ⇒ 报「本周」多半是「没有可比行程」⇒ 等于没推。
+const appCopyEnergyPeriodLabelLastWeek = "上周"
+
+const appCopyEnergyPeriodSummaryTmpl = "%s %d 趟 %d 公里 · %d 度电"
+
+const appCopyEnergyPeriodSummaryHotTmpl = "%s %d 趟 %d 公里 · %d 度电 · %d 趟明显费电"
+
+const appCopyEnergyPeriodSummaryCoolTmpl = "%s %d 趟 %d 公里 · %d 度电 · %d 趟明显省电"
+
+// 结论覆盖范围（免得把「窗口内 N 趟」当成「N 趟都进了结论」）。
+const appCopyEnergyPeriodScopeTmpl = "结论覆盖 %d 趟（≥ %d 公里）"
+
+const appCopyEnergyPeriodHighTmpl = "这段时间比同档基线高 %d%%"
+
+const appCopyEnergyPeriodLowTmpl = "这段时间比同档基线低 %d%%"
+
+const appCopyEnergyPeriodEvenTmpl = "这段时间与同档基线差不多（%d%%）"
+
+const appCopyEnergyPeriodHighClimbTmpl = "这段时间比同档基线高 %d%%，多爬约 %d 米"
+
+const appCopyEnergyPeriodLowClimbTmpl = "这段时间比同档基线低 %d%%，少爬约 %d 米"
 
 // ── ⚠️ **v0.198.0**：当前充电状态（官方 charge_state）的文案零件 ───────────────
 //

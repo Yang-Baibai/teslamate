@@ -171,7 +171,7 @@ LEFT JOIN addresses sa ON sa.id = an_s.canonical_id
 LEFT JOIN addresses ea ON ea.id = an_e.canonical_id
 LEFT JOIN geofences sg ON sg.id = d.start_geofence_id
 LEFT JOIN geofences eg ON eg.id = d.end_geofence_id
-WHERE d.car_id = $1 AND d.start_date >= $2`
+WHERE d.car_id = $1 AND (d.start_date AT TIME ZONE 'UTC') >= $2`
 
 // tripRankPoolData 池子（**缓存件**）。
 type tripRankPoolData struct {

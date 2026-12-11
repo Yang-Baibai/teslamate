@@ -896,6 +896,139 @@ data class TripEnergyRank(
     val note: String = "",
 )
 
+/**
+ * ⚠️ **v0.230.0**：「这段时间开得费不费电」（本周 / 本月的用车能耗结论）。
+ *
+ * ## 为什么是「服务端唯一一份」
+ *
+ * · 结论句 / 摘要句 / 归因句 / 口径 / 空态说明 **都是服务端原文**
+ *   ⇒ 客户端一个字都不加（ADR #41）⇒ 飞书里也是同一句。
+ * · 基线、差值、结论范围、短途与缺数的计数 **都在服务端算**
+ *   ⇒ 客户端只渲染（ADR #38）。
+ *
+ * ## 形状对着**回读到的 JSON** 写
+ *
+ * ⚠️ ADR #138 —— 模型要对着**服务端真实返回的 JSON** 写，不是对着手搓对象写：
+ * 本轮在**隔离容器**里跑本分支的服务端、对真实库回读了 JSON 才写这个模型
+ * （字段名、类型、可空性逐个对着）。
+ */
+@Serializable
+data class EnergyPeriodWindow(
+    /** 窗口键（week / last_week / month）。 */
+    val key: String = "",
+    /**
+     * 窗口的中文名（**服务端下发**）⇒ App 不自己写「本周 / 上周 / 本月」
+     * ⇒ 同一件事只有一份说法（ADR #41）。
+     */
+    val label: String = "",
+)
+
+/**
+ * ⚠️ **v0.230.0**：时段结论里的**一趟**（点进去就是它的行程详情）。
+ *
+ * ⚠️ [verdict] / [effect_line] **都是服务端原文** ⇒ 客户端一个字都不加。
+ */
+@Serializable
+data class EnergyPeriodTrip(
+    val drive_id: Int = 0,
+    @Serializable(with = InstantSer::class) val start_date: Instant? = null,
+    val start_place: String = "",
+    val end_place: String = "",
+    val distance_km: Double = 0.0,
+    val duration_min: Int = 0,
+    val avg_speed_kph: Int = 0,
+    val wh_per_km: Double = 0.0,
+    /** 同速度档的基线 Wh/km（**排除这一趟**）。 */
+    val baseline_wh_per_km: Double = 0.0,
+    /** 比基线高/低多少（%，正 = 更费电）。 */
+    val delta_pct: Double = 0.0,
+    /** 是否「明显费电」（≥ 服务端给的门槛）。 */
+    val over_threshold: Boolean = false,
+    /** 结论句（**服务端原文**）。 */
+    val verdict: String = "",
+    /** 归因句（**服务端原文**）。 */
+    val effect_line: String = "",
+)
+
+/**
+ * ⚠️ **v0.230.0**：「这段时间开得费不费电」（本周 / 本月聚合）的结论。
+ */
+@Serializable
+data class EnergyPeriod(
+    val car_id: Int = 0,
+    /** 窗口键（week / last_week / month）。 */
+    val window_key: String = "",
+    /** 窗口的中文名（**服务端原文**）。 */
+    val window_label: String = "",
+    @Serializable(with = InstantSer::class) val window_start: Instant? = null,
+    @Serializable(with = InstantSer::class) val window_end: Instant? = null,
+    val server_timezone: String = "",
+    /** **可选的时间窗**（标签也是服务端下发）⇒ 切换控件不自己写文案。 */
+    val windows: List<EnergyPeriodWindow> = emptyList(),
+    /**
+     * 结论**覆盖了几趟**（**服务端原文**，常驻 ≤ 44）
+     * ⇒ 免得把「窗口内 N 趟」当成「N 趟都进了结论」。
+     */
+    val scope_line: String = "",
+    /**
+     * 推送用的标题（**服务端渲染** ⇒ 脚本只转述，ADR #41）。
+     *
+     * ⚠️ 记录页**不印**它（那是飞书那条的标题）⇒ 这里只是把服务端的 JSON 如实建模。
+     */
+    val title: String = "",
+    /** 推送用的正文（**服务端渲染**，多行）⇒ 同上，记录页不印。 */
+    val body: String = "",
+    // ── 事实（窗口内**全部**行程）──
+    val total_trips: Int = 0,
+    val total_km: Double = 0.0,
+    val total_minutes: Int = 0,
+    val total_kwh: Double? = null,
+    // ── 结论范围（≥ 20 公里、能耗可算、同档样本足）──
+    val conclusion_trips: Int = 0,
+    val conclusion_km: Double = 0.0,
+    val conclusion_kwh: Double? = null,
+    /** 期内实测 Wh/km（**服务端按里程加权**）。 */
+    val wh_per_km: Double? = null,
+    /** 期内基线 Wh/km（服务端加权）。 */
+    val baseline_wh_per_km: Double? = null,
+    /** 期内比基线高/低多少（%）。 */
+    val delta_pct: Double? = null,
+    /** 结论句（**服务端原文**，常驻 ≤ 44）。 */
+    val verdict: String = "",
+    /** 归因句（**服务端原文**）。 */
+    val effect_line: String = "",
+    val climb_extra_kwh: Double? = null,
+    val climb_extra_meters: Double? = null,
+    /** 「明显费电」的门槛（%）。 */
+    val threshold_pct: Int = 0,
+    val above_count: Int = 0,
+    val below_count: Int = 0,
+    /** 结论范围内**按差值倒序**的几趟。 */
+    val trips: List<EnergyPeriodTrip> = emptyList(),
+    // ── 被排除的（**服务端如实报出来**，不许默默不报）──
+    /** 短途趟数（< 20 公里 ⇒ 不进结论）。 */
+    val short_trips: Int = 0,
+    val short_km: Double = 0.0,
+    val short_kwh: Double? = null,
+    /** 短途里**算不出度数**的趟数。 */
+    val short_unmeasured_trips: Int = 0,
+    /** 窗口内**算不出度数**的趟数。 */
+    val unmeasured_trips: Int = 0,
+    /** 长途但 Wh/km 超出合理区间 ⇒ 不进结论。 */
+    val no_wh_trips: Int = 0,
+    /** 同档基线样本不足 ⇒ 不下结论。 */
+    val few_sample_trips: Int = 0,
+    /** 事实摘要句（**服务端原文**，常驻 ≤ 44）。 */
+    val summary: String = "",
+    /** 口径说明（**服务端原文**，ⓘ 里逐行印，每行 ≤ 96）。 */
+    val note: String = "",
+    /**
+     * 算不出结论时**明说**（**服务端原文**）
+     * ⇒ 空窗口显示这一句，**不显示成 0 或空白**。
+     */
+    val caveat: String = "",
+)
+
 @Serializable
 data class TripEnergyInsight(
     val drive_id: Int = 0,
@@ -2682,6 +2815,17 @@ class Api private constructor(private val base: String, private val token: Strin
      */
     fun tripEnergyRank(carId: Int, limit: Int = 20): TripEnergyRank =
         get("/api/v1/cars/$carId/trip_energy_rank?limit=$limit")
+
+    /**
+     * ⚠️ **v0.230.0**：「这段时间开得费不费电」（本周 / 本月聚合）。
+     *
+     * ⚠️ 判定与文案**都在服务端**（ADR #38 / #41）⇒ 这里只取数。
+     *
+     * @param window week（自然周）/ month（自然月）—— 其它值服务端会 400。
+     * @param trips 返回最费的几趟（**默认 3**：卡片只展示这么多 ⇒ 啰嗦棘轮）。
+     */
+    fun energyPeriod(carId: Int, window: String = "week", trips: Int = 3): EnergyPeriod =
+        get("/api/v1/cars/$carId/energy_period?window=$window&trips=$trips")
     fun stats(carId: Int, period: String): Stats =
         get("/api/v1/cars/$carId/stats?period=$period")
     /**

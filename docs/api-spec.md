@@ -22,6 +22,9 @@
 | GET | /api/v1/cars/{id}/driving_profile?limit=&min_km= | 驾驶风格画像（急刹/急加/夜间/超速/能耗 + 平顺分） |
 | GET | /api/v1/cars/{id}/stay_points?min_hours= | 常驻点（按距离合并，250 m） |
 | GET | /api/v1/cars/{id}/energy_profile | 能耗-车速曲线（车轮功率积分；含 `covered_km` 使平均能耗的分子分母同源） |
+| GET | /api/v1/cars/{id}/trip_energy/{drive_id} | **单趟复盘**：这一趟为什么费电（同速度档基线对比 ＋ 爬升归因；**短途不给对比**，服务端明说原因） |
+| GET | /api/v1/cars/{id}/trip_energy_rank?limit=20 | **能耗排行**：最近哪几趟比平时费电（池子 = 最近 60 趟**可比的**；基线 = 全部历史同速度档中位数；门槛 10%） |
+| GET | /api/v1/cars/{id}/energy_period?window=week\|last_week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 上周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
@@ -291,6 +294,54 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 所以 `c_up ÷ (m·g)` 得到的「隐含传动效率 78%」**不成立** ——
 系数只能当**经验标定值**看，必须连同口径 + CI + 样本量一起呈现。
 
+
+### /cars/{id}/trip_energy/{drive_id}（单趟复盘）与 /cars/{id}/trip_energy_rank（排行）
+| 端点 | 关键字段 |
+|---|---|
+| `trip_energy/{drive_id}` | 一趟的事实（`distance_km` / `duration_min` / `avg_speed_kph` / `wh_per_km` / `kwh_used` / `ascent_m` / `outside_temp_avg` / `climate_on_pct`）＋ 同速度档基线（`baseline_wh_per_km` / `baseline_samples` / `baseline_label`）＋ `delta_pct` ＋ 爬升归因 ＋ **服务端渲染**的 `verdict` / `effect_line` / `note` / `caveat`。⚠️ **短途（< 20 公里）不给基线**，并在 `caveat` 里明说原因（ADR #141） |
+| `trip_energy_rank` | `pool_size`（池子 = 最近 60 趟可比的）/ `sample_size`（基线池 = 全部历史）/ `threshold_pct`（门槛 10%）/ `above_count` / `below_count` / `trips[]`（按 `delta_pct` 倒序，含起终点地名 ＋ 与单趟同一句 `verdict`）/ `summary` / `note`。⚠️ **短途不进排行**（ADR #142） |
+
+### /cars/{id}/energy_period（用车能耗的时间段结论 · **服务端唯一一份判定**）
+
+`GET /api/v1/cars/{id}/energy_period?window=week|month&trips=5`
+
+- `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起 → 现在）/ `last_week`（**上一个自然周**：上周一 00:00 → 本周一 00:00，**固定边界**）/ `month`（**自然月**：1 号 00:00 起 → 现在）；
+  未知值 **400**（不默默夹到本周）；不传 = `week`。
+  ⚠️ 「本周」**不是** `/stats` 的 `period=week`（那是**近 7 个自然日**）⇒ 窗口两端写在 `note` 里。
+  ⚠️ `last_week` 是**为每周一次的推送**加的（ADR #145）：周一早上「本周」才过了几个小时 ⇒ 报它多半「没有可比行程」⇒ 推送报**已经走完的那一周**。
+- `trips`：返回最费的几趟（默认 5，最大 20；**只影响返回几趟**，不改结论范围）。
+
+| 字段 | 说明 |
+|---|---|
+| `window_key` / `window_label` | 窗口键 / 中文名（「本周」「本月」） |
+| `window_start` / `window_end` | 窗口两端（RFC3339，UTC） |
+| `server_timezone` | 窗口按哪个时区切的（默认 Asia/Shanghai） |
+| `windows` | **可选的时间窗**（`key` + `label`）—— **标签也由服务端下发** ⇒ App 不自己写「本周 / 上周 / 本月」（ADR #41） |
+| `title` / `body` | **推送用的标题与正文**（**服务端渲染**，ADR #145）⇒ 推送脚本**只转述**；`body` 里是服务端自己的句子（窗口 / 摘要 / 覆盖 / 结论 / 归因），**没有结论时给 `caveat` 那句**（不写「0 趟 0 公里」） |
+| `scope_line` | 结论**覆盖了几趟**（**服务端渲染**，常驻 ≤ 44）⇒ 免得把「窗口内 N 趟」当成「N 趟都进了结论」 |
+| `total_trips` / `total_km` / `total_minutes` | **事实**：窗口内**全部**行程的趟数 / 里程 / 时长（**含短途**） |
+| `total_kwh` | 窗口内用掉的度数（kWh）；**只算能量可测的趟** ⇒ 算不出的见 `unmeasured_trips` |
+| `conclusion_trips` / `conclusion_km` / `conclusion_kwh` | **结论范围**（≥ 20 公里、Wh/km 可算、同档基线样本 ≥ 5）的趟数 / 里程 / 度数 |
+| `wh_per_km` | 期内实测 Wh/km（**里程加权**，标定法净值） |
+| `baseline_wh_per_km` | 期内基线 Wh/km（**各趟自己的同速度档基线、按里程加权**；基线取**全部历史**，不随窗口漂） |
+| `delta_pct` | 期内比基线高/低多少（%，正 = 更费电）＝ 实际度数 ÷ 预期度数 − 1 |
+| `verdict` | **结论句**（服务端渲染，常驻 ≤ 44；App 与飞书同一句） |
+| `effect_line` | 归因句（爬升那半句，**服务端渲染**） |
+| `climb_extra_kwh` / `climb_extra_meters` | 期内爬升带来的额外度数 / 多爬少爬的米数 |
+| `threshold_pct` | 「明显费电」的门槛（%），与排行**同一个常量** |
+| `above_count` / `below_count` | 结论范围里明显费电 / 明显省电的趟数 |
+| `trips[]` | 结论范围内**按差值倒序**的几趟：`drive_id` / `start_date` / 起终点 / `distance_km` / `duration_min` / `avg_speed_kph` / `wh_per_km` / `baseline_wh_per_km` / `delta_pct` / `over_threshold` / `verdict` / `effect_line` |
+| `short_trips` / `short_km` / `short_kwh` | **短途**（< 20 公里）：**不进结论**（ADR #141/#142）但**如实给出** |
+| `short_unmeasured_trips` | 短途里**算不出度数**的趟数（其度数不在 `total_kwh` 里） |
+| `unmeasured_trips` | 窗口内**算不出度数**的趟数（缺标定续航 / 标定续航没降） |
+| `no_wh_trips` | 长途但 Wh/km 超出合理区间（[50,400]）⇒ 不进结论 |
+| `few_sample_trips` | 同速度档基线样本不足 ⇒ 不下结论 |
+| `summary` | **事实摘要句**（服务端渲染，常驻 ≤ 44） |
+| `note` | **口径说明**（ⓘ 里逐行印，每行 ≤ 96） |
+| `caveat` | 算不出结论时**明说**（不给数，不编） |
+
+⚠️ **短途为什么不进结论**：ADR #141 / #142 —— 实测短途相对同距离档中位数的偏离中位 16~20%、P90 近 48%
+⇒ 那是**噪声** ⇒ 不给「偏费电」结论；**但必须明说**（`short_*` 字段 ＋ `note` 里那一句）⇒ 不许默默不报。
 
 ### ⚠️ v0.100.0：`/api/v1/feedback`（用户反馈）
 

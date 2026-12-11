@@ -138,6 +138,9 @@ func main() {
 	mux.HandleFunc("GET /api/v1/cars/{car_id}/trip_energy/{drive_id}", auth(handleTripEnergyInsight))
 	// ⚠️ **v0.229.0**：「哪几趟比平时费电」—— 把单趟复盘扩成**可扫的排行**。
 	mux.HandleFunc("GET /api/v1/cars/{car_id}/trip_energy_rank", auth(handleTripEnergyRank))
+	// ⚠️ **能耗时间段结论**：「这段时间开得费不费电」—— 按本周 / 本月聚合
+	//   （口径与单趟复盘、排行**同一套** ⇒ ADR #141 / #142 的裁决照旧）。
+	mux.HandleFunc("GET /api/v1/cars/{car_id}/energy_period", auth(handleEnergyPeriod))
 	// ⚠️ v0.24.0：真实逐公里 SOC 剖面（长途规划用）。
 	mux.HandleFunc("GET /api/v1/drives/{id}/soc_profile", auth(handleSocProfile))
 	// ⚠️ v0.26.0：整条路线（多趟行程拼成一条）的逐公里 SOC 剖面。

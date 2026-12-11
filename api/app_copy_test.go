@@ -36,6 +36,28 @@ func TestTripEnergyCopyWithinWidth(t *testing.T) {
 	}
 }
 
+// TestEnergyPeriodCopyWithinWidth 「这段时间开得费不费电」的常驻文案：**极端值**也不许超宽。
+//
+// ⚠️ 数字位数会变（趟数 27 → 999、公里 345 → 9999、度数 61 → 9999、百分比 3 → 999）
+// ⇒ 一律用极端值渲染一遍 ⇒ 宽度留足余量（与老规矩同款）。
+func TestEnergyPeriodCopyWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		fmt.Sprintf(appCopyEnergyPeriodSummaryTmpl, appCopyEnergyPeriodLabelWeek, 999, 9999, 9999),
+		fmt.Sprintf(appCopyEnergyPeriodSummaryHotTmpl, appCopyEnergyPeriodLabelWeek, 999, 9999, 9999, 999),
+		fmt.Sprintf(appCopyEnergyPeriodSummaryCoolTmpl, appCopyEnergyPeriodLabelMonth, 999, 9999, 9999, 999),
+		fmt.Sprintf(appCopyEnergyPeriodScopeTmpl, 999, 999),
+		fmt.Sprintf(appCopyEnergyPeriodHighTmpl, 999),
+		fmt.Sprintf(appCopyEnergyPeriodLowTmpl, 999),
+		fmt.Sprintf(appCopyEnergyPeriodEvenTmpl, 999),
+		fmt.Sprintf(appCopyEnergyPeriodHighClimbTmpl, 999, 9999),
+		fmt.Sprintf(appCopyEnergyPeriodLowClimbTmpl, 999, 9999),
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("常驻文案宽度 %d > %d：%q", w, appCopyWidthLimit, s)
+		}
+	}
+}
+
 // TestChargePlaceSubtitleWithinWidth 「常充地点」事实行：**极端值**也不许超宽。
 //
 // ⚠️ **v0.228.0 补的欠账**：这行原来是 charge_places.go 里 fmt.Sprintf 拼的
@@ -193,6 +215,19 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyOdometerGpsEstimate,
 		appCopyOdometerSourceOnly,
 		appCopyOdometerWithDayTmpl,
+		// ⚠️ **v0.230.0**：「这段时间开得费不费电」的常驻文案（时段结论）。
+		appCopyEnergyPeriodLabelWeek,
+		appCopyEnergyPeriodLabelLastWeek,
+		appCopyEnergyPeriodLabelMonth,
+		appCopyEnergyPeriodSummaryTmpl,
+		appCopyEnergyPeriodSummaryHotTmpl,
+		appCopyEnergyPeriodSummaryCoolTmpl,
+		appCopyEnergyPeriodScopeTmpl,
+		appCopyEnergyPeriodHighTmpl,
+		appCopyEnergyPeriodLowTmpl,
+		appCopyEnergyPeriodEvenTmpl,
+		appCopyEnergyPeriodHighClimbTmpl,
+		appCopyEnergyPeriodLowClimbTmpl,
 	} {
 		if w := copyVisualWidth(s); w > appCopyWidthLimit {
 			t.Errorf("常驻句子的骨架宽度 %d > %d：%q", w, appCopyWidthLimit, s)

@@ -4340,7 +4340,12 @@ ALLOW = {'com/teslamate/app/ui/BatteryDecay.kt',
          # ⚠️ **v0.175.0**：实测满电续航卡的 ⓘ 文案也改成服务端下发
          #   （method_note / read_note / scope_note）⇒ 这个文件要进白名单。
          # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（下面会查）。
-         'com/teslamate/app/ui/RangeSegments.kt'}
+         'com/teslamate/app/ui/RangeSegments.kt',
+         # ⚠️ **v0.230.0**：「这段时间开得费不费电」卡读了服务端的 caveat
+         #   （**空窗口**时服务端明说「这段时间还没有行程记录」
+         #    ⇒ 客户端不许自己造一句，也**不许显示成 0**）⇒ 进白名单。
+         # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（下面会查）。
+         'com/teslamate/app/ui/EnergyPeriodCard.kt'}
 # ⚠️ **v0.175.0**：字段清单扩了三个 —— 实测满电续航的三段 ⓘ 文案。
 #
 # ⚠️ **为什么必须扩**：判据是「扫**属性读取点**」，而字段名必须**在清单里**

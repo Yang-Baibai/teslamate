@@ -15,7 +15,7 @@
     "_说明": "「界面」栏 → App 源文件的对应关系（**手写登记、机器核对**）：Hermes 闸门 36 要求「清单说某条结论在「某页」」时，那一页登记的源文件里必须真的读得到它（闸门 35 查不出这一层 —— 它只验「App 源码里读得到」）。⚠️ 只许放 **ui/** 下的渲染文件；模型层（Api.kt）不许放（每个字段都在那儿声明 ⇒ 判据会永远绿）。",
     "车况页": ["ui/StatusScreen.kt", "ui/StatusStore.kt", "ui/BatteryHealthCard.kt", "ui/BatteryTrendChart.kt", "ui/BatteryNote.kt", "ui/BatteryStateCard.kt", "ui/DriveScoreCard.kt", "ui/RecentSummaryCard.kt", "ui/SummaryMetrics.kt", "ui/StayPointsCard.kt", "ui/TodayWeekRow.kt", "ui/UsageMetrics.kt", "ui/InfoTileRow.kt", "ui/LastReadNote.kt", "ui/LowBattery.kt", "ui/Maintenance.kt", "ui/TrackMap.kt", "ui/FleetNotice.kt", "ui/LockedPhrase.kt", "ui/ChargeStall.kt", "ui/RangeModel.kt", "ui/RangeArrangement.kt", "ui/RangeLayout.kt"],
     "车控页": ["ui/ControlScreen.kt", "ui/VehicleControlCard.kt", "ui/LockedPhrase.kt", "ui/CommandGrid.kt", "ui/CommandLabels.kt", "ui/CommandParams.kt"],
-    "记录页": ["ui/RecordsScreen.kt", "ui/RecordsStore.kt", "ui/RangeSegments.kt", "ui/ChargeListPage.kt", "ui/ChargePlacesCard.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/ChargeListCap.kt", "ui/ChargeStats.kt", "ui/DriveComponents.kt", "ui/DriveScoreCard.kt", "ui/TripEnergyCard.kt", "ui/TripEnergyRankCard.kt", "ui/RoutePlan.kt", "ui/RouteJourney.kt", "ui/RouteMargin.kt", "ui/RouteHistory.kt", "ui/Charts.kt", "ui/TrackMap.kt", "ui/PushTransition.kt"],
+    "记录页": ["ui/RecordsScreen.kt", "ui/RecordsStore.kt", "ui/RangeSegments.kt", "ui/ChargeListPage.kt", "ui/ChargePlacesCard.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/ChargeListCap.kt", "ui/ChargeStats.kt", "ui/DriveComponents.kt", "ui/DriveScoreCard.kt", "ui/TripEnergyCard.kt", "ui/TripEnergyRankCard.kt", "ui/EnergyPeriodCard.kt", "ui/RoutePlan.kt", "ui/RouteJourney.kt", "ui/RouteMargin.kt", "ui/RouteHistory.kt", "ui/Charts.kt", "ui/TrackMap.kt", "ui/PushTransition.kt"],
     "用量页": ["ui/StatsScreen.kt", "ui/RecordsStore.kt", "ui/UsageMetrics.kt", "ui/EnergyProfileCard.kt", "ui/EnergyProfile.kt", "ui/EnergyNote.kt", "ui/PowerProfile.kt", "ui/ChargeCost.kt", "ui/CostNote.kt", "ui/BatteryNote.kt", "ui/BatteryHealthCard.kt", "ui/BatteryDecay.kt", "ui/BatteryTrendChart.kt", "ui/Charts.kt", "ui/TodayWeekRow.kt"],
     "充电列表": ["ui/ChargeListPage.kt", "ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeListCap.kt", "ui/ChargeCost.kt", "ui/Charts.kt"],
     "充电详情": ["ui/ChargeComponents.kt", "ui/ChargeMeasured.kt", "ui/ChargeCost.kt", "ui/Charts.kt"]
@@ -399,6 +399,24 @@
         "⚠️ **基线** = 本车**同速度档**历史趟次的中位数（**排除这一趟**）⇒ 两端同一份（ADR #38）；**短途（不到 20 公里）不给对比**（跟长途基线比会得出误导结论）⇒ 服务端**明说**为什么没有结论。",
         "⚠️ **归因**只给**爬升**（用已标定系数 × 与该档典型坡度之差）⇒ 空调只给**开启时长占比**（事实）—— 本机没有空调功率实测值 ⇒ 「空调耗了 N 度」是**编的** ⇒ 不给（ADR #46）。",
         "✅ **飞书里也能问**（MCP 新增 teslamate_trip_energy）⇒ 契约自检里有一条「行程能耗契约」比对结论 / 实测 / 差值。"
+      ]
+    },
+    {
+      "id": "energy_period",
+      "结论": "这段时间开得费不费电（本周 / 本月的用车能耗结论）",
+      "界面": "记录页",
+      "服务端": "/energy_period summary verdict effect_line note caveat scope_line windows",
+      "mcp": [
+        "teslamate_energy_period"
+      ],
+      "状态": "covered",
+      "client_source": "服务端 /energy_period（App 只透传 verdict / summary / effect_line / note / caveat / scope_line；连窗口标签也由服务端下发）",
+      "理由": [
+        "⚠️ **v0.230.0 新增**：单趟复盘（ADR #141）与排行（ADR #142）都回答不了「**这段时间**」⇒ 阶段①第 2 轮把服务端按周/月聚合的结论接到 App 记录页。",
+        "⚠️ **口径与前两轮同一套**（同一批基线、同一个结论渲染器、同一个 10% 门槛）⇒ 三处不会说不一样的话（ADR #38 / ADR #143）。",
+        "⚠️ **短途不进结论，但明说**：App 印服务端的那句 caveat 与 ⓘ 口径说明（被排除的趟数 / 公里 / 原因都在里面）⇒ 不默默不报；**空窗口显示服务端那句**，不显示成 0。",
+        "✅ **v0.231.0（阶段①第 3 轮）**：飞书里也能问了 —— MCP 新增 `teslamate_energy_period`（本周 / 上周 / 本月，**只转述**服务端的结论 / 摘要 / 口径），并配一条契约自检逐项比对；**没有结论时给服务端那句 caveat**，不会把「0 趟 0 公里」当结论报出去。",
+        "✅ **每周一条推送**（周一上午，报**上周**那一周）：标题与正文**都在服务端渲染**（`title` / `body`）⇒ 推送脚本一个字都不加；没有结论就不推（推了是噪音），但**记槽位**。"
       ]
     },
     {
