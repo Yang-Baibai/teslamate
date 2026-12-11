@@ -112,6 +112,8 @@ fun NoteBody(
     text: String,
     visible: Boolean,
     modifier: Modifier = Modifier,
+    // ⚠️ **v0.232.0**：横幅里的说明正文印在 tertiaryContainer 上 ⇒ 颜色要跟着容器走。
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -122,7 +124,7 @@ fun NoteBody(
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = color,
             modifier = Modifier.padding(top = 3.dp),
         )
     }

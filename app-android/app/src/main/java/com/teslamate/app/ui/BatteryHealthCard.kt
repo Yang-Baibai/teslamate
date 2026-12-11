@@ -206,13 +206,6 @@ fun BatteryHealthCard(b: BatteryHealth, modifier: Modifier = Modifier) {
         // ⚠️ 常驻层为什么只留短句：全文实测 **60 宽**
         //   （模拟器 1440×3200@600 车况页实测）⇒ 常驻印出来**折成两行** ⇒ 一堵字墙。
         // ⚠️ 服务端没给（老服务端 / 没充电记录）⇒ **不显示**（宁可不说，也不说半句）。
-        d.usageHabitHeadline?.let { habit ->
-            Text(
-                habit,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         // ⚠️ **v0.29.0**：默认态只留**一个**折叠入口 ⇒ 其余都折进去。
         val cover = buildString {
             if (d.spanDays != null) {
@@ -232,8 +225,10 @@ fun BatteryHealthCard(b: BatteryHealth, modifier: Modifier = Modifier) {
         }
         // ⚠️ **v0.197.0**：明细区现在装得下三样东西了
         //   （累计循环 ＋ 充电习惯全文 ＋ 相对首测 ＋ 覆盖范围）⇒ 入口的显隐跟着它们走。
+        // ⚠️ **v0.232.0**：短句折进明细区 ⇒ 显示条件要**带上它**，
+        //   否则「只有充电习惯短句、没有其它明细」时，折叠区不出现 ⇒ 那句话就丢了。
         val hasDetail = d.baselinePercent != null || cover.isNotEmpty() ||
-            d.usageLine != null || d.usageHabitLine != null
+            d.usageLine != null || d.usageHabitLine != null || d.usageHabitHeadline != null
         if (hasDetail) {
             CollapsibleSection(label = "更多明细") {
                 // ⚠️ **v0.197.0**：折叠区的内容槽是**单个槽位** ⇒
@@ -261,7 +256,19 @@ fun BatteryHealthCard(b: BatteryHealth, modifier: Modifier = Modifier) {
                             )
                         }
                     }
-                    // 充电习惯**全文**（短句在常驻层 ⇒ 这里是详情）
+                    // ⚠️ **v0.232.0（阶段②减法）**：充电习惯的**短句**也折进来了。
+                    //   它是**回顾型**数据（平均从几成开始充）⇒ 表层不必占一行。
+                    //   ⚠️ 「还能装多少度」与「连续衰减结论」**留在表层**：
+                    //     前者是主角的**锚点**（百分比是比值，没锚点就没有意义），
+                    //     后者是**服务端结论句** ⇒ 都不是「回顾型细节」（ADR #146）。
+                    d.usageHabitHeadline?.let { habit ->
+                        Text(
+                            habit,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // 充电习惯**全文**（短句在明细层 ⇒ 这里是详情）
                     d.usageHabitLine?.let { habit ->
                         Text(
                             habit,

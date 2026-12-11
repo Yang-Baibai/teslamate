@@ -109,6 +109,11 @@ fun usageTodayLine(summary: UsageSummary): UsageLine {
  *
  * ⚠️ 「近 7 天」三个字用不换行空格连在一起 ⇒ 它是**一个**整体，
  * 折行时不会被劈成「近」＋「7 天」。
+ *
+ * ⚠️ **v0.232.0（阶段②减法）**：车况页**不再渲染这一段**
+ *   （「近 7 天」是回顾型数据 ⇒ 归记录页，ADR #146）。
+ *   本函数**保留**为「近 7 天」口径的**唯一文案源**（含宽度预算与 NBSP 规则），
+ *   但客户端闸门 23 禁止它**回流车况页** ⇒ 既不许删，也不许再挂回车况页。
  */
 fun usageWeekLine(summary: UsageSummary): UsageLine {
     if (summary.weekTrips <= 0) {

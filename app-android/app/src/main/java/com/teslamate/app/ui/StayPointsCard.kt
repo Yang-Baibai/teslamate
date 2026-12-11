@@ -63,7 +63,6 @@ fun StayPointsCard(
             )
             return@SectionCard
         }
-        val accents = LocalAccentColors.current
         // ⚠️ 按**次数**倒序（常驻的证据），累计时长只作副行。
         val sorted = list.sortedByDescending { it.visits }
         val top = sorted.first()
@@ -103,86 +102,34 @@ fun StayPointsCard(
         )
         Spacer(Modifier.height(6.dp))
 
-        sorted.take(6).forEachIndexed { idx, p ->
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        p.shortName(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    // ⚠️ **v0.74.0（模拟器实测）：副行拆成两行。**
-                    //
-                    // 原来一行写完「停过 28 次 · 累计 1330 小时（最长一次 248 小时） · 上次 2026-10-25」，
-                    // 手机上**折行正好把括号拆开** —— 屏幕上是
-                    // 「（最长一次 248 小 / 时）」，读起来像断句错乱（模拟器截图实锤）。
-                    //
-                    // 拆两行后：第一行 = 次数 + 累计（主），第二行 = 离群值 + 最近一次（次）。
-                    // **一个字都没删**，但任何一行都不会折到括号里。
-                    Text(
-                        buildString {
-                            append("停过 ")
-                            append(p.visits)
-                            append(" 次 · 累计 ")
-                            append(p.total_hours.roundToInt())
-                            append(" 小时")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    // ⚠️ 复审：**最长一次**要显式露出来 ——
-                    // 「一次停了 248 小时」是长假，不是「常驻」。
-                    val tail = buildString {
-                        if (p.max_hours >= 24) {
-                            append("最长一次 ")
-                            append(p.max_hours.roundToInt())
-                            append(" 小时")
-                            if (p.last_seen != null) append(" · ")
-                        }
-                        p.last_seen?.let { append("上次 ${it.fmtDate()}") }
+        // ⚠️ **v0.232.0（阶段②减法）**：表层**只留 3 处常驻**，其余地点**下沉**。
+        //
+        //   上一轮实测：表层列的是 `sorted.take(6)`（**6 个地点 × 3 行 = 18 行**），
+        //   而这 6 个里除第 1 名外多是「停过 1~2 次」的一次性服务区（长途路上的）。
+        // ⇒ 「常驻」的证据是**停过几次**（≥3 次），不是「排在前面」
+        // ⇒ 表层只列**真常驻**的那几处（最多 3 个），剩下的地点折进「更多明细」。
+        //
+        //   ⚠️ **一个数不许说两遍**：每个地点**只出现一次**
+        //   （表层 3 处 ＋ 明细里的其余地点）⇒ 没有重复的数。
+        val surfaceIdx = sorted.withIndex()
+            .filter { it.value.visits >= 3 }
+            .take(3)
+            .map { it.index }
+            .toSet()
+        val surface = sorted.filterIndexed { i, _ -> i in surfaceIdx }
+        val rest = sorted.filterIndexed { i, _ -> i !in surfaceIdx }
+        surface.forEachIndexed { idx, p ->
+            StayPointRow(p, top.visits, bold = idx == 0)
+        }
+        if (rest.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            CollapsibleSection(label = "更多明细") {
+                // ⚠️ **折叠区的内容槽是单个槽位** ⇒ 多个子项**必须自己给 Column**
+                //   （否则它们会**全部重叠**在同一个位置 —— 实测踩过）。
+                Column {
+                    rest.forEach { p ->
+                        StayPointRow(p, top.visits, bold = false)
                     }
-                    if (tail.isNotEmpty()) {
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            tail,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                // 相对占用条：按**停过几次**占最多的那个点的比例。
-                // ⚠️ **v0.29.0（HIG 评审 P2-2）：不用 energyBlue。**
-                // 在本项目里 energyBlue 是**电量/功率/SOC** 的专属语义，
-                // 借来画「停过几次」会稀释语义 —— 这里用中性灰。
-                val maxVisits = top.visits.takeIf { it > 0 } ?: 1
-                Box(
-                    Modifier
-                        .padding(top = 4.dp)
-                        .width(56.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(accents.chartTrack)
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth((p.visits.toFloat() / maxVisits).coerceIn(0.04f, 1f))
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            // ⚠️ **v0.30.0（第 19 轮 HIG 评审 P1-4）：填充必须用**不透明**色。**
-                            //
-                            // 原来用 `onSurface.copy(alpha = 0.45f)`（合成后 #99999A），
-                            // 对轨道 `chartTrack #77777D` 只有 **1.56:1** ——
-                            // 而这条比例条要表达的是「停了多少次」，**读不出来**。
-                            //
-                            // 现在用不透明的 `onSurface`：
-                            // 浅色 #1C1C1E vs 轨道 #77777D = **3.82:1** ✓
-                            // 深色 #F2F2F7 vs 轨道 #6E6E76 = **4.53:1** ✓
-                            .background(MaterialTheme.colorScheme.onSurface)
-                    )
                 }
             }
         }
@@ -205,3 +152,98 @@ fun StayPointsCard(
 /** 地点的短名（地址第一段，如「新湖路」）；没有就用完整名。 */
 private fun StayPoint.shortName(): String =
     name.firstSegment()?.takeIf { it.isNotBlank() } ?: name.ifBlank { "未知地点" }
+
+/**
+ * 一个地点的一行：**名字 ＋ 停过几次 ＋ 累计多久 ＋ 最长一次 ＋ 上次** ＋ 相对占用条。
+ *
+ * ⚠️ **v0.232.0**：抽成独立组件 —— 表层（3 处常驻）与「更多明细」（其余地点）**用同一份渲染**
+ * ⇒ 两处不会长得不一样（也不必维护两套文案）。
+ */
+@Composable
+private fun StayPointRow(
+    p: StayPoint,
+    maxVisits: Int,
+    bold: Boolean,
+) {
+    val accents = LocalAccentColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                p.shortName(),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            // ⚠️ **v0.74.0（模拟器实测）：副行拆成两行。**
+            //
+            // 原来一行写完「停过 28 次 · 累计 1330 小时（最长一次 248 小时） · 上次 2026-10-25」，
+            // 手机上**折行正好把括号拆开** —— 屏幕上是
+            // 「（最长一次 248 小 / 时）」，读起来像断句错乱（模拟器截图实锤）。
+            //
+            // 拆两行后：第一行 = 次数 + 累计（主），第二行 = 离群值 + 最近一次（次）。
+            // **一个字都没删**，但任何一行都不会折到括号里。
+            Text(
+                buildString {
+                    append("停过 ")
+                    append(p.visits)
+                    append(" 次 · 累计 ")
+                    append(p.total_hours.roundToInt())
+                    append(" 小时")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // ⚠️ 复审：**最长一次**要显式露出来 ——
+            // 「一次停了 248 小时」是长假，不是「常驻」。
+            val tail = buildString {
+                if (p.max_hours >= 24) {
+                    append("最长一次 ")
+                    append(p.max_hours.roundToInt())
+                    append(" 小时")
+                    if (p.last_seen != null) append(" · ")
+                }
+                p.last_seen?.let { append("上次 ${it.fmtDate()}") }
+            }
+            if (tail.isNotEmpty()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    tail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        // 相对占用条：按**停过几次**占最多的那个点的比例。
+        // ⚠️ **v0.29.0（HIG 评审 P2-2）：不用 energyBlue。**
+        // 在本项目里 energyBlue 是**电量/功率/SOC** 的专属语义，
+        // 借来画「停过几次」会稀释语义 —— 这里用中性灰。
+        Box(
+            Modifier
+                .padding(top = 4.dp)
+                .width(56.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(accents.chartTrack)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth((p.visits.toFloat() / maxVisits.coerceAtLeast(1)).coerceIn(0.04f, 1f))
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    // ⚠️ **v0.30.0（第 19 轮 HIG 评审 P1-4）：填充必须用**不透明**色。**
+                    //
+                    // 原来用 `onSurface.copy(alpha = 0.45f)`（合成后 #99999A），
+                    // 对轨道 `chartTrack #77777D` 只有 **1.56:1** ——
+                    // 而这条比例条要表达的是「停了多少次」，**读不出来**。
+                    //
+                    // 现在用不透明的 `onSurface`：
+                    // 浅色 #1C1C1E vs 轨道 #77777D = **3.82:1** ✓
+                    // 深色 #F2F2F7 vs 轨道 #6E6E76 = **4.53:1** ✓
+                    .background(MaterialTheme.colorScheme.onSurface)
+            )
+        }
+    }
+}

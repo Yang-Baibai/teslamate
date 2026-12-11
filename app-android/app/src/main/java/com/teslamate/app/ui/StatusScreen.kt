@@ -625,18 +625,18 @@ fun StatusScreen(
                         //   true  → 「这会儿没取到」—— 原因另说（fleet_error）
 
                         // ⚠️ **v0.171.0**：横幅的**文案与判据**都搬进纯函数
-                        // [fleetNoticeText]（`ui/FleetNotice.kt`）⇒ 单测钉得住。
+                        // [fleetNotice]（`ui/FleetNotice.kt`）⇒ 单测钉得住。
                         //
                         // ⚠️ 原来的 `remember` key **漏了 `st.locked_at`** ⇒
                         // 「这个值有多旧」变了、横幅却不刷新 ⇒ 现在补上。
-                        val fleetNotice = remember(
+                        val notice = remember(
                             st.locked,
                             st.locked_at,
                             st.fleet_error,
                             st.fleet_last_ok,
                             st.fleet_state,
                         ) {
-                            fleetNoticeText(
+                            fleetNotice(
                                 locked = st.locked,
                                 lockedAt = st.locked_at,
                                 fleetError = st.fleet_error,
@@ -793,7 +793,7 @@ fun StatusScreen(
 
                         // ⚠️ v0.14.0：中性横幅**下沉到主角数字之后**。
                         // 红色告警在第一（该动手的事最靠前），中性信息让位给主角。
-                        fleetNotice?.let { NoticeBanner(it) }
+                        notice?.let { FleetNoticeBanner(it) }
 
                         // ⚠️ **v0.47.0（第 28 轮通勤车主评审 P0-1）**：「今天 / 本周」这一行。
                         //
@@ -808,7 +808,11 @@ fun StatusScreen(
                         // 放在主角正下方、`LocationCard` 之前 ——
                         // 主角回答「电够不够到公司」，这一行回答「今天开没开」。
                         val usageSummary = remember(drives) { computeUsageSummary(drives) }
-                        TodayWeekRow(usageSummary)
+                        // ⚠️ **v0.232.0（阶段②减法）**：这里只留**「今天开没开」**。
+                        //   原来还有一行「近 7 天 N 公里 · N 天有行程」⇒ 那是**回顾型**数据，
+                        //   而回顾型结论**归记录页**（能耗排行 ＋ 「这段时间开得费不费电」）
+                        //   ⇒ 同一件事不许在两页各说一半（ADR #146）。
+                        TodayRow(usageSummary)
 
                         // ═══ 首屏重排 ═══
                         // ⚠️ v0.8.1：原来顺序是「电量 → 能量条 → 充电卡 → 位置 → 6 个信息块」，
