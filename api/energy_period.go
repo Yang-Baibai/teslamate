@@ -79,7 +79,7 @@ const (
 	energyPeriodWindowMonth = "month"
 	// energyPeriodWindowLastWeek 上周（**上一个自然周**：上周一 00:00 → 本周一 00:00）。
 	//
-	// ⚠️ **为什么需要它（v0.231.0）**：周一早上问「本周」⇒ 窗口才过了几个小时
+	// ⚠️ **为什么需要它（v0.230.0）**：周一早上问「本周」⇒ 窗口才过了几个小时
 	//    ⇒ 每周一次的推送若报「本周」，多半是「没有可比行程」⇒ **等于没推**。
 	//    ⇒ 推送报**已经走完的那一周**（终点固定在「本周一 00:00」）。
 	energyPeriodWindowLastWeek = "last_week"
@@ -693,7 +693,7 @@ func energyPeriodVerdict(deltaPct float64, hasClimb bool, extraMeters float64) s
 	pct := int(math.Round(math.Abs(deltaPct)))
 	high := deltaPct >= 0
 	meters := int(math.Round(math.Abs(extraMeters)))
-	// ⚠️ **v0.231.0 实测修正**：那半句是**因** ⇒ 只有**爬升偏差与能量偏差同向**
+	// ⚠️ **v0.230.0 实测修正**：那半句是**因** ⇒ 只有**爬升偏差与能量偏差同向**
 	//    （费电 + 多爬 / 省电 + 少爬）时才说它；否则**不说**（归因句仍给净效果）。
 	//    ⚠️ 原来按「能量差的符号」选词 ⇒ 实测「少爬 408 米」印成「多爬约 408 米」，
 	//    与同一屏的归因句「下坡回充多约 4.6 度」自相矛盾 ⇒ 假事实。

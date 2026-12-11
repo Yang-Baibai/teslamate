@@ -263,7 +263,7 @@ func tripInsightClimb(model *ClimbModel, minKph, maxKph int, gradeUp, gradeDown,
 
 // tripInsightVerdict 结论句（**服务端渲染**，宽度受 app_copy.go 约束）。
 //
-// ⚠️ **v0.231.0 实测修正**：爬升那半句是**因**（解释这趟为什么偏费/偏省），
+// ⚠️ **v0.230.0 实测修正**：爬升那半句是**因**（解释这趟为什么偏费/偏省），
 //
 //	⇒ 只有当**爬升偏差与能量偏差同向**时才说它（费电 + 多爬 / 省电 + 少爬）；
 //	否则**不说**（归因句 [tripInsightEffectLine] 仍给出爬升的净效果）。

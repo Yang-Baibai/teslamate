@@ -114,7 +114,7 @@ func TestTripInsightClimbAttribution(t *testing.T) {
 }
 
 func TestTripInsightVerdict(t *testing.T) {
-	// ⚠️ **v0.231.0 就地订正**：原来这里断言「偏低时一律「少爬约 N 米」」
+	// ⚠️ **v0.230.0 就地订正**：原来这里断言「偏低时一律「少爬约 N 米」」
 	//    ⇒ 那条断言**把「按能量差的符号选词」这个 bug 写进了测试**
 	//    （extraMeters = +40 是**多爬** 40 米，却要求印成「少爬」）
 	//    ⇒ 现在按「**爬升偏差与能量偏差同向**才说那半句」来钉。

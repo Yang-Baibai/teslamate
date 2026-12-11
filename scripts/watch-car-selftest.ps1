@@ -44,7 +44,7 @@ $LogFile    = Join-Path $Tmp 'watch.log'
 $BriefFile  = Join-Path $Tmp 'brief.json'
 # ⚠️ **v0.191.0**：电池体检报告的罐头（与服务端 JSON 同形）。
 $BatteryBriefFile = Join-Path $Tmp 'battery-brief.json'
-# ⚠️ **v0.231.0**：用车时段结论的罐头（与服务端 JSON 同形）。
+# ⚠️ **v0.230.0**：用车时段结论的罐头（与服务端 JSON 同形）。
 $EnergyPeriodFile = Join-Path $Tmp 'energy-period.json'
 
 # ⚠️ **默认关掉简报**（v0.111.0）：否则「今天是周一 12 点」时它会自己到点，
@@ -54,7 +54,7 @@ $env:WATCH_BRIEF_ENABLED = '0'
 # ⚠️ **v0.191.0**：电池体检报告也是**默认关掉**（同上 ——
 # 它默认「每月 1 号 09:00」，自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）。
 $env:WATCH_BATTERY_BRIEF_ENABLED = '0'
-# ⚠️ **v0.231.0**：用车时段结论也**默认关掉**（同上 —— 它默认「周一 10:00」，
+# ⚠️ **v0.230.0**：用车时段结论也**默认关掉**（同上 —— 它默认「周一 10:00」，
 #   自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）⇒ 它的场景自己再打开。
 $env:WATCH_ENERGY_PERIOD_ENABLED = '0'
 
@@ -126,7 +126,7 @@ function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail
   if ($BatteryFail) {
     $argv += @('-BatteryBriefPushFail')
   }
-  # ⚠️ **v0.231.0**：用车时段结论同理（罐头 + 失败钩子）。
+  # ⚠️ **v0.230.0**：用车时段结论同理（罐头 + 失败钩子）。
   $argv += @('-EnergyPeriodFile', $EnergyPeriodFile)
   if ($EnergyFail) {
     $argv += @('-EnergyPeriodPushFail')
@@ -294,7 +294,7 @@ function Set-BriefSlot([string]$slot) {
   ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
 }
 
-# ⚠️ **v0.231.0**：喂一份**罐头的**用车时段结论（与服务端 JSON 同形）。
+# ⚠️ **v0.230.0**：喂一份**罐头的**用车时段结论（与服务端 JSON 同形）。
 #
 # ⚠️ $hasConclusion = $false ⇒ 服务端给了 caveat（明说给不出结论）
 #    ⇒ 脚本**不该推**（推了是噪音）⇒ 那一支要**记槽位**。
@@ -1004,7 +1004,7 @@ Invoke-Watch | Out-Null
 Assert-Eq 0 (Count-Push @(Get-Pushes) '充电停住了') "服务端没给 charge_stall ⇒ 不推（不知道 ≠ 停住）"
 
 # ═════════════════════════════════════════════════════════════════
-# 场景：每周一条用车时段结论（v0.231.0）
+# 场景：每周一条用车时段结论（v0.230.0）
 #
 # 守的是**通知策略**那几条（与充电简报同款）：
 #   ① 到点只推一次（同一槽位不重复推）；
