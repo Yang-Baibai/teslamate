@@ -141,6 +141,10 @@ func main() {
 	// ⚠️ **能耗时间段结论**：「这段时间开得费不费电」—— 按本周 / 本月聚合
 	//   （口径与单趟复盘、排行**同一套** ⇒ ADR #141 / #142 的裁决照旧）。
 	mux.HandleFunc("GET /api/v1/cars/{car_id}/energy_period", auth(handleEnergyPeriod))
+	// ⚠️ **v0.233.0**：阶段③「充电成本账单」—— 「这段时间充电花了多少钱」。
+	//   电价**固定 1 元/度**（车主 2026-12-12 定）⇒ 判定只在服务端一处（ADR #38），
+	//   App 与飞书只读服务端结果（ADR #41）；窗口与阶段①同一套（本周 / 上周 / 本月 / 上月）。
+	mux.HandleFunc("GET /api/v1/cars/{id}/charge_cost", auth(handleChargeCost))
 	// ⚠️ v0.24.0：真实逐公里 SOC 剖面（长途规划用）。
 	mux.HandleFunc("GET /api/v1/drives/{id}/soc_profile", auth(handleSocProfile))
 	// ⚠️ v0.26.0：整条路线（多趟行程拼成一条）的逐公里 SOC 剖面。

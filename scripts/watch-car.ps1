@@ -57,7 +57,9 @@ param(
   [string]$BatteryBriefFile = '',   # 从 JSON 文件读电池体检报告（自测用；不给就走 HTTP）
   [switch]$BatteryBriefPushFail,   # 测试钩子：模拟电池报告推送失败（自测用）
   [string]$EnergyPeriodFile = '',   # 从 JSON 文件读用车时段结论（自测用；不给就走 HTTP）
-  [switch]$EnergyPeriodPushFail    # 测试钩子：模拟用车时段结论推送失败（自测用）
+  [switch]$EnergyPeriodPushFail,   # 测试钩子：模拟用车时段结论推送失败（自测用）
+  [string]$ChargeCostFile = '',    # 从 JSON 文件读充电成本账单（自测用；不给就走 HTTP）
+  [switch]$ChargeCostPushFail      # 测试钩子：模拟充电成本推送失败（自测用）
 )
 
 $ErrorActionPreference = 'Stop'
@@ -142,6 +144,35 @@ $EnergyPeriodHour = 10
 $epHourRaw = Get-EnvValue 'WATCH_ENERGY_PERIOD_HOUR' '10'
 if ($epHourRaw -match '^\d+$') { $EnergyPeriodHour = [int]$epHourRaw }
 if ($EnergyPeriodHour -lt 0 -or $EnergyPeriodHour -gt 23) { $EnergyPeriodHour = 10 }
+
+# ── 充电成本账单（v0.233.0 阶段③第 3 轮）──────────────────────────────
+#
+# ⚠️ **分工**与充电简报同款（ADR #41）：这里管「**什么时候发**」，
+#   服务端管「**正文怎么写**」（/charge_cost 的 title / body）⇒ 脚本**只转述**。
+#
+# ⚠️ **只报「已经走完」的那一段** ⇒ 周报 = 上周、月报 = 上月；
+#   **进行中的 week / month 不推**（数字会变、且与用车小结讲的是同一段时间 ⇒ 等于半张报表）。
+#
+# ⚠️ 默认 **周一 11:00**（充电简报 09:00、用电时段结论 10:00）⇒ 同一周里三条各占一个钟点，
+#   不会在同一分钟连着来。
+$ChargeCostEnabled = Get-EnvValue 'WATCH_CHARGE_COST_ENABLED' '1'
+$ChargeCostWeekday = 1
+$ccWdRaw = Get-EnvValue 'WATCH_CHARGE_COST_WEEKDAY' '1'
+if ($ccWdRaw -match '^\d+$') { $ChargeCostWeekday = [int]$ccWdRaw }
+if ($ChargeCostWeekday -lt 1 -or $ChargeCostWeekday -gt 7) { $ChargeCostWeekday = 1 }
+$ChargeCostHour = 11
+$ccHourRaw = Get-EnvValue 'WATCH_CHARGE_COST_HOUR' '11'
+if ($ccHourRaw -match '^\d+$') { $ChargeCostHour = [int]$ccHourRaw }
+if ($ChargeCostHour -lt 0 -or $ChargeCostHour -gt 23) { $ChargeCostHour = 11 }
+$ChargeCostMonthDay = 1
+$ccDayRaw = Get-EnvValue 'WATCH_CHARGE_COST_MONTH_DAY' '1'
+if ($ccDayRaw -match '^\d+$') { $ChargeCostMonthDay = [int]$ccDayRaw }
+# ⚠️ 几号**钳到 1~28** ⇒ 每个月都有一天（29/30/31 号的月份会缺一天 ⇒ 少推一次）。
+if ($ChargeCostMonthDay -lt 1 -or $ChargeCostMonthDay -gt 28) { $ChargeCostMonthDay = 1 }
+$ChargeCostMonthHour = 12
+$ccmHourRaw = Get-EnvValue 'WATCH_CHARGE_COST_MONTH_HOUR' '12'
+if ($ccmHourRaw -match '^\d+$') { $ChargeCostMonthHour = [int]$ccmHourRaw }
+if ($ChargeCostMonthHour -lt 0 -or $ChargeCostMonthHour -gt 23) { $ChargeCostMonthHour = 12 }
 
 # ⚠️ DryRun / 自测模式**不要求**令牌与 Hermes 可执行文件存在 ——
 # 自测就是要能在没有 Hermes 的机器上跑。
@@ -386,6 +417,119 @@ function Get-MonthlySlot([datetime]$now, [int]$dayOfMonth, [int]$hour) {
   $monthStart = $now.Date.AddDays(1 - $now.Day)
   $dueAt = $monthStart.AddDays($dayOfMonth - 1).AddHours($hour)
   return [pscustomobject]@{ DueAt = $dueAt; Slot = $dueAt.ToString('yyyy-MM') }
+}
+
+# ── 内容指纹（**内容级去重**用）────────────────────────────────────
+#
+# ⚠️ **为什么要有它**：槽位只能挡住「同一周推两次」；
+#    挡不住「**换了槽位、内容却逐字相同**」——
+#    例：连续两个上周都没充电 ⇒ 服务端渲染出的正文**一模一样**
+#    ⇒ 车主会收到两条一模一样的消息（这就是「重复打扰」）。
+#
+# ⇒ 指纹进台账（状态文件里的 pushed_digests）⇒ 逐字相同就只推一次。
+function Get-ContentDigest([string]$text) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+    return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLower()
+  } finally {
+    $sha.Dispose()
+  }
+}
+
+# 状态里「已经推过的内容指纹」台账（**所有周期性推送共用** ⇒ 跨主题也能判重复）。
+function Get-PushedDigests($state) {
+  $v = Get-Prop $state 'pushed_digests' $null
+  if ($null -eq $v) { return @() }
+  return @($v)
+}
+
+# 这份内容**是不是已经推过**（与之前推过的逐字相同）？
+function Test-PushDigest([string]$digest) {
+  if (-not $digest) { return $false }
+  foreach ($d in (Get-PushedDigests (Read-State))) {
+    if ([string]$d -eq $digest) { return $true }
+  }
+  return $false
+}
+
+# 登记一个刚推出去的指纹（台账只留最近 16 条 ⇒ 旧的自动过期）。
+function Add-PushDigest([string]$digest, [string]$topic) {
+  if (-not $digest) { return }
+  $list = @(Get-PushedDigests (Read-State))
+  $list = @($list | Where-Object { [string]$_ -ne $digest })
+  $list += $digest
+  if ($list.Count -gt 16) { $list = @($list[($list.Count - 16)..($list.Count - 1)]) }
+  $patch = @{}
+  $patch['pushed_digests'] = $list
+  $patch["last_push_$topic"] = $digest
+  Save-State $patch
+}
+
+# 推一条**充电成本账单**（周报 / 月报共用）。
+#
+# ⚠️ 返回 $true = **真的推了**（⇒ 用车时段那条让位）；$false = 没推。
+function Push-ChargeCost([string]$windowKey, [string]$slot, [string]$slotKey, [string]$topic, [string]$file, [bool]$failHook) {
+  $cc = $null
+  if ($file) {
+    try { $cc = Get-Content -LiteralPath $file -Raw -Encoding utf8 | ConvertFrom-Json } catch { $cc = $null }
+  } else {
+    try {
+      $cc = Invoke-RestMethod -Uri "$ApiBase/api/v1/cars/$CarId/charge_cost?window=$windowKey" -Headers @{ Authorization = "Bearer $ApiToken" } -TimeoutSec 20
+    } catch { $cc = $null }
+  }
+  if ($null -eq $cc) {
+    # 取不到 ⇒ **不推、也不记槽位** ⇒ 下一轮再试（没拿到就没告知）。
+    Write-LogQuiet "⏳ 充电成本账单取不到（下一轮再试）"
+    return $false
+  }
+  # ⚠️ **有没有内容**（服务端给的 billable_sessions ⇒ 不是脚本自己算的）：
+  #    窗口里没有算得出费用的充电 ⇒ **不推**（推了是噪音），但**要记槽位**。
+  $billable = 0
+  $b = Get-Prop $cc 'billable_sessions' $null
+  if ($null -ne $b) { $billable = [int]$b }
+  if ($billable -le 0) {
+    $ccPatch = @{}
+    $ccPatch[$slotKey] = $slot
+    Save-State $ccPatch
+    Write-LogQuiet "ℹ️ 充电成本账单：窗口里没有算得出费用的充电 ⇒ 不推送（已记槽位）"
+    return $false
+  }
+  $ccTitle = [string](Get-Prop $cc 'title' '')
+  $ccBody  = [string](Get-Prop $cc 'body' '')
+  if (-not $ccTitle -or -not $ccBody) {
+    # 服务端返回不完整 ⇒ 重试也不会变 ⇒ 不推、**记槽位**（否则每 5 分钟刷一行日志）。
+    $ccPatch = @{}
+    $ccPatch[$slotKey] = $slot
+    Save-State $ccPatch
+    Write-LogQuiet "⚠️ 充电成本账单缺标题或正文（服务端返回不完整）⇒ 不推送（已记槽位）"
+    return $false
+  }
+  # ⚠️ **内容级去重**：正文与**之前推过的**逐字相同 ⇒ 重复打扰 ⇒ 不推（但记槽位）。
+  $ccDigest = Get-ContentDigest ($ccTitle + [char]10 + $ccBody)
+  if (Test-PushDigest $ccDigest) {
+    $ccPatch = @{}
+    $ccPatch[$slotKey] = $slot
+    Save-State $ccPatch
+    Write-LogQuiet "ℹ️ 充电成本账单：内容与之前推过的逐字相同 ⇒ 不推送（已记槽位）"
+    return $false
+  }
+  $ccPushed = $false
+  if ($failHook) {
+    Write-LogQuiet "⚠️ [测试钩子] 模拟充电成本推送失败"
+  } else {
+    $ccPushed = Send-Hermes $ccTitle $ccBody
+  }
+  if ($ccPushed) {
+    $ccPatch = @{}
+    $ccPatch[$slotKey] = $slot
+    Save-State $ccPatch
+    Add-PushDigest $ccDigest $topic
+    Write-LogQuiet "✅ 充电成本账单已推送（$slot，窗口 $windowKey）"
+    return $true
+  }
+  # ⚠️ 推失败 ⇒ **不记槽位** ⇒ 下一轮重试（没送到 = 没告知）
+  return $false
 }
 
 # ── 告警判定与推送（统一上升沿）──────────────────────────────────
@@ -979,7 +1123,64 @@ try {
 }
 
 # ═════════════════════════════════════════════════════════════════
-# 五之四、每周一条用车时段结论（v0.230.0）
+# 五之四、充电成本账单（v0.233.0 阶段③第 3 轮）：周报（上周）＋ 月报（上月）
+# ═════════════════════════════════════════════════════════════════
+#
+# 「这段时间充电花了多少钱」⇒ **只报「已经走完」的那一段**：
+#   · week / month 是**进行中**的窗口（数字会变、且与用车小结讲的是同一段时间）
+#     ⇒ **不推**（推了是半张报表 ⇒ 噪音）；
+#   · last_week / last_month 才是**已经走完**的 ⇒ 周报 / 月报各一条。
+#
+# ⚠️ **脚本只转述**：标题与正文都是服务端给的（api/charge_cost.go 的 title / body）
+#    ⇒ 这里**不自己拼**任何句子、任何数字（ADR #41）。
+#
+# ⚠️ **推不推由四件事一起决定**（ADR #149）：
+#    ① **槽位**：同一周 / 同一月只推一次（与充电简报、电池报告、用电时段同款机制）；
+#    ② **有没有内容**：窗口里没有算得出费用的充电 ⇒ **不推**（推了是噪音），但**记槽位**；
+#    ③ **内容级去重**：正文与**之前推过的**逐字相同 ⇒ **不推**（重复打扰），但**记槽位**；
+#    ④ **别和用车小结重复打扰**：同一轮里两条都到期 ⇒ **只推一条**（充电成本优先）。
+#
+# ⚠️ **推失败 ⇒ 不记槽位** ⇒ 下一轮重试（没送到 = 没告知）。
+#
+# ⚠️ 这一段**排在用电时段结论之前** —— 因为「让位」要靠它先把 $ccWeekPushed 立起来。
+$ccWeekPushed = $false
+try {
+  $ccOn = ($ChargeCostEnabled -eq '1' -or $ChargeCostEnabled -eq 'true' -or $ChargeCostEnabled -eq 'yes')
+  if ($ccOn) {
+    $nowLocal = Get-Date
+    # 周报：**每周一次**的槽位（与用电时段结论同一套槽位函数 ⇒ 一周一个槽位 ⇒ 同一周不重复推）。
+    $ccWeekSlot = Get-BriefSlot $nowLocal $ChargeCostWeekday $ChargeCostHour
+    # 月报：**月度**的槽位（与电池报告同一套 ⇒ 一月一个槽位）。
+    $ccMonthSlot = Get-MonthlySlot $nowLocal $ChargeCostMonthDay $ChargeCostMonthHour
+    $lastCcWeek  = [string](Get-Prop $prev 'last_charge_cost_week_slot' '')
+    $lastCcMonth = [string](Get-Prop $prev 'last_charge_cost_month_slot' '')
+    $ccWeekDue  = ($nowLocal -ge $ccWeekSlot.DueAt  -and $lastCcWeek  -ne $ccWeekSlot.Slot)
+    $ccMonthDue = ($nowLocal -ge $ccMonthSlot.DueAt -and $lastCcMonth -ne $ccMonthSlot.Slot)
+    if ($ccWeekDue) {
+      $ccWeekPushed = Push-ChargeCost 'last_week' $ccWeekSlot.Slot 'last_charge_cost_week_slot' 'charge_cost_week' $ChargeCostFile $ChargeCostPushFail
+      if ($ccMonthDue) {
+        if ($ccWeekPushed) {
+          # 周报推过了 ⇒ **月报让位**（记槽位、不补推）—— 否则同一轮里连着来两条。
+          $ccPatch = @{}
+          $ccPatch['last_charge_cost_month_slot'] = $ccMonthSlot.Slot
+          Save-State $ccPatch
+          Write-LogQuiet "ℹ️ 充电成本月报：本轮已推周报 ⇒ 让位（已记槽位，不补推）"
+        } else {
+          # ⚠️ 周报这一轮**没推成**（取不到 / 没内容 / 推失败）⇒ 月报照常推
+          #    （这一轮只发出了一条消息 ⇒ 不算打扰）。
+          Push-ChargeCost 'last_month' $ccMonthSlot.Slot 'last_charge_cost_month_slot' 'charge_cost_month' $ChargeCostFile $ChargeCostPushFail | Out-Null
+        }
+      }
+    } elseif ($ccMonthDue) {
+      Push-ChargeCost 'last_month' $ccMonthSlot.Slot 'last_charge_cost_month_slot' 'charge_cost_month' $ChargeCostFile $ChargeCostPushFail | Out-Null
+    }
+  }
+} catch {
+  Write-LogQuiet "⚠️ 充电成本账单分支异常: $($_.Exception.Message)"
+}
+
+# ═════════════════════════════════════════════════════════════════
+# 五之五、每周一条用车时段结论（v0.230.0）
 # ═════════════════════════════════════════════════════════════════
 #
 # 「这段时间开得费不费电」⇒ **每周一条**（周一上午，报**上周**那一周）。
@@ -996,7 +1197,13 @@ try {
     # 复用**每周一次**的槽位函数（周一为一周之始 ⇒ 一周一个槽位 ⇒ 同一周不重复推）。
     $epSlot = Get-BriefSlot $nowLocal $EnergyPeriodWeekday $EnergyPeriodHour
     $lastEpSlot = [string](Get-Prop $prev 'last_energy_period_slot' '')
-    if ($nowLocal -ge $epSlot.DueAt -and $lastEpSlot -ne $epSlot.Slot) {
+    if ($ccWeekPushed -and $nowLocal -ge $epSlot.DueAt -and $lastEpSlot -ne $epSlot.Slot) {
+      # ⚠️ **同一轮里两条「上周」的消息会连着来** ⇒ 只推一条：
+      #    **充电成本优先**（车主的直接问题）⇒ 用车时段**让位**（记槽位、不补推；
+      #    App 记录页那张卡仍然看得到这一周的结论）。
+      Save-State @{ last_energy_period_slot = $epSlot.Slot }
+      Write-LogQuiet "ℹ️ 用车时段结论：本轮已推充电成本账单 ⇒ 让位（已记槽位，不补推）"
+    } elseif ($nowLocal -ge $epSlot.DueAt -and $lastEpSlot -ne $epSlot.Slot) {
       $ep = $null
       if ($EnergyPeriodFile) {
         try { $ep = Get-Content -LiteralPath $EnergyPeriodFile -Raw -Encoding utf8 | ConvertFrom-Json }
@@ -1052,6 +1259,10 @@ try {
               }
               if ($epPushed) {
                 Save-State @{ last_energy_period_slot = $epSlot.Slot; last_energy_period_fingerprint = $epFp }
+                # ⚠️ **v0.233.0（合并阶段③时补）**：内容指纹**同时**进共用台账（`pushed_digests`）
+                #    ⇒ **充电成本那条**若与本条**逐字相同** ⇒ 它不推（重复打扰）⇒ 两边的去重口径合流。
+                #    （阶段②那条「窗口 key ＋ 摘要」指纹保留 ⇒ 同一窗口的重复推送照样被挡。）
+                Add-PushDigest (Get-ContentDigest ($epTitle + [char]10 + $epBody)) 'energy_period'
                 Write-LogQuiet "✅ 用车时段结论已推送（$($epSlot.Slot)，窗口 $EnergyPeriodWindow）"
               }
               # ⚠️ 推失败 ⇒ **不记槽位** ⇒ 下一轮重试（没送到 = 没告知）

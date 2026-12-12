@@ -4354,7 +4354,11 @@ ALLOW = {'com/teslamate/app/ui/BatteryDecay.kt',
          #   （**空窗口**时服务端明说「这段时间还没有行程记录」
          #    ⇒ 客户端不许自己造一句，也**不许显示成 0**）⇒ 进白名单。
          # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（下面会查）。
-         'com/teslamate/app/ui/EnergyPeriodCard.kt'}
+         'com/teslamate/app/ui/EnergyPeriodCard.kt',
+         # ⚠️ **v0.233.0**：「充电成本账单」卡读了服务端的 caveat
+         #   （**算不出度数的场次**要明说 ⇒ 不许显示成 0 元）⇒ 进白名单。
+         # ⇒ 连带义务：补一条钉住 NOTE_LINE_LIMIT 的 JVM 单测（ChargeCostCardTest）。
+         'com/teslamate/app/ui/ChargeCostCard.kt'}
 # ⚠️ **v0.175.0**：字段清单扩了三个 —— 实测满电续航的三段 ⓘ 文案。
 #
 # ⚠️ **为什么必须扩**：判据是「扫**属性读取点**」，而字段名必须**在清单里**
