@@ -560,12 +560,14 @@
       "结论": "这段时间充电花了多少钱（充电成本账单）",
       "界面": "记录页",
       "服务端": "/charge_cost summary caveat note session_list max_cost_session_id windows",
-      "mcp": [],
-      "状态": "gap",
+      "mcp": [
+        "teslamate_charge_cost"
+      ],
+      "状态": "covered",
       "client_source": "服务端 /charge_cost（App 只渲染服务端原文：摘要 / caveat / 逐场费用 / ⓘ 口径 / 窗口标签）",
       "理由": [
         "⚠️ **v0.233.0 阶段③第 2 轮**：App 记录页已接上这个端点（ADR #148）⇒ 但 **MCP / 飞书侧还没有对应工具** ⇒ 状态是 **gap**（欠账），不是 covered。",
-        "⇒ **第 3 轮**（飞书 ＋ MCP）补 `teslamate_charge_cost`（**只转述**服务端）后：本条改成 covered，并把 `scripts/hermes-gates.sh` 里那条**欠账例外**撤掉。",
+        "✅ **v0.233.0 阶段③第 3 轮**：MCP 工具 `teslamate_charge_cost` 已补（**只转述**服务端）＋ 飞书推送已接（周报 = 上周 / 月报 = 上月，标题正文都是服务端渲染的那两句）⇒ 本条改成 **covered**；`scripts/hermes-gates.sh` 闸门 11 里那条 `/api/v1/cars/*/charge_cost` **欠账例外已撤**。",
         "⚠️ **不许拿它跟充电记录里那行「≈费用」对账**：那是客户端按车主自己填的电价估的（另一套口径）⇒ 这张卡的电价是**服务端固定 1 元/度**。"
       ]
     }

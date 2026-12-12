@@ -1167,6 +1167,23 @@ _ENERGY_PERIOD_ALIAS = {
     "当月": "month", "自然月": "month", "calendar_month": "month", "月": "month",
 }
 
+# LLM 可能传的中文说法 → 服务端的**时间窗** key（v0.233.0 阶段③第 3 轮：充电成本账单）。
+#
+# ⚠️ 与 [_ENERGY_PERIOD_ALIAS] **同一套自然窗口**（服务端复用同一批起点函数）
+#    ⇒ 同一个「上周」在两个端点里指的是**同一段时间**（口径不分叉，ADR #147）。
+# ⚠️ **多一档「上月」**（/energy_period 没有这一档 ⇒ 只有本端点有）。
+# ⚠️ 别名**只收近义词**：「近 7 天」**故意不映射**（服务端没有那个口径 ⇒ 口径不许分叉，ADR #40）。
+_CHARGE_COST_ALIAS = {
+    "week": "week", "w": "week", "本周": "week", "这周": "week", "这一周": "week",
+    "周": "week", "自然周": "week", "calendar_week": "week",
+    "last_week": "last_week", "lastweek": "last_week", "上周": "last_week",
+    "上一周": "last_week", "前一周": "last_week", "上个星期": "last_week",
+    "month": "month", "m": "month", "本月": "month", "这个月": "month",
+    "当月": "month", "自然月": "month", "calendar_month": "month", "月": "month",
+    "last_month": "last_month", "lastmonth": "last_month", "上月": "last_month",
+    "上个月": "last_month", "前一个月": "last_month", "上个自然月": "last_month",
+}
+
 
 def _fmt_tz(ts: Any, tz: str) -> str:
     """把服务端给的 ISO 时刻按**服务器时区**渲染（回答时直接说这个时间）。"""
@@ -2114,6 +2131,79 @@ def teslamate_energy_period(window: str = "week") -> dict:
                 "归因": t.get("effect_line"),
             }
             for t in (data.get("trips") or [])
+        ],
+    }
+
+
+@mcp.tool(annotations=RO)
+def teslamate_charge_cost(window: str = "week") -> dict:
+    """查**这段时间充电花了多少钱**：按自然周 / 上周 / 自然月 / 上月聚合的充电成本账单。
+
+    **什么时候用**：用户问「这周充了多少电费」「上周充电花了多少钱」
+    「这个月充了多少钱」「上月最贵的一场是哪场」「每次充电各花了多少」—— 都归它。
+
+    ⚠️ **判定与文案全在服务端**（/charge_cost）⇒ 这里**只转述**，
+    不自己乘电价、不自己写结论句（ADR #38 / ADR #41 / ADR #149）。
+    ⚠️ window 只认 **week（本周）/ last_week（上周）/ month（本月）/ last_month（上月）**，
+    全是**自然**窗口（本周 = 周一 00:00 起）—— **没有**「近 7 天」那个口径。
+    ⚠️ **电价是服务端固定的那一档**（1 元/度；家充与公共同档）⇒
+    **别**拿充电记录里那行「≈费用」跟它对账（那是按车主自己填的电价估的，另一套口径）。
+    ⚠️ **算不出度数的场次**在「算不出度数的场次」里**单独计数**（服务端口径）
+    ⇒ **别**把它当成 0 度 / 0 元（那是「不知道」，不是「没花钱」）。
+    """
+    key = _CHARGE_COST_ALIAS.get(str(window or "").strip().lower())
+    if not key:
+        return {"错误": "取不到充电成本账单",
+                "详情": "window 只认 week / last_week / month / last_month，收到 %r" % (window,)}
+    try:
+        data = _get(f"/api/v1/cars/{CAR_ID}/charge_cost?window={key}")
+    except Exception as e:
+        return {"错误": "取不到充电成本账单", "详情": str(e)}
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到充电成本账单", "详情": data}
+    tz = data.get("server_timezone") or ""
+    return {
+        # ⚠️ **标题也是服务端渲染的** ⇒ 飞书推送与这个工具是**同一句**（ADR #41）。
+        "标题": data.get("title"),
+        "窗口": data.get("window_key"),
+        "窗口名": data.get("window_label"),
+        "窗口起点": _fmt_tz(data.get("window_start"), tz),
+        "窗口终点": _fmt_tz(data.get("window_end"), tz),
+        "服务器时区": tz,
+        "摘要": data.get("summary"),
+        "口径": data.get("note"),
+        # ⚠️ **「算不出的部分」**与服务端的 caveat **逐字一致**（不编数）。
+        "算不出的部分": data.get("caveat"),
+        "电价(元/度)": data.get("price_yuan_per_kwh"),
+        "币种": data.get("currency"),
+        "场次": data.get("sessions"),
+        "可算费用的场次": data.get("billable_sessions"),
+        "算不出度数的场次": data.get("unknown_sessions"),
+        # ⚠️ 下面几个**没有可算的场次时是 null** ⇒ 别当成 0（那是「不知道」）。
+        "结算度数(度)": data.get("total_kwh"),
+        "总花费(元)": data.get("total_cost_yuan"),
+        "电池实充(度)": data.get("total_added_kwh"),
+        "每场平均花费(元)": data.get("avg_cost_per_session_yuan"),
+        "最贵一场花费(元)": data.get("max_cost_per_session_yuan"),
+        "最贵的那场id": data.get("max_cost_session_id"),
+        "可选窗口": [
+            {"窗口": w.get("key"), "窗口名": w.get("label")}
+            for w in (data.get("windows") or [])
+        ],
+        "逐场": [
+            {
+                "场次id": s.get("session_id"),
+                "时间": _fmt_tz(s.get("start_date"), tz),
+                "时长分钟": s.get("duration_min"),
+                "网侧送出(度)": s.get("energy_used_kwh"),
+                "电池实充(度)": s.get("energy_added_kwh"),
+                "结算度数(度)": s.get("bill_kwh"),
+                "花费(元)": s.get("cost_yuan"),
+                "起始电量%": s.get("start_soc"),
+                "结束电量%": s.get("end_soc"),
+                "是否直流": s.get("is_dc"),
+            }
+            for s in (data.get("session_list") or [])
         ],
     }
 
