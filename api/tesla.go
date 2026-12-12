@@ -1333,9 +1333,9 @@ type LiveTpmsResult struct {
 //     所以越界（<2.5 / >3.3 bar）与单胎离群仍要自己算一遍。
 //
 // 硬告警 → 异常；软告警 → 接近阈值（提示，不算异常）。
-func EvaluateLiveTpms(tpms TeslaTPMS) LiveTpmsResult {
+func EvaluateLiveTpms(th Thresholds, tpms TeslaTPMS) LiveTpmsResult {
 	// 阈值兜底：判据与既有的 tpms_* 完全一致（见 alerts.go）
-	base := EvaluateTpms(tpms.FL.Pressure, tpms.FR.Pressure, tpms.RL.Pressure, tpms.RR.Pressure)
+	base := EvaluateTpms(th, tpms.FL.Pressure, tpms.FR.Pressure, tpms.RL.Pressure, tpms.RR.Pressure)
 	thresholdHit := map[string]bool{}
 	for _, w := range base.Wheels {
 		thresholdHit[w] = true

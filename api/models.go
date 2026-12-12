@@ -305,13 +305,20 @@ type CarStatus struct {
 	TpmsAlertDetail string   `json:"tpms_alert_detail"` // 如 "左后 2.80 bar"
 	TpmsMinBar      float64  `json:"tpms_min_bar"`      // 正常范围下限（供 App 展示，避免两边各写一份）
 	TpmsMaxBar      float64  `json:"tpms_max_bar"`      // 正常范围上限
-	DataAgeHours    int      `json:"data_age_hours"`    // 数据距今多少小时
-	DataStale       bool     `json:"data_stale"`        // 数据是否已过期（超过 DataStaleHours）
+	// TpmsOutlierDelta 单胎离群差（比四轮中位数低这么多算漏气）。
+	// ⚠️ **v0.231.0（ADR #146）**：下面这几个阈值是**生效值**
+	// （默认值 ＋ 车主的配置）⇒ 不配置时与现行阈值完全一致。
+	TpmsOutlierDelta float64 `json:"tpms_outlier_delta"`
+	DataAgeHours     int     `json:"data_age_hours"` // 数据距今多少小时
+	DataStale        bool    `json:"data_stale"`     // 数据是否已过期（超过 DataStaleHours）
 	// ⚠️ v0.9.0：新增「注意」级阈值。
 	// 原来 App 自己按 6 小时 / 24 小时两档判断，而服务端 DataStaleHours=24
 	// 才是唯一事实源 —— 两边各写一份阈值，改一边就打架。
 	// 现在两档都在服务端算（DataWarnHours / DataStaleHours），App 只读结果。
 	DataWarn bool `json:"data_warn"` // 数据已超过「注意」阈值（未过期）
+	// DataWarnHours / DataStaleHours 两档阈值的**生效值**（App 展示口径用）。
+	DataWarnHours  int `json:"data_warn_hours"`
+	DataStaleHours int `json:"data_stale_hours"`
 
 	// ⚠️ **v0.162.0**：「低电量」的判定与阈值**只在服务端一份**（ADR #38 / #41）。
 	//
@@ -325,6 +332,8 @@ type CarStatus struct {
 	LowBatterySevere    bool `json:"low_battery_severe"`     // 电量严重偏低
 	// LowBatteryParked 低电量 ＋ **停着不动**（飞书那条提醒用；App 角标不用它）。
 	LowBatteryParked bool `json:"low_battery_parked"`
+	// LowBatteryParkedAgeHours 「停着不动」的数据年龄门槛（生效值，单位小时）。
+	LowBatteryParkedAgeHours int `json:"low_battery_parked_age_hours"`
 
 	// ⚠️ v0.9.0：Fleet API 后台轮询的健康状态。
 	//   FleetError  非空 = 轮询失败原因（空 = 正常）

@@ -319,7 +319,7 @@ func TestTelemetryRealPayloadsGolden(t *testing.T) {
 		}
 	}
 	// 真车当时四轮都正常 ⇒ 不该报异常（阈值 2.5–3.3 bar）。
-	eval := EvaluateLiveTpms(tp)
+	eval := EvaluateLiveTpms(defaultThresholds(), tp)
 	if eval.Alerting {
 		t.Errorf("真车载荷不该判成胎压异常：%v", eval.Wheels)
 	}

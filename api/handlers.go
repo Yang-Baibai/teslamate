@@ -315,26 +315,35 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		s.Telemetry = block
 	}
 
+	// ⚠️ **v0.231.0（ADR #146）**：**生效阈值**（默认值 ＋ 车主的配置）。
+	//   不配置时它就等于现行阈值 ⇒ 行为与现在完全一致。
+	th := effectiveThresholds(r.Context())
+
 	// 服务端统一算好告警判定，App 与推送脚本读同一份结果（见 alerts.go）
-	tpmsAlert := EvaluateTpms(s.TpmsFL, s.TpmsFR, s.TpmsRL, s.TpmsRR)
+	tpmsAlert := EvaluateTpms(th, s.TpmsFL, s.TpmsFR, s.TpmsRL, s.TpmsRR)
 	s.TpmsAlert = tpmsAlert.Alerting
 	s.TpmsAlertWheels = tpmsAlert.Wheels
 	if s.TpmsAlertWheels == nil {
 		s.TpmsAlertWheels = []string{}
 	}
 	s.TpmsAlertDetail = strings.Join(tpmsAlert.Values, "  ")
-	s.TpmsMinBar = TpmsMinBar
-	s.TpmsMaxBar = TpmsMaxBar
-	age := EvaluateDataAge(s.UpdatedAt)
+	s.TpmsMinBar = th.TpmsMinBar
+	s.TpmsMaxBar = th.TpmsMaxBar
+	s.TpmsOutlierDelta = th.TpmsOutlierDelta
+	s.DataWarnHours = th.DataWarnHours
+	s.DataStaleHours = th.DataStaleHours
+	age := EvaluateDataAge(th, s.UpdatedAt)
 	s.DataAgeHours = age.Hours
 	s.DataStale = age.Stale
 	s.DataWarn = age.Warn
 
 	// ⚠️ **v0.162.0**：「低电量」的判定**只在服务端算一次**（ADR #38 / #41）——
 	// App 的角标与飞书的提醒共用这一份结果（原来角标是客户端自己算的，飞书则完全没有）。
-	s.LowBatterySoc = LowBatterySoc
-	s.LowBatterySevereSoc = LowBatterySevereSoc
+	s.LowBatterySoc = th.LowBatterySoc
+	s.LowBatterySevereSoc = th.LowBatterySevereSoc
+	s.LowBatteryParkedAgeHours = th.LowBatteryParkedAgeHours
 	lb := EvaluateLowBattery(
+		th,
 		s.BatteryLevel,
 		s.ActiveCharge != nil,
 		s.ActiveDrive != nil,
@@ -662,7 +671,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	// 四轮一个都没读到 = 未知（null），不能报成「正常」。
 	if live.FL.Pressure != nil || live.FR.Pressure != nil ||
 		live.RL.Pressure != nil || live.RR.Pressure != nil {
-		liveEval := EvaluateLiveTpms(live)
+		liveEval := EvaluateLiveTpms(th, live)
 		alerting := liveEval.Alerting
 		s.TpmsLiveAlert = &alerting
 		s.TpmsLiveAlertWheels = liveEval.Wheels
