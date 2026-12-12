@@ -68,6 +68,21 @@ pwsh -File scripts/tesla-authorize.ps1
 ⚠️ `refresh_token` 是**一次性**的（有效期 3 个月，刷新即轮换）。
 服务端每次刷新都会把新 token 写回 `.env`（`api/tesla.go:persistRefreshToken`）。
 
+#### 回调地址 · 端口 · 车辆验证（2026-12-13 订正 · ADR #151）
+
+| 事项 | 口径 |
+|---|---|
+| **redirect_uri 的事实源** | **Tesla 开发者后台登记的那个值**（**逐字匹配**，多一个字符就 400）⇒ 本机登记值 = `http://localhost:8000/callback` ⇒ **脚本默认值就是它** |
+| **本地监听端口** | 默认**自动跟随** redirect_uri 的端口（`-Port` 默认 0 = 自动）⇒ 显式给了**不一致**的端口 ⇒ 脚本**直接报错退出**（错误信息里两个端口都写明）⇒ **绝不出现「回调打在一个没人监听的端口上」** |
+| **端口被占 / redirect_uri 指向非本机** | 走**贴码模式**：`-PrintOnly` 只打印授权 URL（不起监听、不占端口）⇒ 授权后把浏览器地址栏里的 `code` 贴回来（`-Code '<code>'`），PKCE verifier 复用上次那一组 |
+| **车辆验证** | 按**中国区实际响应结构**解包（`{"response":[…],"pagination":{…},"count":N}` 包裹对象；北美/欧洲区是裸数组）**之后再统计、再打印** ⇒ 字段缺失写「**未知**」，不打印空字段 |
+
+自测（**不读 `.env`、不发网络请求** ⇒ 不碰任何凭据）：
+
+```powershell
+pwsh -NoProfile -File scripts/tesla-authorize-selftest.ps1     # 28 条断言（回调计划 / 中国区解包 / 源码级钉住）
+```
+
 ### 2.3 车辆私钥 + TLS 证书（docker 卷）
 
 卷 `teslamate_command_keys` 里放三件套：
@@ -155,6 +170,9 @@ Invoke-RestMethod -Uri 'http://localhost:8090/api/v1/cars/1/commands' -Headers @
 | 注册报「域名必须有有效证书」 | 填了**根域** | 填完整主机名 |
 | 车控命令全部失败但不报错 | Tesla 侧注册的公钥与本地私钥**不是同一把** | `scripts/tesla-partner.ps1` 的 status 会直接指出来 |
 | `public_key` 读出来是 `$null` | 中国区响应包在 `{"response":{...}}` 里 | 脚本已处理（别直接读顶层字段） |
+| 授权页直接 **400「We don't recognize this redirect_uri」** | 授权 URL 里的 `redirect_uri` 与**后台登记值**不一致（曾用 8765，而后台登记的是 8000） | 用后台登记值（默认就是 `http://localhost:8000/callback`）；脚本默认已对齐（ADR #151） |
+| 授权完**一直没反应**（回调收不到） | 监听端口与 redirect_uri 的端口**不一致**（脚本听 A、Tesla 回调 B） | 脚本现在**直接报错退出**；去掉 `-Port` 让它自动跟随 redirect_uri 的端口 |
+| 验证时打印成 `id= name=''` | 中国区车辆列表是**包裹对象**（`{"response":[…]}`）⇒ 直接遍历顶层遍历到的是包装对象本身 | 脚本已按形状解包（`Get-TeslaVehicleList`）；字段缺失写「未知」（ADR #151） |
 
 ---
 
@@ -180,6 +198,8 @@ Invoke-RestMethod -Uri 'http://localhost:8090/api/v1/cars/1/commands' -Headers @
 | `api/tesla_downstream.go` | 下游端点（`vehicle_data` 原样转发 / `vehicles` / `vehicle_snapshot`） |
 | `api/tesla_command_test.go` | 动作目录与风险分级的单测 |
 | `scripts/tesla-authorize.ps1` | OAuth 一次性授权（换 refresh_token） |
+| `scripts/tesla-authorize-lib.ps1` | 授权脚本的**纯逻辑**：回调计划 ＋ 中国区车辆列表解包 ＋ 取字段（不读 `.env`、不发网络请求） |
+| `scripts/tesla-authorize-selftest.ps1` | 上面那份纯逻辑的**自测**（28 条断言，不碰凭据） |
 | `scripts/tesla-partner.ps1` | partner account 注册 / 查状态 / 公钥比对 |
 | `compose.yaml` | `command-proxy` 服务 + `command_keys` / `command_ca` 卷 |
 | `mcp/teslamate_mcp.py` | Hermes 的 stdio MCP 服务（9 个工具） |
