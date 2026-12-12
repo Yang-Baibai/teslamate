@@ -2540,7 +2540,11 @@ PYEOF
 if [ $? -eq 0 ]; then ok "MCP 与服务端的键名一致（且返回带窗口边界）"; else fail "MCP 与服务端的键名"; cat "$TMP"; fi
 rm -f "$TMP"
 
-# ── 闸门 23：车况页「今天 / 近 7 天」不许再并排 + 拆行必须宽度驱动 ──────
+# ── 闸门 23：车况页「今天开没开」一行 + 拆行必须宽度驱动（「近 7 天」不许回流）──
+# ⚠️ **v0.232.0（阶段②减法）**：车况页只留「今天开没开」⇒「近 7 天」**归记录页**
+#   （回顾型结论不许在两页各说一半，ADR #146）⇒ ③ 现在**反过来**钉：
+#   **不许**再调用 usageWeekLine(（不许它回流车况页），但**不许删**那个文案函数
+#   （它是「近 7 天」口径的唯一文案源，含宽度预算与 NBSP 规则）。
 #
 # ⚠️ **v0.112.0**
 #
@@ -2553,7 +2557,7 @@ rm -f "$TMP"
 # ⇒ 这道闸门钉**结构**（不是文案）：
 #   ① TodayWeekRow.kt 里**不许再出现 Row(** ⇒ 两段不许并排；
 #   ② 必须调用 usageLineNeedsSplit( ⇒ 拆行是**宽度驱动**的，不许写死；
-#   ③ 必须调用 usageTodayLine( / usageWeekLine( ⇒ 文案只有一个事实源；
+#   ③ 必须调用 usageTodayLine( ⇒ 文案只有一个事实源；且**不许**再出现 usageWeekLine( ⇒
 #   ④ 「数 + 单位」之间必须是不换行空格（NBSP）
 #      —— 普通空格 ⇒ 200% 字号下「4.4」和「公里」会被折行拆开；
 #   ⑤ 宽度预算 USAGE_ROW_CONTENT_DP 必须 = 328f
@@ -2597,10 +2601,15 @@ if 'usageLineNeedsSplit(' not in row:
     problems.append('TodayWeekRow.kt 没有调用 usageLineNeedsSplit( ⇒ '
                     '拆行被写死了 ⇒ 改字号 / 改文案就会漏判')
 
-# ③ 文案只有一个事实源
-for fn in ('usageTodayLine(', 'usageWeekLine('):
-    if fn not in row:
-        problems.append('TodayWeekRow.kt 没有调用 %s ⇒ 文案被抄到界面里了（会有两份说法）' % fn)
+# ③ 文案只有一个事实源（**v0.232.0：车况页只留「今天」那一段**）
+if 'usageTodayLine(' not in row:
+    problems.append('TodayWeekRow.kt 没有调用 usageTodayLine( ⇒ 文案被抄到界面里了（会有两份说法）')
+# ⚠️ **v0.232.0**：**不许**再调用 usageWeekLine( ⇒「近 7 天」是回顾型数据，归记录页
+#    （同一件事不许在两页各说一半，ADR #146）⇒ 它回流车况页就是回归。
+if 'usageWeekLine(' in row:
+    problems.append('TodayWeekRow.kt 又调用 usageWeekLine( ⇒「近 7 天」又回到车况页了 ⇒ 回顾型结论会在两页各说一半（ADR #146）')
+if '近 7 天' in row:
+    problems.append('TodayWeekRow.kt 的代码里又出现「近 7 天」⇒ 同上（回顾型归记录页）')
 
 # ④ 数与单位之间必须是不换行空格 —— **每一处**都要。
 #    ⚠️ **只查「文件里有没有出现过 NBSP」是不够的**：
@@ -2623,15 +2632,15 @@ elif abs(float(m.group(1)) - 328.0) > 0.01:
                     '⇒ 改小预算就把「放不下」藏起来了' % m.group(1))
 
 if problems:
-    print('「今天 / 近 7 天」这一行的结构被改坏了 %d 处 ——' % len(problems))
+    print('「今天开没开」这一行的结构被改坏了 %d 处 ——' % len(problems))
     for pr in problems:
         print('   ', pr)
     print('   ⇒ 两段各占一行；放不下就按宽度拆成完整短语；数与单位用不换行空格绑住')
     sys.exit(1)
 
-print('「今天 / 近 7 天」两段各占一行、宽度驱动拆行、数与单位绑在不换行空格上（预算 328dp）')
+print('「今天开没开」一行：宽度驱动拆行、数与单位绑在不换行空格上（预算 328dp）；「近 7 天」已归记录页')
 PYEOF
-if [ $? -eq 0 ]; then ok "「今天 / 近 7 天」不许并排 + 宽度驱动拆行"; else fail "「今天 / 近 7 天」的结构"; cat "$TMP"; fi
+if [ $? -eq 0 ]; then ok "「今天开没开」一行（近 7 天不许回流）"; else fail "「今天开没开」这一行的结构"; cat "$TMP"; fi
 rm -f "$TMP"
 
 # ── 闸门 24：「最近 30 天」卡那四格指标的**列数**不许写死（大字号要改单列）──

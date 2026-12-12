@@ -1011,28 +1011,51 @@ try {
         # 取不到 ⇒ **不推、也不记槽位** ⇒ 下一轮再试（没拿到就没告知）。
         Write-LogQuiet "⏳ 用车时段结论取不到（下一轮再试）"
       } else {
+        # ⚠️ **v0.231.0（实测修正）**：服务端的 caveat 有**两种**，含义完全不同：
+        #   ① 这一段**确实没有行程**（total_trips = 0）⇒ 「这段时间还没有行程记录」；
+        #   ② **开了车，但没有任何一趟 ≥ 20 公里**（total_trips > 0）⇒
+        #      「这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论」。
+        # 原来只判「caveat 非空」⇒ **两种都不推** ⇒ 第 ② 种会**永久静默**：
+        # 车明明开了（App 里能看到「上周 12 趟」），飞书却一周都不提 ⇒ 通道信息缺失。
+        # ⇒ 现在按**服务端给的趟数**区分：只有「确实没有行程」才不推（推了是噪音）；
+        #   「开了车但没有可比长途」⇒ **照推**（正文是服务端原文，明说为什么给不出结论）。
+        # ⚠️ 脚本只读服务端的**趟数**与**原文**，不自己判定语义、不改一个字（ADR #41）。
         $epCaveat = [string](Get-Prop $ep 'caveat' '')
-        if ($epCaveat) {
-          # 服务端**明说**「这段时间给不出结论」⇒ **不推**（推了是噪音），
+        $epTrips = 0
+        $epTripsRaw = Get-Prop $ep 'total_trips' $null
+        if ($null -ne $epTripsRaw) { $epTrips = [int]$epTripsRaw }
+        if ($epCaveat -and $epTrips -le 0) {
+          # 这一段**确实没有行程** ⇒ **不推**（推了是噪音），
           # 但**要记槽位** —— 否则每 5 分钟重试一次。
           Save-State @{ last_energy_period_slot = $epSlot.Slot }
-          Write-LogQuiet "ℹ️ 用车时段结论：服务端说这段时间给不出结论 ⇒ 不推送（已记槽位）"
+          Write-LogQuiet "ℹ️ 用车时段结论：这段时间确实没有行程 ⇒ 不推送（已记槽位）"
         } else {
           $epTitle = [string](Get-Prop $ep 'title' '')
           $epBody  = [string](Get-Prop $ep 'body' '')
           if ($epTitle -and $epBody) {
-            $epPushed = $false
-            if ($EnergyPeriodPushFail) {
-              # 测试钩子：模拟 Hermes 推送失败（自测用）。
-              Write-LogQuiet "⚠️ [测试钩子] 模拟用车时段结论推送失败"
-            } else {
-              $epPushed = Send-Hermes $epTitle $epBody
-            }
-            if ($epPushed) {
+            # ⚠️ **v0.231.0（实测修正）**：槽位去重之外再加一道**内容级去重**。
+            #   2026-12-11 实测踩到：改 WEEKDAY/HOUR ⇒ 槽位变了 ⇒ **同一周被推了两次同内容**。
+            #   指纹 = 窗口 key ＋ 摘要（**服务端原文**）⇒ 同一窗口的内容稳定 ⇒ 指纹稳定。
+            #   ⇒ 内容逐字相同 ⇒ 不重复推（但**记新槽位**，免得下一轮又来比）。
+            $epFp = ([string](Get-Prop $ep 'window_key' '')) + '|' + ([string](Get-Prop $ep 'summary' ''))
+            $lastEpFp = [string](Get-Prop $prev 'last_energy_period_fingerprint' '')
+            if ($epFp -eq $lastEpFp) {
               Save-State @{ last_energy_period_slot = $epSlot.Slot }
-              Write-LogQuiet "✅ 用车时段结论已推送（$($epSlot.Slot)，窗口 $EnergyPeriodWindow）"
+              Write-LogQuiet "ℹ️ 用车时段结论：内容与上次推送逐字相同 ⇒ 不重复推送（已记槽位）"
+            } else {
+              $epPushed = $false
+              if ($EnergyPeriodPushFail) {
+                # 测试钩子：模拟 Hermes 推送失败（自测用）。
+                Write-LogQuiet "⚠️ [测试钩子] 模拟用车时段结论推送失败"
+              } else {
+                $epPushed = Send-Hermes $epTitle $epBody
+              }
+              if ($epPushed) {
+                Save-State @{ last_energy_period_slot = $epSlot.Slot; last_energy_period_fingerprint = $epFp }
+                Write-LogQuiet "✅ 用车时段结论已推送（$($epSlot.Slot)，窗口 $EnergyPeriodWindow）"
+              }
+              # ⚠️ 推失败 ⇒ **不记槽位** ⇒ 下一轮重试（没送到 = 没告知）
             }
-            # ⚠️ 推失败 ⇒ **不记槽位** ⇒ 下一轮重试（没送到 = 没告知）
           } else {
             Write-LogQuiet "⚠️ 用车时段结论缺标题或正文（服务端返回不完整）⇒ 不推送"
           }

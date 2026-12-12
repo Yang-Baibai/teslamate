@@ -298,10 +298,12 @@ function Set-BriefSlot([string]$slot) {
 #
 # ⚠️ $hasConclusion = $false ⇒ 服务端给了 caveat（明说给不出结论）
 #    ⇒ 脚本**不该推**（推了是噪音）⇒ 那一支要**记槽位**。
-function Set-EnergyPeriod([bool]$hasConclusion) {
+function Set-EnergyPeriod([bool]$hasConclusion, [int]$variant = 0) {
+  # ⚠️ **v0.231.0**：$variant ≠ 0 ⇒ **换一份内容**（用来验「内容变了才推」）。
+  $sum = if ($variant -eq 0) { '上周 23 趟 312 公里 · 58 度电' } else { "上周 23 趟 312 公里 · 58 度电（第 $variant 版）" }
   $body = if ($hasConclusion) {
     "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
-    "上周 23 趟 312 公里 · 58 度电" + [char]10 +
+    "$sum" + [char]10 +
     "结论覆盖 4 趟（≥ 20 公里）" + [char]10 +
     "这段时间比同档基线低 3%"
   } else {
@@ -318,8 +320,34 @@ function Set-EnergyPeriod([bool]$hasConclusion) {
     title            = '⚡ 测试车 · 上周用车能耗'
     body             = $body
     caveat           = if ($hasConclusion) { '' } else { '这段时间还没有行程记录' }
-    summary          = '上周 23 趟 312 公里 · 58 度电'
+    summary          = $sum
     verdict          = if ($hasConclusion) { '这段时间比同档基线低 3%' } else { '' }
+    # ⚠️ **v0.231.0**：服务端**总是**给趟数 ⇒ 脚本靠它区分 caveat 的两种（有没有行程）。
+    total_trips      = if ($hasConclusion) { 23 } else { 0 }
+  }
+  ($ep | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $EnergyPeriodFile -Encoding utf8
+}
+
+# ⚠️ **v0.231.0**：第三档 —— **开了车，但没有任何一趟 ≥ 20 公里**
+#   （服务端 caveat = 「没有可比行程」，但 total_trips > 0）
+#   ⇒ 这种**必须推**（车确实开了 ⇒ 静默反而是信息缺失）。
+function Set-EnergyPeriodShortTripsOnly {
+  $body = "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
+    "上周 12 趟 45 公里 · 3 度电" + [char]10 +
+    "这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论"
+  $ep = @{
+    car_id           = 1
+    window_key       = 'last_week'
+    window_label     = '上周'
+    window_start     = '2026-11-29T16:00:00Z'
+    window_end       = '2026-12-06T16:00:00Z'
+    server_timezone  = 'Asia/Shanghai'
+    title            = '⚡ 测试车 · 上周用车能耗'
+    body             = $body
+    caveat           = '这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论'
+    summary          = '上周 12 趟 45 公里 · 3 度电'
+    verdict          = ''
+    total_trips      = 12
   }
   ($ep | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $EnergyPeriodFile -Encoding utf8
 }
@@ -1033,27 +1061,49 @@ Write-Host "── 场景：同一槽位再跑一轮 ⇒ 不重复推"
 Invoke-Watch | Out-Null
 Assert-Eq 1 (Count-Push @(Get-Pushes) '用车能耗') "同一槽位再跑 ⇒ 不会重复推（告警风暴同款）"
 
-Write-Host "── 场景：换了槽位 ⇒ 又推 1 条"
+Write-Host "── 场景：换了槽位 **且内容也变了** ⇒ 又推 1 条"
+# ⚠️ **v0.231.0 就地订正**：原断言是「槽位变了 ⇒ 又推 1 条」；
+#   现在多了一道**内容级去重** ⇒ 槽位变了但**内容逐字相同** ⇒ 不该重复推（2026-12-11 实测踩到过同内容两条）。
+#   ⇒ 断言改成「槽位变了 **且内容也变了** ⇒ 又推 1 条」（原意图保留：换周要能推）。
+Set-EnergyPeriod $true 1
 Set-EnergyPeriodSlot '2000-01-01'
 Invoke-Watch | Out-Null
-Assert-Eq 2 (Count-Push @(Get-Pushes) '用车能耗') "槽位变了 ⇒ 又推了 1 条"
+Assert-Eq 2 (Count-Push @(Get-Pushes) '用车能耗') "槽位变了**且内容也变了** ⇒ 又推了 1 条"
 
 Write-Host "── 场景：推送失败 ⇒ 不记槽位 ⇒ 下一轮重试"
-Set-EnergyPeriod $true
+# ⚠️ **v0.231.0 就地订正**：这里要**换内容**（variant=2）⇒ 否则会被内容级去重先拦掉，
+#   根本走不到「推送失败」那条路（原断言就测不到它了）。
+Set-EnergyPeriod $true 2
 Set-EnergyPeriodSlot '2000-01-01'
 Reset-Log
 Invoke-Watch -EnergyFail | Out-Null
 $s = Read-StateJson
 Assert-Eq '2000-01-01' (Get-JsonProp $s 'last_energy_period_slot') "推送失败 ⇒ 槽位没被更新（下一轮会重试）"
 
-Write-Host "── 场景：没有结论 ⇒ 不推，但记槽位（不许推成「0 趟 0 公里」）"
+Write-Host "── 场景：确实没有行程 ⇒ 不推，但记槽位（不许推成「0 趟 0 公里」）"
 Set-EnergyPeriod $false
 Set-EnergyPeriodSlot '2000-01-01'
 Reset-Log
 Invoke-Watch | Out-Null
-Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "服务端说给不出结论 ⇒ 不推（推了是噪音）"
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "确实没有行程 ⇒ 不推（推了是噪音）"
 $s = Read-StateJson
-Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "没有结论也**记了槽位**（否则每 5 分钟重试一次）"
+Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "没有行程也**记了槽位**（否则每 5 分钟重试一次）"
+
+Write-Host "── 场景：开了车但没有可比长途 ⇒ 照推（车开了却静默 = 信息缺失）"
+Set-EnergyPeriodShortTripsOnly
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '用车能耗') "开了车（12 趟）却给不出能耗对比 ⇒ **照推**（别让车主以为车没开）"
+Assert-True ((Get-Content -LiteralPath $LogFile -Raw -Encoding utf8) -match '上周 12 趟 45 公里') "正文里有服务端给的摘要（让人知道开了多少趟）"
+
+Write-Host "── 场景：内容逐字相同 ⇒ 不重复推（槽位变了也不推）"
+Set-EnergyPeriodShortTripsOnly
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "内容与上次推送逐字相同 ⇒ 不重复推（2026-12-11 实测踩到过同内容两条）"
 $env:WATCH_ENERGY_PERIOD_ENABLED = '0'
 
 # ═════════════════════════════════════════════════════════════════
