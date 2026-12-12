@@ -130,7 +130,7 @@ func queryLatestPosition(ctx context.Context, carID int) (*NearbyPosition, error
 		}
 		return nil, err
 	}
-	age := EvaluateDataAge(at)
+	age := EvaluateDataAge(effectiveThresholds(ctx), at)
 	return &NearbyPosition{
 		Known:    true,
 		Lat:      lat,

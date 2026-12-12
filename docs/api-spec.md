@@ -35,6 +35,9 @@
 | POST | /api/v1/cars/{id}/commands/{action}?dry_run=1 | 只校验参数、不下发 |
 | POST | /api/v1/cars/{id}/commands/{action} | 下发一条车控命令（body: `{"params":{…}}`） |
 | GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明） |
+| GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
+| PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
+| DELETE | /api/v1/thresholds/{key} | 把一个阈值**恢复默认** |
 | GET | /api/v1/feedback?limit=&status= | **用户反馈**列表（新的在前；`status` 只认 `new` / `handled`） |
 | POST | /api/v1/feedback | 提交一条用户反馈（body: `{"message":"…","screen":"…","app_version":"…","car_id":1,"car_name":"…"}`） |
 | POST | /api/v1/feedback/{id}/status | 改反馈状态 / 写评估结论（body: `{"status":"doing"}` / `{"status":"skip","note":"理由"}` / `{"status":"done"}` / `{"status":"new"}`） |
@@ -114,6 +117,33 @@
 > 这样不会出现「App 说胎压正常但飞书推了告警」这种两边算法漂移的情况。
 > 详见 data-dictionary.md §3。
 
+### ⚠️ v0.234.0：`/api/v1/thresholds`（告警阈值 · **可配置**）
+
+> **判定仍然只在服务端一处**（ADR #38）：这里给的是**阈值**，**结论**由服务端算（`/status` 里的 `tpms_alert` / `data_stale` / `low_battery` …）。
+> ⚠️ **默认值 = 现行阈值** ⇒ 不配置时线上行为与现在**完全一致**；
+> ⚠️ 生效值**每次判定现读** ⇒ 改完**立刻生效**，**不用重启容器**。
+
+| 端点 | 方法 | body | 说明 |
+|---|---|---|---|
+| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息）/ `updated_at` / `rejected`（被拒绝的覆盖） |
+| `/api/v1/thresholds/{key}` | PUT | `{"value": 2.8}` | 写一个阈值；**400** 时带中文原因（越界 / 非整数 / 组合不成立） |
+| `/api/v1/thresholds/{key}` | DELETE | — | 恢复默认（删掉那一行覆盖） |
+
+八个键与其默认值（**默认值的事实源 = `api/alerts.go` 的常量**）：
+
+| 键 | 默认值 | 含义 |
+|---|---|---|
+| `tpms_min_bar` | 2.5 bar | 胎压正常下限（低于它算偏低） |
+| `tpms_max_bar` | 3.3 bar | 胎压正常上限 |
+| `tpms_outlier_delta` | 0.2 bar | 单胎比四轮中位数低这么多算漏气 |
+| `data_warn_hours` | 6 小时 | 数据多久没更新该提醒 |
+| `data_stale_hours` | 24 小时 | 数据多久没更新算过期 |
+| `low_battery_soc` | 20 % | 低电量阈值 |
+| `low_battery_severe_soc` | 10 % | 严重偏低阈值 |
+| `low_battery_parked_age_hours` | 2 小时 | 数据这么久没更新算「停着不动」 |
+
+> ⚠️ **跨字段规则**（组合不成立 ⇒ 400）：胎压下限 < 上限、注意 < 过期、严重偏低 < 低电量。
+> ⚠️ 读表失败（表不存在 / DB 异常）⇒ **回落默认值**并记日志 ⇒ 阈值功能不可用**不连累**告警判定。
 ### /drives 列表项
 `id` `start_date` `end_date` `duration_min` `distance_km` `start_place`/`end_place`（geofence 优先） `start_soc`/`end_soc` `energy_kwh` `wh_per_km` `speed_max` `outside_temp_avg` `odometer_start/end`
 

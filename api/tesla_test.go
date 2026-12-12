@@ -258,7 +258,7 @@ func TestEvaluateLiveTpms(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 
 	// 1) Tesla 服务端的硬告警位 → 异常（哪怕读数还在正常范围内）
-	res := EvaluateLiveTpms(TeslaTPMS{RL: TeslaTPMSWheel{Pressure: f(2.9), Hard: true}})
+	res := EvaluateLiveTpms(defaultThresholds(), TeslaTPMS{RL: TeslaTPMSWheel{Pressure: f(2.9), Hard: true}})
 	if !res.Alerting || len(res.Wheels) != 1 || res.Wheels[0] != "左后" {
 		t.Fatalf("硬告警应判为异常，实际 %+v", res)
 	}
@@ -267,7 +267,7 @@ func TestEvaluateLiveTpms(t *testing.T) {
 	}
 
 	// 2) 软告警位 → 接近阈值（提示，不算异常）
-	res = EvaluateLiveTpms(TeslaTPMS{FL: TeslaTPMSWheel{Pressure: f(2.6), Soft: true}})
+	res = EvaluateLiveTpms(defaultThresholds(), TeslaTPMS{FL: TeslaTPMSWheel{Pressure: f(2.6), Soft: true}})
 	if res.Alerting {
 		t.Fatalf("软告警不该算异常，实际 %+v", res)
 	}
@@ -276,13 +276,13 @@ func TestEvaluateLiveTpms(t *testing.T) {
 	}
 
 	// 3) Tesla 不告警时不会告诉你「快到了」，越界仍要靠阈值兜底
-	res = EvaluateLiveTpms(TeslaTPMS{FL: TeslaTPMSWheel{Pressure: f(2.4)}})
+	res = EvaluateLiveTpms(defaultThresholds(), TeslaTPMS{FL: TeslaTPMSWheel{Pressure: f(2.4)}})
 	if !res.Alerting || len(res.Wheels) != 1 || res.Wheels[0] != "左前" {
 		t.Fatalf("越界应判为异常，实际 %+v", res)
 	}
 
 	// 4) 一切正常 → 不异常
-	res = EvaluateLiveTpms(TeslaTPMS{
+	res = EvaluateLiveTpms(defaultThresholds(), TeslaTPMS{
 		FL: TeslaTPMSWheel{Pressure: f(2.95)},
 		FR: TeslaTPMSWheel{Pressure: f(2.9)},
 		RL: TeslaTPMSWheel{Pressure: f(2.95)},
@@ -293,7 +293,7 @@ func TestEvaluateLiveTpms(t *testing.T) {
 	}
 
 	// 5) 什么都没读到 → 不告警（由上层判成「未知」）
-	res = EvaluateLiveTpms(TeslaTPMS{})
+	res = EvaluateLiveTpms(defaultThresholds(), TeslaTPMS{})
 	if res.Alerting {
 		t.Fatalf("没数据时不该告警，实际 %+v", res)
 	}

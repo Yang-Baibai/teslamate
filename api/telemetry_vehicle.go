@@ -484,7 +484,7 @@ func telemetryVehicle(ctx context.Context, vin string) (*telemetryVehicleSnapsho
 
 	// ── 胎压 ──────────────────────────────────────────────
 	if tp, ok := telemetryTPMSFromFields(idx); ok {
-		eval := EvaluateLiveTpms(tp)
+		eval := EvaluateLiveTpms(effectiveThresholds(ctx), tp)
 		alerting := eval.Alerting
 		view := &telemetryTPMSView{
 			FL: tp.FL.Pressure, FR: tp.FR.Pressure, RL: tp.RL.Pressure, RR: tp.RR.Pressure,

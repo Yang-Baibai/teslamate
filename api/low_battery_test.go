@@ -38,23 +38,24 @@ func TestLowBatteryThresholdsArePinned(t *testing.T) {
 // TestEvaluateLowBatteryBoundaries 边界必须**钉具体数值**。
 func TestEvaluateLowBatteryBoundaries(t *testing.T) {
 	i := func(v int) *int { return &v }
+	th := defaultThresholds()
 
 	// 恰好等于阈值 ⇒ **不算低**（阈值是「低于」而不是「不高于」）。
-	if got := EvaluateLowBattery(i(20), false, false, 0); got.Low || got.Severe {
+	if got := EvaluateLowBattery(th, i(20), false, false, 0); got.Low || got.Severe {
 		t.Fatalf("20%% 恰好等于阈值 ⇒ 不该报低电量：%+v", got)
 	}
-	if got := EvaluateLowBattery(i(10), false, false, 0); !got.Low || got.Severe {
+	if got := EvaluateLowBattery(th, i(10), false, false, 0); !got.Low || got.Severe {
 		t.Fatalf("10%% ⇒ 低电量但不是严重偏低：%+v", got)
 	}
 	// 低一格 ⇒ 报。
-	if got := EvaluateLowBattery(i(19), false, false, 0); !got.Low || got.Severe {
+	if got := EvaluateLowBattery(th, i(19), false, false, 0); !got.Low || got.Severe {
 		t.Fatalf("19%% ⇒ 必须是低电量：%+v", got)
 	}
-	if got := EvaluateLowBattery(i(9), false, false, 0); !got.Low || !got.Severe {
+	if got := EvaluateLowBattery(th, i(9), false, false, 0); !got.Low || !got.Severe {
 		t.Fatalf("9%% ⇒ 必须是严重偏低：%+v", got)
 	}
 	// 读不到电量 ⇒ 一律不报（宁可说不知道，不可编）。
-	if got := EvaluateLowBattery(nil, false, false, 0); got.Low || got.Severe || got.Parked {
+	if got := EvaluateLowBattery(th, nil, false, false, 0); got.Low || got.Severe || got.Parked {
 		t.Fatalf("没读到电量 ⇒ 不许报低电量：%+v", got)
 	}
 }
@@ -63,8 +64,9 @@ func TestEvaluateLowBatteryBoundaries(t *testing.T) {
 //
 // ⚠️ 为什么：充电时显示「低电量」是噪音（车正在补电，这是好事）。
 func TestEvaluateLowBatteryCharging(t *testing.T) {
+	th := defaultThresholds()
 	soc := 5
-	if got := EvaluateLowBattery(&soc, true, false, 10); got.Low || got.Severe || got.Parked {
+	if got := EvaluateLowBattery(th, &soc, true, false, 10); got.Low || got.Severe || got.Parked {
 		t.Fatalf("充电中不该报低电量：%+v", got)
 	}
 }
@@ -75,19 +77,20 @@ func TestEvaluateLowBatteryCharging(t *testing.T) {
 //   - 车在跑 ⇒ 不报（开着呢，不是「停着不动」）；
 //   - 数据才 1 小时没更新 ⇒ 不报（可能只是刚停下）。
 func TestEvaluateLowBatteryParked(t *testing.T) {
+	th := defaultThresholds()
 	soc := 12
-	if got := EvaluateLowBattery(&soc, false, false, 2); !got.Parked {
+	if got := EvaluateLowBattery(th, &soc, false, false, 2); !got.Parked {
 		t.Fatalf("低电量 ＋ 停着 ＋ 数据 2 小时没更新 ⇒ 必须报：%+v", got)
 	}
-	if got := EvaluateLowBattery(&soc, false, false, 1); got.Parked {
+	if got := EvaluateLowBattery(th, &soc, false, false, 1); got.Parked {
 		t.Fatalf("数据才 1 小时没更新 ⇒ 不该报：%+v", got)
 	}
-	if got := EvaluateLowBattery(&soc, false, true, 10); got.Parked {
+	if got := EvaluateLowBattery(th, &soc, false, true, 10); got.Parked {
 		t.Fatalf("车正在跑 ⇒ 不该报「停着不动」：%+v", got)
 	}
 	// 电量正常 ⇒ 停着也不报（这一条是「停着」与「低电量」必须同时成立）。
 	ok := 80
-	if got := EvaluateLowBattery(&ok, false, false, 10); got.Parked {
+	if got := EvaluateLowBattery(th, &ok, false, false, 10); got.Parked {
 		t.Fatalf("电量正常时不该报：%+v", got)
 	}
 }
