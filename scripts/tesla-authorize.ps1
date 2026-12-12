@@ -13,51 +13,79 @@
       2. 用 code 换 access_token + refresh_token
       3. 把 refresh_token 写回 .env 的 TESLA_REFRESH_TOKEN=（原子写）
 
-    用法 A（redirect_uri 已在 Tesla 后台注册为本机 localhost，推荐）：
+    ⚠️ **回调地址的事实源 = Tesla 开发者后台登记的那个值**（**逐字匹配**）：
+       本机登记值是 http://localhost:8000/callback ⇒ 脚本的**默认值**就是它。
+       ⇒ v0.230.0 之前的默认值是 http://localhost:8765/callback ⇒ 与后台登记值不一致
+       ⇒ 授权页当场 400「We don't recognize this redirect_uri」（2026-12-12 重新授权时踩到）。
+
+    ⚠️ **「发给 Tesla 的 redirect_uri」与「本机监听端口」是两件事，但必须一致**：
+       · 监听端口默认**自动跟随** redirect_uri 的端口；
+       · 显式给了 -Port 且与 redirect_uri 的端口不一致 ⇒ **直接报错退出**
+         （绝不出现「回调打在一个没人监听的端口上」这种静默失败）。
+
+    用法 A（默认：后台登记的就是本机 localhost，推荐）：
         pwsh -File scripts/tesla-authorize.ps1
         脚本会打印一个 URL，在浏览器里打开、同意授权，脚本自动收尾。
+        ⇒ 若本地端口被占（或后台登记的不是本机），改用用法 B。
 
-    用法 B（后台注册的回调地址不是本机、或那个端口被别人占着）：
-        先跑一次不带 -Code 的脚本，拿到它打印的 URL 并在浏览器完成授权；
-        浏览器会跳到一个打不开的地址，把那条**完整 URL**（或只取 ?code= 的值）贴回来，
-        再跑：
+    用法 B（贴码模式：端口被占 / redirect_uri 指向非本机 / 后台登记的不是本机）：
+        pwsh -File scripts/tesla-authorize.ps1 -PrintOnly
+        只打印授权 URL 就退出（**不起监听、不占端口**）；
+        授权后浏览器会跳到那个打不开的地址（正常），
+        把那条**完整 URL**（或只取 ?code= 的值）贴回来，再跑：
             pwsh -File scripts/tesla-authorize.ps1 -Code '<code>'
         脚本会复用上一次的 PKCE verifier（存在 %TEMP%/tesla-pkce.json），
         所以 PKCE 校验能通过。
 
-    用法 B 也适用于「后台只注册了别的 redirect_uri」的情况 ——
-    用法 A 打印的 URL 里的 redirect_uri 要与后台注册的一致，
-    否则 Tesla 会直接报错、根本不会回调到本机。
-
 .PARAMETER RedirectUri
-    必须是 Tesla 开发者后台为该 client 注册的回调地址（精确匹配）。
+    必须是 Tesla 开发者后台为该 client 注册的回调地址（**精确匹配**）。
+    默认值 = 本机登记值 http://localhost:8000/callback。
 
 .PARAMETER Port
-    本地监听端口（用法 A）。
+    本地监听端口。**默认 0 = 自动跟随 -RedirectUri 的端口**。
+    显式给了一个与 -RedirectUri 端口不一致的值 ⇒ 脚本**直接报错退出**。
 
 .PARAMETER Region
     cn（默认，中国区）| na | eu
 
+.PARAMETER EnvFile
+    读凭据的 .env 路径（默认 = 仓库根目录的 .env）。多工作树 / 自测时用得到。
+
+.PARAMETER PrintOnly
+    只打印授权 URL 就退出，不起监听（贴码模式用）。
+
 .NOTES
     凭据只从 .env 读，**不会**写进任何被 git 跟踪的文件。
     refresh_token 是一次性、有效期 3 个月，服务端每次刷新会轮换并写回 .env。
+    ⚠️ 车辆验证按**中国区实际响应结构**解包（{"response":[...]} 包裹对象），
+       字段缺失时写「未知」而不是打印空值。
 #>
 [CmdletBinding()]
 param(
-    [string]$RedirectUri = 'http://localhost:8765/callback',
-    [int]$Port = 8765,
+    # ⚠️ 默认值 = **Tesla 后台登记的那个回调地址**（逐字匹配，多一个字符就 400）。
+    #    本机登记值：http://localhost:8000/callback（2026-12-12 重新授权时核对过）。
+    [string]$RedirectUri = 'http://localhost:8000/callback',
+    # 本地监听端口。0 = **自动跟随** -RedirectUri 的端口。
+    # 显式给了一个不一致的端口 ⇒ 脚本**直接报错退出**（不许静默地等一个没人听的端口）。
+    [int]$Port = 0,
     [string]$Region = 'cn',
     [string]$Code = '',
     [int]$TimeoutSeconds = 1800,
     # 只打印授权 URL 不等待回调（配合 -Code 贴码模式用）。
-    # 适用场景：后台注册的 redirect_uri 指向一个本机没有监听器的端口 ——
+    # 适用场景：端口被占 / redirect_uri 指向非本机 / 后台登记的不是本机 ——
     # 授权后浏览器会跳到那个打不开的地址，把地址栏里的 code 贴回来即可。
-    [switch]$PrintOnly
+    [switch]$PrintOnly,
+    # 读凭据的 .env 路径（默认 = 仓库根目录的 .env）。
+    # 多工作树 / 自测时用得到；**不会**写进任何被 git 跟踪的文件。
+    [string]$EnvFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$envFile = Join-Path $root '.env'
+# 纯逻辑（回调计划 / 中国区车辆列表解包）拆在 lib 里 ⇒ 自测脚本调的是**同一份**实现。
+. (Join-Path $PSScriptRoot 'tesla-authorize-lib.ps1')
+# .env 路径可指定（多工作树 / 自测时用得到）。
+$envFile = if ($EnvFile) { $EnvFile } else { Join-Path $root '.env' }
 
 $authBase = switch ($Region) {
     'cn' { 'https://auth.tesla.cn' }
@@ -70,6 +98,26 @@ $fleetBase = switch ($Region) {
     'na' { 'https://fleet-api.prd.na.vn.cloud.tesla.com' }
     'eu' { 'https://fleet-api.prd.eu.vn.cloud.tesla.com' }
     default { throw "未知 region: $Region" }
+}
+
+# ── 回调计划：redirect_uri（后台登记值）＋ 本机监听端口 ────────
+# ⚠️ 两者是**两件事**，但必须一致：
+#    · redirect_uri = 后台登记值（逐字匹配）⇒ 决定 Tesla 回调到哪个地址；
+#    · 监听端口   = 本机接回调的端口 ⇒ 默认**自动跟随** redirect_uri；
+#    · 显式给了 -Port 且不一致 ⇒ Resolve-TeslaCallbackPlan **直接抛错**（不许静默失败）。
+$plan = Resolve-TeslaCallbackPlan -RedirectUri $RedirectUri -Port $Port -PortExplicit ($PSBoundParameters.ContainsKey('Port'))
+
+# 「要不要起本地监听」：贴码模式（-Code / -PrintOnly）不起 ⇒ 不占任何端口。
+$willListen = (-not $Code) -and (-not $PrintOnly)
+if ($willListen) {
+    if (-not $plan.IsLocal) {
+        throw "redirect_uri 指向的是**非本机**主机（$($plan.Host)）⇒ 本机监听收不到它的回调。`n请改用贴码模式：pwsh -File scripts/tesla-authorize.ps1 -PrintOnly"
+    }
+    if ($plan.Scheme -eq 'https') {
+        throw "redirect_uri 是 https（$($plan.RedirectUri)）⇒ 本脚本不起 https 监听（那需要本机证书）⇒ 请改用贴码模式：pwsh -File scripts/tesla-authorize.ps1 -PrintOnly"
+    }
+} elseif (-not $plan.IsLocal) {
+    Write-Host "⚠ redirect_uri 指向非本机主机（$($plan.Host)）⇒ 贴码模式不监听，授权后把浏览器地址栏里的 code 贴回来即可。" -ForegroundColor Yellow
 }
 
 # ── 读凭据 ──────────────────────────────────────────────
@@ -135,6 +183,8 @@ if (-not $Code) {
     Write-Host ''
 
     if ($PrintOnly) {
+        Write-Host "  · redirect_uri（发给 Tesla，必须与后台登记值逐字一致）：$($plan.RedirectUri)" -ForegroundColor DarkGray
+        Write-Host "  · 本机监听端口：$($plan.ListenPort)（$($plan.ListenSource)）" -ForegroundColor DarkGray
         Write-Host '（-PrintOnly：打印完就退出，不起监听）' -ForegroundColor DarkGray
         Write-Host '授权后浏览器会跳到 redirect_uri 指向的地址 —— 那个页面打不开是正常的。' -ForegroundColor DarkGray
         Write-Host '把地址栏里的整条 URL（或只取 ?code= 后面那段）贴回来即可：' -ForegroundColor DarkGray
@@ -145,9 +195,13 @@ if (-not $Code) {
 
     # ── 监听回调 ──────────────────────────────────────────
     $listener = New-Object System.Net.HttpListener
-    $listener.Prefixes.Add("http://localhost:$Port/")
-    $listener.Start()
-    Write-Host " 正在等待回调（http://localhost:$Port/callback）… 授权后自动继续。" -ForegroundColor DarkGray
+    $listener.Prefixes.Add("http://localhost:$($plan.ListenPort)/")
+    try {
+        $listener.Start()
+    } catch {
+        throw "起监听失败（http://localhost:$($plan.ListenPort)/）：$($_.Exception.Message)`n⇒ 常见原因：端口被别的服务占着（或本机没有该端口的 URL 保留权限）。`n⇒ 改用贴码模式即可（不占任何端口）：pwsh -File scripts/tesla-authorize.ps1 -PrintOnly"
+    }
+    Write-Host " 正在等待回调（$($plan.RedirectUri)）… 授权后自动继续。" -ForegroundColor DarkGray
     Write-Host '══════════════════════════════════════════════════════════' -ForegroundColor Cyan
     Write-Host ''
 
@@ -223,18 +277,41 @@ Write-Host "✓ refresh_token 已写入 .env（原子替换）" -ForegroundColor
 Write-Host ''
 Write-Host '── 验证 Fleet API ──' -ForegroundColor Cyan
 $vehResp = & curl.exe -s -H "Authorization: Bearer $($tok.access_token)" "$fleetBase/api/1/vehicles" 2>&1
-try { $veh = ($vehResp -join "`n") | ConvertFrom-Json } catch { $veh = $null }
-if ($veh -and $veh.Count -gt 0) {
-    foreach ($v in $veh) { Write-Host "  车辆: id=$($v.id) name='$($v.display_name)'" -ForegroundColor DarkGray }
-    $vid = $veh[0].id
-    $vdResp = & curl.exe -s -H "Authorization: Bearer $($tok.access_token)" "$fleetBase/api/1/vehicles/$vid/vehicle_data?endpoints=lock_state" 2>&1
-    try {
-        $vd = ($vdResp -join "`n") | ConvertFrom-Json
-        Write-Host "  lock_state = $($vd.data.lock_state)" -ForegroundColor Green
-    } catch { Write-Host "  vehicle_data 响应: $(($vdResp -join "`n").Substring(0,[Math]::Min(200,($vdResp -join "`n").Length)))" }
+$vehRaw = ($vehResp -join "`n")
+$veh = Get-TeslaVehicleList -JsonText $vehRaw
+# ⚠️ 中国区把车辆列表包在 {"response":[...],"pagination":{...},"count":N} 里
+#    （北美 / 欧洲区直接是数组）⇒ 旧写法直接遍历顶层 ⇒ 遍历到的是**包装对象本身**
+#    ⇒ 打印成 "id= name=''" 的空字段 ⇒ 极易被误判成「车没授权」（2026-12-12 踩到）。
+#    ⇒ 必须先按形状解包，再统计、再打印。
+if ($veh.List.Count -gt 0) {
+    $cntTxt = if ($null -ne $veh.Count) { "（API 报告 count=$($veh.Count)）" } else { '' }
+    Write-Host "  共 $($veh.List.Count) 辆$cntTxt" -ForegroundColor Green
+    foreach ($v in $veh.List) {
+        $vid = Get-TeslaField -Obj $v -Name 'id'
+        $nm  = Get-TeslaField -Obj $v -Name 'display_name'
+        Write-Host "  车辆: id=$vid name='$nm'" -ForegroundColor DarkGray
+    }
+    $vid0 = Get-TeslaField -Obj $veh.List[0] -Name 'id'
+    if ($vid0 -ne '未知') {
+        $vdResp = & curl.exe -s -H "Authorization: Bearer $($tok.access_token)" "$fleetBase/api/1/vehicles/$vid0/vehicle_data?endpoints=lock_state" 2>&1
+        $vdRaw = ($vdResp -join "`n")
+        try {
+            $vd = $vdRaw | ConvertFrom-Json
+            # 中国区 vehicle_data 同样包在 {"response":{...}} 里
+            if ($vd -and ($vd.PSObject.Properties.Name -contains 'response') -and $vd.response) { $vd = $vd.response }
+            $lock = '未知'
+            if ($vd -and ($vd.PSObject.Properties.Name -contains 'data') -and $vd.data) {
+                $lock = Get-TeslaField -Obj $vd.data -Name 'lock_state'
+            }
+            if ($lock -ne '未知') { Write-Host "  lock_state = $lock" -ForegroundColor Green }
+            else { Write-Host '  lock_state = 未知（响应里没有这个字段）' -ForegroundColor Yellow }
+        } catch {
+            Write-Host "  vehicle_data 响应无法解析：$($vdRaw.Substring(0,[Math]::Min(200,$vdRaw.Length)))" -ForegroundColor DarkGray
+        }
+    }
 } else {
-    Write-Host "  ⚠ 车辆列表为空或解析失败。可能是该 client 还没被授权车辆。" -ForegroundColor Yellow
-    Write-Host "  $(($vehResp -join "`n").Substring(0,[Math]::Min(300,($vehResp -join "`n").Length)))" -ForegroundColor DarkGray
+    Write-Host "  ⚠ 没读到车辆列表（响应形状：$($veh.Shape)）。可能是该 client 还没被授权车辆。" -ForegroundColor Yellow
+    Write-Host "  响应前 300 字：$($vehRaw.Substring(0,[Math]::Min(300,$vehRaw.Length)))" -ForegroundColor DarkGray
 }
 Write-Host ''
 Write-Host '接下来：docker compose up -d api --build 让服务端加载新凭据。' -ForegroundColor Cyan
