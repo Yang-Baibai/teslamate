@@ -306,7 +306,7 @@ type CarStatus struct {
 	TpmsMinBar      float64  `json:"tpms_min_bar"`      // 正常范围下限（供 App 展示，避免两边各写一份）
 	TpmsMaxBar      float64  `json:"tpms_max_bar"`      // 正常范围上限
 	// TpmsOutlierDelta 单胎离群差（比四轮中位数低这么多算漏气）。
-	// ⚠️ **v0.231.0（ADR #146）**：下面这几个阈值是**生效值**
+	// ⚠️ **v0.234.0（ADR #150）**：下面这几个阈值是**生效值**
 	// （默认值 ＋ 车主的配置）⇒ 不配置时与现行阈值完全一致。
 	TpmsOutlierDelta float64 `json:"tpms_outlier_delta"`
 	DataAgeHours     int     `json:"data_age_hours"` // 数据距今多少小时

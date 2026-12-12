@@ -88,7 +88,7 @@ func main() {
 	// ⚠️ **v0.123.0**：保养 / 轮胎基准表（基准与判定都在服务端 ⇒ 飞书能问）。
 	// 建表失败不致命 —— 那样只是保养提醒不可用，主服务照常。
 	ensureMaintenanceTable(ctx)
-	// ⚠️ **v0.231.0（ADR #146）**：告警阈值表（**可配置**；默认值 = 现行阈值）。
+	// ⚠️ **v0.234.0（ADR #150）**：告警阈值表（**可配置**；默认值 = 现行阈值）。
 	// 建表失败不致命 —— 那样只是「阈值改不了」，告警判定照常用默认值。
 	ensureThresholdsTable(ctx)
 	// ⚠️ **v0.219.0**：地名兜底缓存表（TeslaMate 的地理编码断了时，用高德反查补地名）。
@@ -205,7 +205,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/cars/{id}/maintenance", auth(handleMaintenance))
 	mux.HandleFunc("POST /api/v1/cars/{id}/maintenance/baseline", auth(handleMaintenanceBaseline))
 
-	// ⚠️ **v0.231.0（ADR #146）**：告警阈值（**可配置**）。
+	// ⚠️ **v0.234.0（ADR #150）**：告警阈值（**可配置**）。
 	//   判定仍然只在服务端一处（ADR #38）—— 这里给的是**阈值**，
 	//   结论仍然由服务端算；App / MCP / 推送脚本都只读结论。
 	//   ⚠️ 本轮**只有服务端**：App 设置页与飞书侧留给后续轮次。

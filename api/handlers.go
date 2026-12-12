@@ -315,7 +315,7 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		s.Telemetry = block
 	}
 
-	// ⚠️ **v0.231.0（ADR #146）**：**生效阈值**（默认值 ＋ 车主的配置）。
+	// ⚠️ **v0.234.0（ADR #150）**：**生效阈值**（默认值 ＋ 车主的配置）。
 	//   不配置时它就等于现行阈值 ⇒ 行为与现在完全一致。
 	th := effectiveThresholds(r.Context())
 

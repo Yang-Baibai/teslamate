@@ -34,7 +34,7 @@
 | POST | /api/v1/cars/{id}/commands/{action}?dry_run=1 | 只校验参数、不下发 |
 | POST | /api/v1/cars/{id}/commands/{action} | 下发一条车控命令（body: `{"params":{…}}`） |
 | GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明） |
-| GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.231.0：阈值**可配置**，但**判定仍在服务端** |
+| GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
 | PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
 | DELETE | /api/v1/thresholds/{key} | 把一个阈值**恢复默认** |
 | GET | /api/v1/feedback?limit=&status= | **用户反馈**列表（新的在前；`status` 只认 `new` / `handled`） |
@@ -116,7 +116,7 @@
 > 这样不会出现「App 说胎压正常但飞书推了告警」这种两边算法漂移的情况。
 > 详见 data-dictionary.md §3。
 
-### ⚠️ v0.231.0：`/api/v1/thresholds`（告警阈值 · **可配置**）
+### ⚠️ v0.234.0：`/api/v1/thresholds`（告警阈值 · **可配置**）
 
 > **判定仍然只在服务端一处**（ADR #38）：这里给的是**阈值**，**结论**由服务端算（`/status` 里的 `tpms_alert` / `data_stale` / `low_battery` …）。
 > ⚠️ **默认值 = 现行阈值** ⇒ 不配置时线上行为与现在**完全一致**；
