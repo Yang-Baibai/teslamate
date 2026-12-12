@@ -46,6 +46,8 @@ $BriefFile  = Join-Path $Tmp 'brief.json'
 $BatteryBriefFile = Join-Path $Tmp 'battery-brief.json'
 # ⚠️ **v0.230.0**：用车时段结论的罐头（与服务端 JSON 同形）。
 $EnergyPeriodFile = Join-Path $Tmp 'energy-period.json'
+# ⚠️ **v0.233.0**：充电成本账单的罐头（与服务端 JSON 同形）。
+$ChargeCostFile = Join-Path $Tmp 'charge-cost.json'
 
 # ⚠️ **默认关掉简报**（v0.111.0）：否则「今天是周一 12 点」时它会自己到点，
 # 把下面 23 个场景的「只推了 N 条」断言全搅了
@@ -57,6 +59,9 @@ $env:WATCH_BATTERY_BRIEF_ENABLED = '0'
 # ⚠️ **v0.230.0**：用车时段结论也**默认关掉**（同上 —— 它默认「周一 10:00」，
 #   自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）⇒ 它的场景自己再打开。
 $env:WATCH_ENERGY_PERIOD_ENABLED = '0'
+# ⚠️ **v0.233.0**：充电成本账单也**默认关掉**（同上 —— 它默认「周一 11:00」，
+#   自测跑到那天就会自己到点 ⇒ 把下面的断言全搅了）⇒ 它的场景自己再打开。
+$env:WATCH_CHARGE_COST_ENABLED = '0'
 
 # 一个**必然连不上**的本地端口：模拟「家里那台电脑/服务挂了」。
 $DeadApi = 'http://127.0.0.1:45999'
@@ -103,7 +108,7 @@ function Set-Status([hashtable]$fields) {
 # ⚠️ 这里**绝不能**删状态文件 ——
 #    引擎的价值全在「跨轮记住什么」，删了状态就等于每次都是首轮，
 #    测出来的东西毫无意义。要重置状态由各场景自己显式删。
-function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail, [switch]$EnergyFail) {
+function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail, [switch]$EnergyFail, [switch]$ChargeCostFail) {
   $argv = @('-NoProfile', '-File', $WatchCar,
             '-StateFile', $StateFile, '-LogFile', $LogFile,
             '-DryRun', '-CarName', '测试车')
@@ -130,6 +135,11 @@ function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail
   $argv += @('-EnergyPeriodFile', $EnergyPeriodFile)
   if ($EnergyFail) {
     $argv += @('-EnergyPeriodPushFail')
+  }
+  # ⚠️ **v0.233.0**：充电成本账单同理（罐头 + 失败钩子）。
+  $argv += @('-ChargeCostFile', $ChargeCostFile)
+  if ($ChargeCostFail) {
+    $argv += @('-ChargeCostPushFail')
   }
   # ⚠️ 子进程的 stderr 会被 2>&1 变成错误记录；ErrorActionPreference=Stop 下
   #    那可能被当成终止错误 —— 自测要的是「跑完」，不是「别出错」。
@@ -298,10 +308,12 @@ function Set-BriefSlot([string]$slot) {
 #
 # ⚠️ $hasConclusion = $false ⇒ 服务端给了 caveat（明说给不出结论）
 #    ⇒ 脚本**不该推**（推了是噪音）⇒ 那一支要**记槽位**。
-function Set-EnergyPeriod([bool]$hasConclusion) {
+function Set-EnergyPeriod([bool]$hasConclusion, [int]$variant = 0) {
+  # ⚠️ **v0.231.0**：$variant ≠ 0 ⇒ **换一份内容**（用来验「内容变了才推」）。
+  $sum = if ($variant -eq 0) { '上周 23 趟 312 公里 · 58 度电' } else { "上周 23 趟 312 公里 · 58 度电（第 $variant 版）" }
   $body = if ($hasConclusion) {
     "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
-    "上周 23 趟 312 公里 · 58 度电" + [char]10 +
+    "$sum" + [char]10 +
     "结论覆盖 4 趟（≥ 20 公里）" + [char]10 +
     "这段时间比同档基线低 3%"
   } else {
@@ -318,8 +330,34 @@ function Set-EnergyPeriod([bool]$hasConclusion) {
     title            = '⚡ 测试车 · 上周用车能耗'
     body             = $body
     caveat           = if ($hasConclusion) { '' } else { '这段时间还没有行程记录' }
-    summary          = '上周 23 趟 312 公里 · 58 度电'
+    summary          = $sum
     verdict          = if ($hasConclusion) { '这段时间比同档基线低 3%' } else { '' }
+    # ⚠️ **v0.231.0**：服务端**总是**给趟数 ⇒ 脚本靠它区分 caveat 的两种（有没有行程）。
+    total_trips      = if ($hasConclusion) { 23 } else { 0 }
+  }
+  ($ep | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $EnergyPeriodFile -Encoding utf8
+}
+
+# ⚠️ **v0.231.0**：第三档 —— **开了车，但没有任何一趟 ≥ 20 公里**
+#   （服务端 caveat = 「没有可比行程」，但 total_trips > 0）
+#   ⇒ 这种**必须推**（车确实开了 ⇒ 静默反而是信息缺失）。
+function Set-EnergyPeriodShortTripsOnly {
+  $body = "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）" + [char]10 +
+    "上周 12 趟 45 公里 · 3 度电" + [char]10 +
+    "这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论"
+  $ep = @{
+    car_id           = 1
+    window_key       = 'last_week'
+    window_label     = '上周'
+    window_start     = '2026-11-29T16:00:00Z'
+    window_end       = '2026-12-06T16:00:00Z'
+    server_timezone  = 'Asia/Shanghai'
+    title            = '⚡ 测试车 · 上周用车能耗'
+    body             = $body
+    caveat           = '这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论'
+    summary          = '上周 12 趟 45 公里 · 3 度电'
+    verdict          = ''
+    total_trips      = 12
   }
   ($ep | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $EnergyPeriodFile -Encoding utf8
 }
@@ -329,6 +367,53 @@ function Set-EnergyPeriodSlot([string]$slot) {
   $s = Read-StateJson
   if ($null -eq $s) { $s = [pscustomobject]@{} }
   $s | Add-Member -NotePropertyName 'last_energy_period_slot' -NotePropertyValue $slot -Force
+  ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
+}
+
+# ⚠️ **v0.233.0**：喂一份**罐头的**充电成本账单（与服务端 JSON 同形）。
+#
+# ⚠️ $hasBillable = $false ⇒ 窗口里没有算得出费用的充电（billable_sessions = 0）
+#    ⇒ 脚本**不该推**（推了是噪音）⇒ 那一支要**记槽位**。
+#
+# ⚠️ $tag 不同 ⇒ 正文**逐字不同** ⇒ 用来测「换了槽位又推一条」与「内容级去重」。
+function Set-ChargeCost([bool]$hasBillable, [string]$tag = '') {
+  $lines = @()
+  $lines += "窗口：2026-11-30 00:00 ~ 2026-12-07 00:00（Asia/Shanghai）"
+  if ($hasBillable) {
+    $lines += "上周 2 场 · 115.77 度 · 115.77 元"
+    $lines += "· 12-06 12:09 充 62.00 度 · 62.00 元"
+    $lines += "· 12-05 09:11 充 53.77 度 · 53.77 元"
+  } else {
+    $lines += "上周没有充电记录"
+  }
+  if ($tag) { $lines += "标记：$tag" }
+  $cc = @{
+    car_id             = 1
+    window_key         = 'last_week'
+    window_label       = '上周'
+    window_start       = '2026-11-29T16:00:00Z'
+    window_end         = '2026-12-06T16:00:00Z'
+    server_timezone    = 'Asia/Shanghai'
+    price_yuan_per_kwh = 1.0
+    currency           = 'CNY'
+    sessions           = if ($hasBillable) { 2 } else { 0 }
+    billable_sessions  = if ($hasBillable) { 2 } else { 0 }
+    unknown_sessions   = 0
+    total_kwh          = if ($hasBillable) { 115.77 } else { $null }
+    total_cost_yuan    = if ($hasBillable) { 115.77 } else { $null }
+    summary            = if ($hasBillable) { '上周 2 场 · 115.77 度 · 115.77 元' } else { '上周没有充电记录' }
+    caveat             = ''
+    title              = '🔋 测试车 · 上周充电花费'
+    body               = ($lines -join [char]10)
+  }
+  ($cc | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $ChargeCostFile -Encoding utf8
+}
+
+# 把状态文件里的**充电成本**槽位改成指定值（模拟「换了槽位」）。
+function Set-ChargeCostSlot([string]$slot) {
+  $s = Read-StateJson
+  if ($null -eq $s) { $s = [pscustomobject]@{} }
+  $s | Add-Member -NotePropertyName 'last_charge_cost_week_slot' -NotePropertyValue $slot -Force
   ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
 }
 
@@ -1033,28 +1118,127 @@ Write-Host "── 场景：同一槽位再跑一轮 ⇒ 不重复推"
 Invoke-Watch | Out-Null
 Assert-Eq 1 (Count-Push @(Get-Pushes) '用车能耗') "同一槽位再跑 ⇒ 不会重复推（告警风暴同款）"
 
-Write-Host "── 场景：换了槽位 ⇒ 又推 1 条"
+Write-Host "── 场景：换了槽位 **且内容也变了** ⇒ 又推 1 条"
+# ⚠️ **v0.231.0 就地订正**：原断言是「槽位变了 ⇒ 又推 1 条」；
+#   现在多了一道**内容级去重** ⇒ 槽位变了但**内容逐字相同** ⇒ 不该重复推（2026-12-11 实测踩到过同内容两条）。
+#   ⇒ 断言改成「槽位变了 **且内容也变了** ⇒ 又推 1 条」（原意图保留：换周要能推）。
+Set-EnergyPeriod $true 1
 Set-EnergyPeriodSlot '2000-01-01'
 Invoke-Watch | Out-Null
-Assert-Eq 2 (Count-Push @(Get-Pushes) '用车能耗') "槽位变了 ⇒ 又推了 1 条"
+Assert-Eq 2 (Count-Push @(Get-Pushes) '用车能耗') "槽位变了**且内容也变了** ⇒ 又推了 1 条"
 
 Write-Host "── 场景：推送失败 ⇒ 不记槽位 ⇒ 下一轮重试"
-Set-EnergyPeriod $true
+# ⚠️ **v0.231.0 就地订正**：这里要**换内容**（variant=2）⇒ 否则会被内容级去重先拦掉，
+#   根本走不到「推送失败」那条路（原断言就测不到它了）。
+Set-EnergyPeriod $true 2
 Set-EnergyPeriodSlot '2000-01-01'
 Reset-Log
 Invoke-Watch -EnergyFail | Out-Null
 $s = Read-StateJson
 Assert-Eq '2000-01-01' (Get-JsonProp $s 'last_energy_period_slot') "推送失败 ⇒ 槽位没被更新（下一轮会重试）"
 
-Write-Host "── 场景：没有结论 ⇒ 不推，但记槽位（不许推成「0 趟 0 公里」）"
+Write-Host "── 场景：确实没有行程 ⇒ 不推，但记槽位（不许推成「0 趟 0 公里」）"
 Set-EnergyPeriod $false
 Set-EnergyPeriodSlot '2000-01-01'
 Reset-Log
 Invoke-Watch | Out-Null
-Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "服务端说给不出结论 ⇒ 不推（推了是噪音）"
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "确实没有行程 ⇒ 不推（推了是噪音）"
 $s = Read-StateJson
-Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "没有结论也**记了槽位**（否则每 5 分钟重试一次）"
+Assert-Eq $todayStr (Get-JsonProp $s 'last_energy_period_slot') "没有行程也**记了槽位**（否则每 5 分钟重试一次）"
+
+Write-Host "── 场景：开了车但没有可比长途 ⇒ 照推（车开了却静默 = 信息缺失）"
+Set-EnergyPeriodShortTripsOnly
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '用车能耗') "开了车（12 趟）却给不出能耗对比 ⇒ **照推**（别让车主以为车没开）"
+Assert-True ((Get-Content -LiteralPath $LogFile -Raw -Encoding utf8) -match '上周 12 趟 45 公里') "正文里有服务端给的摘要（让人知道开了多少趟）"
+
+Write-Host "── 场景：内容逐字相同 ⇒ 不重复推（槽位变了也不推）"
+Set-EnergyPeriodShortTripsOnly
+Set-EnergyPeriodSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "内容与上次推送逐字相同 ⇒ 不重复推（2026-12-11 实测踩到过同内容两条）"
 $env:WATCH_ENERGY_PERIOD_ENABLED = '0'
+
+# ═════════════════════════════════════════════════════════════════
+# 场景：充电成本账单推送（v0.233.0 阶段③第 3 轮）
+#
+# 守的是**通知策略**那几条（与充电简报 / 用车时段结论同款）：
+#   ① 到点只推一次（同一槽位不重复推）；
+#   ② **窗口里没有算得出费用的充电 ⇒ 不推，但记槽位**（不许推成「0 元」）；
+#   ③ **内容级去重**：换了槽位但内容逐字相同 ⇒ **不推**（重复打扰）；
+#   ④ 推送失败**不记槽位** ⇒ 下一轮重试；
+#   ⑤ **别和用车小结重复打扰**：同一轮里两条都到期 ⇒ 只推一条。
+#
+# ⚠️ 内容用罐头的（-ChargeCostFile）⇒ 断言不依赖真实数据。
+Write-Host "── 场景：充电成本账单 ──"
+$env:WATCH_BRIEF_ENABLED = '0'
+$env:WATCH_ENERGY_PERIOD_ENABLED = '0'
+$env:WATCH_CHARGE_COST_ENABLED  = '1'
+$env:WATCH_CHARGE_COST_WEEKDAY = "$isoToday"
+$env:WATCH_CHARGE_COST_HOUR    = '0'
+Set-ChargeCost $true
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '充电花费') "到点了 ⇒ 推了 1 条充电成本账单"
+Assert-True ((Get-LastBody) -match '2026-11-30 00:00 ~ 2026-12-07 00:00') "正文带上了服务端给的窗口两端（钉具体值）"
+$s = Read-StateJson
+Assert-Eq $todayStr (Get-JsonProp $s 'last_charge_cost_week_slot') "推完记住了槽位（同一周不再推）"
+
+Write-Host "── 场景：同一槽位再跑一轮 ⇒ 不重复推"
+Invoke-Watch | Out-Null
+Assert-Eq 1 (Count-Push @(Get-Pushes) '充电花费') "同一槽位再跑 ⇒ 不会重复推（告警风暴同款）"
+
+Write-Host "── 场景：换了槽位（内容也换了）⇒ 又推 1 条"
+Set-ChargeCost $true '第二次'
+Set-ChargeCostSlot '2000-01-01'
+Invoke-Watch | Out-Null
+Assert-Eq 2 (Count-Push @(Get-Pushes) '充电花费') "槽位变了 ⇒ 又推了 1 条"
+
+Write-Host "── 场景：推送失败 ⇒ 不记槽位 ⇒ 下一轮重试"
+Set-ChargeCost $true '第三次'
+Set-ChargeCostSlot '2000-01-01'
+Reset-Log
+Invoke-Watch -ChargeCostFail | Out-Null
+$s = Read-StateJson
+Assert-Eq '2000-01-01' (Get-JsonProp $s 'last_charge_cost_week_slot') "推送失败 ⇒ 槽位没被更新（下一轮会重试）"
+
+Write-Host "── 场景：窗口里没有算得出费用的充电 ⇒ 不推，但记槽位"
+Set-ChargeCost $false
+Set-ChargeCostSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '充电花费') "没有算得出费用的充电 ⇒ 不推（推了是噪音）"
+$s = Read-StateJson
+Assert-Eq $todayStr (Get-JsonProp $s 'last_charge_cost_week_slot') "没有内容也**记了槽位**（否则每 5 分钟重试一次）"
+
+Write-Host "── 场景：内容级去重 ⇒ 换了槽位但内容逐字相同 ⇒ 不推"
+Set-ChargeCost $true '第二次'
+Set-ChargeCostSlot '2000-01-01'
+Reset-Log
+Invoke-Watch | Out-Null
+Assert-Eq 0 (Count-Push @(Get-Pushes) '充电花费') "内容与之前推过的逐字相同 ⇒ 不推（重复打扰）"
+$s = Read-StateJson
+Assert-Eq $todayStr (Get-JsonProp $s 'last_charge_cost_week_slot') "内容重复也**记了槽位**（否则每 5 分钟重试一次）"
+
+Write-Host "── 场景：别和用车小结重复打扰 ⇒ 同一轮里只推一条"
+Set-ChargeCost $true '第四次'
+Set-EnergyPeriod $true
+Reset-Log
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+$env:WATCH_ENERGY_PERIOD_ENABLED  = '1'
+$env:WATCH_ENERGY_PERIOD_WEEKDAY = "$isoToday"
+$env:WATCH_ENERGY_PERIOD_HOUR    = '0'
+Invoke-Watch | Out-Null
+Assert-Eq 1 (Count-Push @(Get-Pushes) '充电花费') "两条都到期 ⇒ 推了充电成本那条"
+Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "两条都到期 ⇒ 用车时段那条让位（不连着来两条）"
+$env:WATCH_ENERGY_PERIOD_ENABLED = '0'
+$env:WATCH_CHARGE_COST_ENABLED = '0'
 
 # ═════════════════════════════════════════════════════════════════
 # 清理 + 汇总

@@ -302,6 +302,22 @@ SPEC = [
     ("teslamate_energy_period", {"window": "week"}, "明显省电趟数", "明显省电的趟数"),
     #    「上月」那一档也要能问（**别名只是近义词**，不是第二套口径）。
     ("teslamate_energy_period", {"window": "month"}, "窗口名", "本月那一档的窗口名"),
+    # ⚠️ **v0.233.0 阶段③第 3 轮**：充电成本账单（MCP 工具 teslamate_charge_cost）。
+    #    只断言**恒在**的字段（服务端原文）：标题 / 窗口 / 窗口名 / 两端 / 摘要 / 口径 / 电价 / 场次计数。
+    # ⚠️ 「结算度数(度)」「总花费(元)」「最贵的那场id」**不进 SPEC** ——
+    #    窗口里没有可结算的场次时它们**合法为 null**（那是「不知道」，不是「0 元」）。
+    ("teslamate_charge_cost", {"window": "last_week"}, "标题", "推送用的标题（服务端原文）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "窗口", "窗口键"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "窗口名", "窗口的中文名（服务端原文）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "窗口起点", "窗口起点（服务器时区）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "窗口终点", "窗口终点（服务器时区）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "摘要", "事实摘要句（服务端原文）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "口径", "口径说明（服务端原文）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "电价(元/度)", "结算电价（服务端那一档）"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "场次", "窗口内的充电场次"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "可算费用的场次", "算得出费用的场次数"),
+    ("teslamate_charge_cost", {"window": "last_week"}, "算不出度数的场次", "算不出度数的场次数"),
+    ("teslamate_charge_cost", {"window": "last_month"}, "窗口名", "上月那一档的窗口名"),
 ]
 
 
@@ -1453,6 +1469,65 @@ def check_energy_period_contract() -> list:
     if not isinstance(aliased, dict) or aliased.get("窗口") != "last_week":
         bad.append("「上周」这个别名没落到 last_week ⇒ 别名表坏了")
     bogus = T.teslamate_energy_period("近 7 天")
+    if not isinstance(bogus, dict) or "错误" not in bogus:
+        bad.append("「近 7 天」被当成了某个窗口 ⇒ 服务端没有那个口径，别乱映射（ADR #40）")
+    return bad
+
+
+def check_charge_cost_contract() -> list:
+    """「这段时间充电花了多少钱」：MCP 必须与服务端**同一份**（ADR #38 / ADR #41 / ADR #149）。
+
+    ⚠️ 比对：窗口 / 窗口名 / 标题 / 摘要 / 口径 / 电价 / 币种 / 场次计数 / 逐场明细
+    ⇒ 两端不许各算一套（**电价只有服务端那份**）、也不许各写一句。
+    ⚠️ **四档窗口都查**（week / last_week / month / last_month）⇒ 少一档就等于那个档没人守。
+    ⚠️ **进行中的窗口**（week / month）终点是「现在」⇒ 两次调用必然差几秒 ⇒ 口径第一行不比。
+    ⚠️ **端点还没部署时这里会红**（这是**故意的**：护栏不许是空壳 ⇒ 部署后才会转绿）。
+    """
+    bad = []
+    for key in ("week", "last_week", "month", "last_month"):
+        try:
+            srv = T._get("/api/v1/cars/%s/charge_cost?window=%s" % (T.CAR_ID, key))
+            tool = T.teslamate_charge_cost(key)
+        except Exception as e:
+            return ["调用异常 %r" % (e,)]
+        if not isinstance(srv, dict) or "error" in srv:
+            return ["服务端充电成本账单取不到（window=%s）：%r" % (key, srv)]
+        if not isinstance(tool, dict) or "错误" in tool:
+            return ["MCP 充电成本工具取不到（window=%s）：%r" % (key, tool)]
+        for mine, theirs in (
+            ("窗口", "window_key"),
+            ("窗口名", "window_label"),
+            ("标题", "title"),
+            ("摘要", "summary"),
+            ("电价(元/度)", "price_yuan_per_kwh"),
+            ("币种", "currency"),
+            ("场次", "sessions"),
+            ("可算费用的场次", "billable_sessions"),
+            ("算不出度数的场次", "unknown_sessions"),
+        ):
+            if tool.get(mine) != srv.get(theirs):
+                bad.append("window=%s：MCP 的「%s」与服务端 %s 不一致" % (key, mine, theirs))
+        # 口径：进行中的窗口第一行带「现在」⇒ 两次调用必差几秒 ⇒ 那行不比（其余逐字比）。
+        if _note_body(tool.get("口径")) != _note_body(srv.get("note")):
+            bad.append("window=%s：MCP 的「口径」与服务端 note 不一致" % key)
+        # 逐场明细（**服务端排的序** ⇒ 逐条比对）。
+        mine_s = tool.get("逐场") or []
+        srv_s = srv.get("session_list") or []
+        if len(mine_s) != len(srv_s):
+            bad.append("window=%s：MCP 的逐场条数 %d 与服务端 %d 不一致"
+                       % (key, len(mine_s), len(srv_s)))
+        for i, (a, b) in enumerate(zip(mine_s, srv_s)):
+            if a.get("场次id") != b.get("session_id"):
+                bad.append("window=%s：第 %d 条的场次 id 不一致" % (key, i + 1))
+            if a.get("结算度数(度)") != b.get("bill_kwh"):
+                bad.append("window=%s：第 %d 条的结算度数不一致" % (key, i + 1))
+            if a.get("花费(元)") != b.get("cost_yuan"):
+                bad.append("window=%s：第 %d 条的花费不一致" % (key, i + 1))
+    # 别名只是「近义词」：认得的落到同一个窗口；**认不得的要明确报错**。
+    aliased = T.teslamate_charge_cost("上月")
+    if not isinstance(aliased, dict) or aliased.get("窗口") != "last_month":
+        bad.append("「上月」这个别名没落到 last_month ⇒ 别名表坏了")
+    bogus = T.teslamate_charge_cost("近 7 天")
     if not isinstance(bogus, dict) or "错误" not in bogus:
         bad.append("「近 7 天」被当成了某个窗口 ⇒ 服务端没有那个口径，别乱映射（ADR #40）")
     return bad
@@ -2610,6 +2685,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 「这段时间开得费不费电」与服务端是**同一份**（窗口/摘要/结论/口径）"
               % ("teslamate_energy_period", "时段结论契约"))
     bad.extend(ep_bad)
+
+    cc_bad = check_charge_cost_contract()
+    for b in cc_bad:
+        print("  ✗ %s" % b)
+    if not cc_bad:
+        print("  ✓ %-26s %-24s 「这段时间充电花了多少钱」与服务端是**同一份**（窗口/摘要/电价/逐场）"
+              % ("teslamate_charge_cost", "充电成本契约"))
+    bad.extend(cc_bad)
 
     place_bad = check_place_name_contract()
     for b in place_bad:

@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -38,8 +38,8 @@ android {
         // ⚠️ **v0.230.0**：接着 182 之后是 **183**（阶段①「能耗的时间段结论」收口发版：
         //   记录页多一张「这段时间开得费不费电」卡 ＋ 飞书每周一条 ＋ 飞书里能问）
         //    ⇒ 仍然**没有跳号**。
-        versionCode = 183
-        versionName = "0.175.0"
+        versionCode = 184
+        versionName = "0.176.0"
     }
 
     buildTypes {

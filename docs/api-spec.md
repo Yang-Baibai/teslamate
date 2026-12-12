@@ -25,6 +25,7 @@
 | GET | /api/v1/cars/{id}/trip_energy/{drive_id} | **单趟复盘**：这一趟为什么费电（同速度档基线对比 ＋ 爬升归因；**短途不给对比**，服务端明说原因） |
 | GET | /api/v1/cars/{id}/trip_energy_rank?limit=20 | **能耗排行**：最近哪几趟比平时费电（池子 = 最近 60 趟**可比的**；基线 = 全部历史同速度档中位数；门槛 10%） |
 | GET | /api/v1/cars/{id}/energy_period?window=week\|last_week\|month&trips=5 | **用车能耗的时间段结论**（本周 / 上周 / 本月）：跑了多少公里、多少度电、相对同速度档基线偏高还是偏低、哪些趟明显费电。⚠️ 口径与上面两个端点**同一套**（ADR #141/#142 的裁决照旧） |
+| GET | /api/v1/cars/{id}/charge_cost?window=week\|last_week\|month\|last_month | **充电成本账单**（这段时间充了多少度、花了多少钱、**每次**各花了多少）。电价**固定 1 元/度**（车主 2026-12-12 定，ADR #147）；结算度数 = **桩的网侧送出**（`charge_energy_used`）；窗口与 `/energy_period` **同一套**；未知 window **400** |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
@@ -34,6 +35,9 @@
 | POST | /api/v1/cars/{id}/commands/{action}?dry_run=1 | 只校验参数、不下发 |
 | POST | /api/v1/cars/{id}/commands/{action} | 下发一条车控命令（body: `{"params":{…}}`） |
 | GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明） |
+| GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
+| PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
+| DELETE | /api/v1/thresholds/{key} | 把一个阈值**恢复默认** |
 | GET | /api/v1/feedback?limit=&status= | **用户反馈**列表（新的在前；`status` 只认 `new` / `handled`） |
 | POST | /api/v1/feedback | 提交一条用户反馈（body: `{"message":"…","screen":"…","app_version":"…","car_id":1,"car_name":"…"}`） |
 | POST | /api/v1/feedback/{id}/status | 改反馈状态 / 写评估结论（body: `{"status":"doing"}` / `{"status":"skip","note":"理由"}` / `{"status":"done"}` / `{"status":"new"}`） |
@@ -113,6 +117,33 @@
 > 这样不会出现「App 说胎压正常但飞书推了告警」这种两边算法漂移的情况。
 > 详见 data-dictionary.md §3。
 
+### ⚠️ v0.234.0：`/api/v1/thresholds`（告警阈值 · **可配置**）
+
+> **判定仍然只在服务端一处**（ADR #38）：这里给的是**阈值**，**结论**由服务端算（`/status` 里的 `tpms_alert` / `data_stale` / `low_battery` …）。
+> ⚠️ **默认值 = 现行阈值** ⇒ 不配置时线上行为与现在**完全一致**；
+> ⚠️ 生效值**每次判定现读** ⇒ 改完**立刻生效**，**不用重启容器**。
+
+| 端点 | 方法 | body | 说明 |
+|---|---|---|---|
+| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息）/ `updated_at` / `rejected`（被拒绝的覆盖） |
+| `/api/v1/thresholds/{key}` | PUT | `{"value": 2.8}` | 写一个阈值；**400** 时带中文原因（越界 / 非整数 / 组合不成立） |
+| `/api/v1/thresholds/{key}` | DELETE | — | 恢复默认（删掉那一行覆盖） |
+
+八个键与其默认值（**默认值的事实源 = `api/alerts.go` 的常量**）：
+
+| 键 | 默认值 | 含义 |
+|---|---|---|
+| `tpms_min_bar` | 2.5 bar | 胎压正常下限（低于它算偏低） |
+| `tpms_max_bar` | 3.3 bar | 胎压正常上限 |
+| `tpms_outlier_delta` | 0.2 bar | 单胎比四轮中位数低这么多算漏气 |
+| `data_warn_hours` | 6 小时 | 数据多久没更新该提醒 |
+| `data_stale_hours` | 24 小时 | 数据多久没更新算过期 |
+| `low_battery_soc` | 20 % | 低电量阈值 |
+| `low_battery_severe_soc` | 10 % | 严重偏低阈值 |
+| `low_battery_parked_age_hours` | 2 小时 | 数据这么久没更新算「停着不动」 |
+
+> ⚠️ **跨字段规则**（组合不成立 ⇒ 400）：胎压下限 < 上限、注意 < 过期、严重偏低 < 低电量。
+> ⚠️ 读表失败（表不存在 / DB 异常）⇒ **回落默认值**并记日志 ⇒ 阈值功能不可用**不连累**告警判定。
 ### /drives 列表项
 `id` `start_date` `end_date` `duration_min` `distance_km` `start_place`/`end_place`（geofence 优先） `start_soc`/`end_soc` `energy_kwh` `wh_per_km` `speed_max` `outside_temp_avg` `odometer_start/end`
 
@@ -342,6 +373,37 @@ delta 形式在「本段坡度 = 该档典型坡度」时修正恰为 0 —— *
 
 ⚠️ **短途为什么不进结论**：ADR #141 / #142 —— 实测短途相对同距离档中位数的偏离中位 16~20%、P90 近 48%
 ⇒ 那是**噪声** ⇒ 不给「偏费电」结论；**但必须明说**（`short_*` 字段 ＋ `note` 里那一句）⇒ 不许默默不报。
+
+### /cars/{id}/charge_cost（充电成本账单 · **服务端唯一一份判定**）
+
+`GET /api/v1/cars/{id}/charge_cost?window=week|last_week|month|last_month`
+
+- `window`：**白名单**，只认 `week`（**自然周**：周一 00:00 起 → 现在）/ `last_week`（**上一个自然周**：上周一 00:00 → 本周一 00:00，**固定边界**）/ `month`（**自然月**：1 号 00:00 起 → 现在）/ `last_month`（**上一个自然月**：上月 1 号 00:00 → 本月 1 号 00:00，**固定边界**）；
+  未知值 **400**（不默默夹到本周）；不传 = `week`。
+  ⚠️ **窗口起点函数与 `/energy_period` 是同一批**（`weekStart` / `lastWeekStart` / `monthStart`）⇒ 同一个「上周」在两个端点里指的是**同一段时间**（ADR #147）。
+- **电价固定 1 元/度**（车主 2026-12-12 定）：不分峰谷，**家充与公共充电同档** ⇒ 服务端下发 `price_yuan_per_kwh = 1`。
+
+| 字段 | 说明 |
+|---|---|
+| `window_key` / `window_label` | 窗口键 / 中文名（「本周」「上周」「本月」「上月」） |
+| `window_start` / `window_end` | 窗口两端（RFC3339，UTC） |
+| `server_timezone` | 窗口按哪个时区切的（默认 Asia/Shanghai） |
+| `price_yuan_per_kwh` / `currency` | 用的电价（元/度）＋ 币种（服务端下发 ⇒ 客户端不自己算钱） |
+| `windows` | **可选的时间窗**（`key` + `label`）—— 标签也由服务端下发（ADR #41） |
+| `sessions` / `billable_sessions` / `unknown_sessions` | 窗口内**全部**场次 / **算得出费用**的场次 / **算不出度数**的场次（后者**必须明说**） |
+| `total_kwh` / `total_cost_yuan` | **结算度数**合计（kWh）／**总花费**（元）；**没有可算的场次 ⇒ 为 null**（不写 0 冒充「没花钱」） |
+| `total_added_kwh` | **电池实充**合计（kWh；另一个口径的事实；**只算与结算同一批场次** ⇒ 可直接比） |
+| `avg_cost_per_session_yuan` / `max_cost_per_session_yuan` / `max_cost_session_id` | 每场平均 / 最贵一场 / 最贵那场的 id（点进去看依据） |
+| `session_list[]` | **每一场**（按开始时刻倒序）：`session_id` / `start_date` / `duration_min` / `energy_used_kwh`（网侧送出）/ `energy_added_kwh`（电池实充）/ `bill_kwh`（结算度数）/ `cost_yuan` / `start_soc` / `end_soc` / `is_dc` |
+| `summary` | **事实摘要句**（服务端渲染，常驻 ≤ 44） |
+| `note` | **口径说明**（ⓘ 里逐行印，每行 ≤ 96）：电价、结算度数口径、两个口径的差、家充归属的可用性、TeslaMate 自己记的费用、算不出的场次、窗口口径 |
+| `caveat` | 算不出费用的场次**明说**（不给数，不编） |
+| `title` / `body` | **推送用的标题与正文**（**服务端渲染** ⇒ 推送脚本**只转述**） |
+
+⚠️ **结算度数的三条规则**（ADR #147）：① 有 `charge_energy_used` ⇒ 用它（桩的计量 ⇒ 电费按它算）；
+② 网侧没记但**电池实充明确是 0** ⇒ 0 度（必为 0 元，**不是「不知道」**）；③ 其余 ⇒ **不知道** ⇒ 费用 `null`、单独计数、进 caveat。
+⚠️ **不读 TeslaMate 的 `cost` 列**：官方语义是「本场总费用」且**默认不填** ⇒ 本机 107 场**全为 NULL** ⇒ 拿它当费用来源会**永远是 0 元**（假数字）。
+⚠️ **分不出家充 / 公共充电**：本机 `geofence_id` **全为 NULL** ⇒ 本轮**不区分**，在 `note` 里写明这个限制。
 
 ### ⚠️ v0.100.0：`/api/v1/feedback`（用户反馈）
 

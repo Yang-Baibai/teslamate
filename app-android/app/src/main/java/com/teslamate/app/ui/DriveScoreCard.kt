@@ -154,45 +154,96 @@ fun DriveScoreCard(
         )
         Spacer(Modifier.height(10.dp))
 
-        // ── 分项 ──
-        ScoreRow(
-            "急刹车",
-            "${s.hard_brake_total} 次 · ${fmtPer100(s.hard_brake_total, s.total_km)} 次/百公里",
-            // 实测 corr(急刹车/百公里, 下坡) = −0.16 → 这项**不掺地形**
-            hint = "刹车片磨损的直接来源；与下坡几乎无关（相关系数 −0.16）",
-        )
-        ScoreRow(
-            "急加速",
-            "${s.hard_accel_total} 次 · ${fmtPer100(s.hard_accel_total, s.total_km)} 次/百公里",
-            hint = "轮胎与悬架的消耗来源",
-        )
-        ScoreRow(
-            "能耗",
-            "${s.wh_per_km_median_gross.fmtKwh100()} kWh/100km（中位）",
-            // ⚠️ **v0.29.0（复审 P0-2）：口径必须写清楚。**
-            //
-            // 评审原话：「『能耗 … 车轮功率积分（真实耗电）』——
-            // 实测真实耗电是 198.2 Wh/km，车轮功率是 152.7，**低 24%**；
-            // 且下坡得白送分。」
-            //
-            // 所以：① 它是**车轮功率**（不含传动损耗、不含回充抵扣），
-            //      不能叫「真实耗电」；
-            //      ② 显示用**毛耗电**（不含回充抵扣），
-            //      否则下坡那两趟的白分会显示成「16.2 kWh/100km」这种不可能的数。
-            hint = "车轮功率积分，不含传动损耗与回充抵扣；不是电池实耗",
-        )
-        ScoreRow(
-            "夜间行驶",
-            "${s.night_pct_avg.roundToInt()}% 的时间",
-            hint = "本地 ${profile.params.night_start_hour}:00–${profile.params.night_end_hour}:00",
-        )
-        ScoreRow(
-            "≥${profile.params.over_speed_kph} km/h",
-            "${s.over_speed_pct_avg.roundToInt()}% 的时间",
-            // ⚠️ 复审：原来叫「超速」，而 120 km/h 是**国内高速的合法限速** ——
-            // 叫「超速」等于把合法速度说成违法。改成中性描述。
-            hint = "这项掺了地形：山路限速本来就高（与下坡相关系数 +0.635）",
-        )
+        // ── 分项（v0.232.0 阶段②减法：折进「更多明细」）──
+        //
+        // ⚠️ **为什么折**：这 5 行是**结论的依据**，不是结论本身 ——
+        //   表层的主角（驾驶平顺分 ＋ 最近 12 趟分数图）才是「结论」。
+        // ⇒ 折进折叠区后**一个数都没丢**（点开还是看得到）⇒ 符合 ADR #146：
+        //   「减的是回顾型细节，不是结论与口径；每个留下的结论都要能点进去看依据」。
+        //
+        // ⚠️ **折叠区是单个槽位** ⇒ 多个子项**必须自己给 Column**（否则会重叠）。
+        CollapsibleSection(label = "更多明细") {
+            Column {
+            ScoreRow(
+
+                "急刹车",
+
+                "${s.hard_brake_total} 次 · ${fmtPer100(s.hard_brake_total, s.total_km)} 次/百公里",
+
+                // 实测 corr(急刹车/百公里, 下坡) = −0.16 → 这项**不掺地形**
+
+                hint = "刹车片磨损的直接来源；与下坡几乎无关（相关系数 −0.16）",
+
+            )
+
+            ScoreRow(
+
+                "急加速",
+
+                "${s.hard_accel_total} 次 · ${fmtPer100(s.hard_accel_total, s.total_km)} 次/百公里",
+
+                hint = "轮胎与悬架的消耗来源",
+
+            )
+
+            ScoreRow(
+
+                "能耗",
+
+                "${s.wh_per_km_median_gross.fmtKwh100()} kWh/100km（中位）",
+
+                // ⚠️ **v0.29.0（复审 P0-2）：口径必须写清楚。**
+
+                //
+
+                // 评审原话：「『能耗 … 车轮功率积分（真实耗电）』——
+
+                // 实测真实耗电是 198.2 Wh/km，车轮功率是 152.7，**低 24%**；
+
+                // 且下坡得白送分。」
+
+                //
+
+                // 所以：① 它是**车轮功率**（不含传动损耗、不含回充抵扣），
+
+                //      不能叫「真实耗电」；
+
+                //      ② 显示用**毛耗电**（不含回充抵扣），
+
+                //      否则下坡那两趟的白分会显示成「16.2 kWh/100km」这种不可能的数。
+
+                hint = "车轮功率积分，不含传动损耗与回充抵扣；不是电池实耗",
+
+            )
+
+            ScoreRow(
+
+                "夜间行驶",
+
+                "${s.night_pct_avg.roundToInt()}% 的时间",
+
+                hint = "本地 ${profile.params.night_start_hour}:00–${profile.params.night_end_hour}:00",
+
+            )
+
+            ScoreRow(
+
+                "≥${profile.params.over_speed_kph} km/h",
+
+                "${s.over_speed_pct_avg.roundToInt()}% 的时间",
+
+                // ⚠️ 复审：原来叫「超速」，而 120 km/h 是**国内高速的合法限速** ——
+
+                // 叫「超速」等于把合法速度说成违法。改成中性描述。
+
+                hint = "这项掺了地形：山路限速本来就高（与下坡相关系数 +0.635）",
+
+            )
+
+
+
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
         // ── 最近几趟的分数 ──

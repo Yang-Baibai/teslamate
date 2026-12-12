@@ -372,6 +372,45 @@ fun RecordsScreen(
                 .onFailure { periodState = null }
         }
     }
+    // ⚠️ **v0.233.0**：「这段时间充电花了多少钱」（阶段③ · 充电成本账单）。
+    //
+    // ⚠️ 电价、结算度数、每场费用**都在服务端**（/charge_cost）
+    //   ⇒ 客户端只渲染，**不自己算钱、不自己判窗口**（ADR #38 / #147）。
+    //
+    // ⚠️ 切窗口 ⇒ 重新拉一次（服务端按窗口切，客户端不缓存别的窗口的数）。
+    var chargeCostWindow by rememberSaveable { mutableStateOf("week") }
+    var chargeCostState by remember { mutableStateOf<com.teslamate.app.ChargeCostBill?>(null) }
+    LaunchedEffect(settings.carId, api, chargeCostWindow) {
+        if (api != null) {
+            runCatching {
+                withContext(Dispatchers.IO) { api.chargeCost(settings.carId, chargeCostWindow) }
+            }
+                .onSuccess { chargeCostState = it }
+                .onFailure { chargeCostState = null }
+        }
+    }
+    // ⚠️ **v0.233.0**：「点进去看依据」—— 点账单里的某一场 ⇒ 进那一场的**充电详情**
+    //   （那儿有功率曲线 / 电量曲线）。
+    //
+    // ⚠️ 优先用**充电记录列表里那一份**（地点、起止电量等更全）；
+    //   列表里没有（超出 300 条上限）⇒ 用服务端账单里这一场的字段凑一个**最小**的。
+    val openChargeCostSession: (Int) -> Unit = { id ->
+        val session = chargeCostState?.session_list?.firstOrNull { it.session_id == id }
+        val c = charges.firstOrNull { it.id == id }
+            ?: session?.start_date?.let { sd ->
+                com.teslamate.app.Charge(
+                    id = id,
+                    start_date = sd,
+                    duration_min = session.duration_min,
+                    energy_added_kwh = session.energy_added_kwh,
+                    energy_used_kwh = session.energy_used_kwh,
+                    start_soc = session.start_soc,
+                    end_soc = session.end_soc,
+                    is_dc = session.is_dc,
+                )
+            }
+        if (c != null) onSelectionChange(RecordSelection.Ch(c))
+    }
 
     // ⚠️ v0.24.0（性能评审 P0-2 / P1-1）：**拉取交给 App 级 store**。
     //
@@ -484,6 +523,10 @@ fun RecordsScreen(
                         val d = drives.firstOrNull { it.id == id }
                         if (d != null) onSelectionChange(RecordSelection.Dr(d))
                     },
+                    chargeCostState = chargeCostState,
+                    chargeCostWindow = chargeCostWindow,
+                    onSelectChargeCostWindow = { chargeCostWindow = it },
+                    onSelectChargeCostSession = openChargeCostSession,
                     onSelect = { item ->
                                     onSelectionChange(
                                         when (item) {
@@ -513,6 +556,10 @@ fun RecordsScreen(
                         val d = drives.firstOrNull { it.id == id }
                         if (d != null) onSelectionChange(RecordSelection.Dr(d))
                     },
+                    chargeCostState = chargeCostState,
+                    chargeCostWindow = chargeCostWindow,
+                    onSelectChargeCostWindow = { chargeCostWindow = it },
+                    onSelectChargeCostSession = openChargeCostSession,
                                 onSelect = { item ->
                                 onSelectionChange(
                                     when (item) {
@@ -621,6 +668,14 @@ private fun RecordTimeline(
     onSelectPeriodWindow: (String) -> Unit = {},
     /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
     onSelectPeriodTrip: (Int) -> Unit = {},
+    /** ⚠️ **v0.233.0**：「充电成本账单」那份数据（服务端算的）。 */
+    chargeCostState: com.teslamate.app.ChargeCostBill? = null,
+    /** ⚠️ **v0.233.0**：当前选中的时间窗（week / last_week / month / last_month）。 */
+    chargeCostWindow: String = "week",
+    /** ⚠️ **v0.233.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectChargeCostWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
+    onSelectChargeCostSession: (Int) -> Unit = {},
 ) {
     TimelineList(
         records = records,
@@ -637,6 +692,10 @@ private fun RecordTimeline(
         periodWindow = periodWindow,
         onSelectPeriodWindow = onSelectPeriodWindow,
         onSelectPeriodTrip = onSelectPeriodTrip,
+        chargeCostState = chargeCostState,
+        chargeCostWindow = chargeCostWindow,
+        onSelectChargeCostWindow = onSelectChargeCostWindow,
+        onSelectChargeCostSession = onSelectChargeCostSession,
         onSelect = onSelect,
     )
 }
@@ -718,6 +777,14 @@ private fun TimelineList(
     onSelectPeriodWindow: (String) -> Unit = {},
     /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
     onSelectPeriodTrip: (Int) -> Unit = {},
+    /** ⚠️ **v0.233.0**：「充电成本账单」那份数据（服务端算的）。 */
+    chargeCostState: com.teslamate.app.ChargeCostBill? = null,
+    /** ⚠️ **v0.233.0**：当前选中的时间窗（week / last_week / month / last_month）。 */
+    chargeCostWindow: String = "week",
+    /** ⚠️ **v0.233.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectChargeCostWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
+    onSelectChargeCostSession: (Int) -> Unit = {},
     onSelect: (RecordItem) -> Unit,
 ) {
     // 按月份分组，但保持整体的时间倒序
@@ -821,6 +888,22 @@ private fun TimelineList(
                     selectedKey = periodWindow,
                     onSelectWindow = onSelectPeriodWindow,
                     onSelectTrip = onSelectPeriodTrip,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        // ⚠️ **v0.233.0**：「充电成本账单」卡（阶段③）——
+        //   放在「这段时间开得费不费电」**之后** ⇒ 先看能耗、再看花了多少钱；
+        //   都在时间轴**上方** ⇒ 从**面**（这段时间）到**点**（哪一场）。
+        //
+        // ⚠️ 服务端没给数（服务器挂掉 / 老服务端）⇒ **整张卡不出现**（不编半句）。
+        chargeCostState?.let { bill ->
+            item(key = "charge-cost") {
+                ChargeCostCard(
+                    bill = bill,
+                    selectedKey = chargeCostWindow,
+                    onSelectWindow = onSelectChargeCostWindow,
+                    onSelectSession = onSelectChargeCostSession,
                     modifier = Modifier.animateItem(),
                 )
             }

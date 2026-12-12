@@ -784,6 +784,13 @@ func renderEnergyPeriodPush(carName string, out *EnergyPeriod, loc *time.Locatio
 	// ⚠️ **没有结论** ⇒ 正文给服务端那句「为什么给不出结论」，
 	//    **不写「0 趟 0 公里」**（那看起来像 App 出故障 ⇒ 假故障）。
 	if out.Caveat != "" {
+		// ⚠️ **v0.231.0（实测修正）**：caveat 分两种，这里只补**确实开了车**的那一种：
+		//   ① 确实没有行程 ⇒ 只给 caveat（写「0 趟 0 公里」会是假故障 ⇒ 不写）；
+		//   ② 开了车、但没有一趟 ≥ 20 公里（给不出能耗对比）⇒
+		//      **摘要也要给**（否则车主只看到「没有可比行程」，看不到「上周开了 12 趟」）。
+		if out.TotalTrips > 0 && out.Summary != "" {
+			lines = append(lines, out.Summary)
+		}
 		lines = append(lines, out.Caveat)
 		return title, strings.Join(lines, "\n")
 	}

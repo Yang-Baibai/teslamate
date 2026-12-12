@@ -15,6 +15,15 @@ import (
 //   「App 说胎压正常但微信推了告警」这种自相矛盾的情况。
 //   所以这里算好，App 和脚本都只读结果。
 
+// ⚠️ **v0.234.0（ADR #150）**：下面这几个常量是**默认阈值** ——
+//
+//	它们仍是「不配置时用哪个值」的**唯一事实源**（默认值就写在这里），
+//	但**生效值**可以由车主在服务端配置（见 api/thresholds.go）：
+//	生效值 = 默认值 ＋ DB 里的覆盖 ⇒ **不改配置时行为与现在完全一致**。
+//
+//	⚠️ 客户端闸门 43 / Hermes 闸门 27 把这三个低电量常量**钉死**（20 / 10 / 2）
+//	⇒ 那是「**默认值**不许被悄悄改」的护栏，不是「生效值不许变」的护栏
+//	（生效值变了要改的是**配置**，不是这份代码）。
 const (
 	// 胎压正常范围（bar，冷胎）。
 	//
@@ -77,16 +86,16 @@ type LowBatteryResult struct {
 //   - charging：此刻是否在充电；
 //   - driving：此刻是否有一趟行程正在进行；
 //   - dataAgeHours：车况数据已经多少小时没更新（停着不动的代理指标）。
-func EvaluateLowBattery(soc *int, charging, driving bool, dataAgeHours int) LowBatteryResult {
+func EvaluateLowBattery(th Thresholds, soc *int, charging, driving bool, dataAgeHours int) LowBatteryResult {
 	if soc == nil {
 		return LowBatteryResult{}
 	}
 	r := LowBatteryResult{
-		Low:    !charging && *soc < LowBatterySoc,
-		Severe: !charging && *soc < LowBatterySevereSoc,
+		Low:    !charging && *soc < th.LowBatterySoc,
+		Severe: !charging && *soc < th.LowBatterySevereSoc,
 	}
 	// ⚠️ 停着不动 = 没有正在跑的行程 ＋ 车况数据已经 ≥2 小时没更新。
-	r.Parked = r.Low && !driving && dataAgeHours >= LowBatteryParkedAgeHours
+	r.Parked = r.Low && !driving && dataAgeHours >= th.LowBatteryParkedAgeHours
 	return r
 }
 
@@ -119,7 +128,7 @@ type TpmsAlertResult struct {
 //  1. 越界——读数超出 [TpmsMinBar, TpmsMaxBar]
 //  2. 单胎离群——比四轮中位数低 TpmsOutlierDelta 以上
 //     （这是真正能识别漏气的信号：一胎明显低于其余三胎）
-func EvaluateTpms(fl, fr, rl, rr *float64) TpmsAlertResult {
+func EvaluateTpms(th Thresholds, fl, fr, rl, rr *float64) TpmsAlertResult {
 	type wheel struct {
 		name string
 		val  *float64
@@ -152,8 +161,8 @@ func EvaluateTpms(fl, fr, rl, rr *float64) TpmsAlertResult {
 			continue
 		}
 		v := *w.val
-		outOfRange := v < TpmsMinBar || v > TpmsMaxBar
-		lowOutlier := median != nil && (*median-v) > TpmsOutlierDelta
+		outOfRange := v < th.TpmsMinBar || v > th.TpmsMaxBar
+		lowOutlier := median != nil && (*median-v) > th.TpmsOutlierDelta
 		if outOfRange || lowOutlier {
 			res.Alerting = true
 			res.Wheels = append(res.Wheels, w.name)
@@ -182,10 +191,10 @@ type DataAge struct {
 }
 
 // EvaluateDataAge 计算数据新鲜度。
-func EvaluateDataAge(updatedAt time.Time) DataAge {
+func EvaluateDataAge(th Thresholds, updatedAt time.Time) DataAge {
 	h := int(math.Floor(time.Since(updatedAt).Hours()))
 	if h < 0 {
 		h = 0
 	}
-	return DataAge{Hours: h, Stale: h >= DataStaleHours, Warn: h >= DataWarnHours}
+	return DataAge{Hours: h, Stale: h >= th.DataStaleHours, Warn: h >= th.DataWarnHours}
 }

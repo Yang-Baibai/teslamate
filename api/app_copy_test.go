@@ -228,6 +228,13 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		appCopyEnergyPeriodEvenTmpl,
 		appCopyEnergyPeriodHighClimbTmpl,
 		appCopyEnergyPeriodLowClimbTmpl,
+		// ⚠️ **v0.233.0**：阶段③「充电成本账单」的常驻文案。
+		appCopyChargeCostLabelLastMonth,
+		appCopyChargeCostSummaryTmpl,
+		appCopyChargeCostSummaryEmptyTmpl,
+		appCopyChargeCostSummaryUnknownTmpl,
+		appCopyChargeCostCaveatPartialTmpl,
+		appCopyChargeCostCaveatNoneTmpl,
 	} {
 		if w := copyVisualWidth(s); w > appCopyWidthLimit {
 			t.Errorf("常驻句子的骨架宽度 %d > %d：%q", w, appCopyWidthLimit, s)
@@ -248,6 +255,23 @@ func TestBatteryResidentLinesWithinWidth(t *testing.T) {
 		}
 		if w := copyVisualWidth(ev); w > noteLineWidthLimit {
 			t.Errorf("[%s] 依据行宽度 %d > %d：%q", c.name, w, noteLineWidthLimit, ev)
+		}
+	}
+}
+
+// TestChargeCostCopyWithinWidth 「充电成本账单」的常驻文案：**极端值**也不许超宽。
+//
+// ⚠️ 数字位数会变（12.34 度 → 9999.99 度；费用同理）⇒ 一律用极端值渲染一遍。
+func TestChargeCostCopyWithinWidth(t *testing.T) {
+	for _, s := range []string{
+		fmt.Sprintf(appCopyChargeCostSummaryTmpl, appCopyChargeCostLabelLastMonth, "9999.99", "9999.99"),
+		fmt.Sprintf(appCopyChargeCostSummaryEmptyTmpl, appCopyChargeCostLabelLastMonth),
+		fmt.Sprintf(appCopyChargeCostSummaryUnknownTmpl, appCopyChargeCostLabelLastMonth),
+		fmt.Sprintf(appCopyChargeCostCaveatPartialTmpl, 999),
+		fmt.Sprintf(appCopyChargeCostCaveatNoneTmpl, 999),
+	} {
+		if w := copyVisualWidth(s); w > appCopyWidthLimit {
+			t.Errorf("常驻文案宽度 %d > %d：%q", w, appCopyWidthLimit, s)
 		}
 	}
 }
