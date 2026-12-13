@@ -16,7 +16,8 @@
 >（两个 30 分钟进可配置表 / 批量写入端点 / 拒收文案改中文名），并把 `/energy_period` 的 500 修复（ADR #154）正式带上线。
 > ⚠️ **分支**：`feat/final-v0.241.0`（从 master `bb19503` 起）⇒ 已合并 master（本地 `e1d9db3`）。
 > ⚠️ **推送远端本轮没成功**：发版之后本机外网**整体不通**（GitHub 被解析到 fake-IP `198.18.x.x`，直连与本地代理都是 TLS 握手失败）
-> ⇒ 本地 master 领先 `origin/master` 三个提交，**网络恢复后补推**；`scan_ref.py` 的远端 blob 扫描因此**本轮没跑**。
+> ⇒ 本地 master 领先 `origin/master`（`git rev-list --count origin/master..master` 可数，本轮发版后是 4 个提交），
+> **网络恢复后补推**；`scan_ref.py` 的远端 blob 扫描因此**本轮没跑**。
 
 ### 一、做了什么
 
@@ -65,7 +66,7 @@
   底部保存按钮固定（`没有改动` → `保存阈值`），把「胎压正常下限」改成 `9` ⇒ 底部**原样显示服务端那句话**「「胎压正常下限」的取值 9 超出允许范围 1~3.5」；服务端回读 `tpms_min_bar=2.5 / overridden=false` ⇒ 拒收没留脏数据。截图见 `artifacts/shots/thresholds-10items-top.png`、`thresholds-10items-mid.png`、`thresholds-reject-chinese.png`。
 - ❌ **没跑的（本轮真实状态）**：
   ① **推送远端**：发版后本机外网 TLS 全部失败（`curl` 直连 / 本地代理 / SSH 三条路都不通；GitHub 被解析成 fake-IP `198.18.x.x`）
-     ⇒ 本地 master 领先 `origin/master` 三个提交 ⇒ **网络恢复后必须补推**；
+     ⇒ 本地 master 领先 `origin/master`（4 个提交）⇒ **网络恢复后必须补推**；
   ② **远端 blob 全量扫描**（`scan_ref.py`）⇒ 依赖远端 ⇒ 同上，**网络恢复后补跑**；
   ③ 真机复核（v0.161.0 起为可选）；
   ④ 阶段⑤路线维度能耗、车况页「续航区间 ＋ 里程表」合并、令牌加固、阶段③账单口径 —— **本轮明确不做**（见 ROADMAP 欠账）。
