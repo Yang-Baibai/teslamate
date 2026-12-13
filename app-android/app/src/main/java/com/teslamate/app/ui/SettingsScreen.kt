@@ -111,6 +111,14 @@ enum class SettingsRoute {
     Maintenance,
 
     /**
+     * ⚠️ **v0.237.0（阶段④第 2 轮 · ADR #152）：告警阈值**。
+     *
+     * 8 个告警阈值（胎压 / 数据新鲜度 / 低电量）改成可配置之后（ADR #150），
+     * 车主需要一个**能点的**入口 ⇒ 这一页只渲染服务端给的元信息、可改可存。
+     */
+    Thresholds,
+
+    /**
      * ⚠️ **v0.25.0（第 16 轮充电成本专家 P1-5）：电价与成本。**
      *
      * 官方 Tesla App 能填住宅电价，但它**给不出「每公里成本」** ——
@@ -505,6 +513,15 @@ fun SettingsScreen(
                     onBack = { onRouteChange(null) },
                 )
             }
+            SettingsRoute.Thresholds -> {
+                BackHandler { onRouteChange(null) }
+                SettingsThresholdsPage(
+                    api = api,
+                    // ⚠️ 401 / 没填地址与令牌时给一个出口（老规矩：不能对着红条干瞪眼）。
+                    onOpenServer = { onRouteChange(SettingsRoute.Server) },
+                    onBack = { onRouteChange(null) },
+                )
+            }
             SettingsRoute.Help -> {
                 BackHandler { onRouteChange(null) }
                 SettingsHelpPage(onBack = { onRouteChange(null) })
@@ -598,6 +615,15 @@ private fun SettingsRootPage(
                         title = "保养与轮胎",
                         subtitle = baselineSummary(settings.currentBaselines),
                     ) { onOpen(SettingsRoute.Maintenance) }
+                    RowDivider()
+                    // ⚠️ **v0.237.0**：告警阈值的入口 —— 8 个阈值（胎压 / 数据新鲜度 /
+                    // 低电量）现在可以自己调（ADR #150）。
+                    // ⚠️ 副标题只说**这一页管什么**（不显示「已改几项」⇒ 那要进二级页
+                    // 才知道；设置根页不额外拉一次接口）。
+                    SettingRow(
+                        title = "告警阈值",
+                        subtitle = "胎压 · 数据新鲜度 · 低电量",
+                    ) { onOpen(SettingsRoute.Thresholds) }
                 }
             }
             item {

@@ -2666,27 +2666,24 @@ class Api private constructor(private val base: String, private val token: Strin
     }
 
     /**
-     * POST 一个 JSON 请求体并解析响应。
+     * 发一个请求并解析 JSON 响应（**所有写操作共用**）。
      *
-     * ⚠️ **v0.100.0**：用户反馈要提交 ⇒ 需要写操作。
-     * 以前只有 `get` 与车控那条**手写**的 post ⇒ 这里补一个**统一**的，
-     * 免得每个写操作各抄一遍错误处理（抄一遍就多一个漂移点）。
+     * ⚠️ **v0.237.0（阶段④第 2 轮）**：本轮要加 `PUT`（写阈值）与 `DELETE`（恢复默认）
+     * ⇒ 但**不再抄第三遍**错误处理：原来 `post` 与 `postMultipart` 各有一份，
+     * 抄一遍就多一个漂移点（本文件顶部就是这么写的）⇒ 三者收到这一个函数里。
+     *
+     * ⚠️ **服务端给的原因优先**：4xx 时**原样**用服务端的 `error`
+     * （阈值被拒的原因就在那儿：例 `tpms_min_bar 的取值 5 超出允许范围 1~3.5`）
+     * ⇒ 只有服务端**没给**可读文案时才用 [fallback]。
+     * ⚠️ 5xx **不回显**数据库内部信息（同 `get` 的口径）。
      */
-    private inline fun <reified T> post(path: String, payload: JsonObject): T {
-        val body = payload.toString().toRequestBody("application/json".toMediaType())
-        val req = Request.Builder()
-            .url(base + path)
-            .header("Authorization", "Bearer $token")
-            .post(body)
-            .build()
+    private inline fun <reified T> executeJson(req: Request, fallback: (Int) -> String): T {
         try {
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val parsed = runCatching { json.decodeFromString<ApiError>(text) }.getOrNull()
                     val serverMsg = parsed?.error?.takeIf { it.isNotBlank() }
-                    // ⚠️ 与 get 同口径：401/403 是令牌问题（要给「去设置」的出口），
-                    // 5xx 不回显数据库内部信息。
                     val kind = when {
                         resp.code == 401 || resp.code == 403 -> ApiErrorKind.AUTH
                         resp.code in 500..599 -> ApiErrorKind.SERVER
@@ -2697,7 +2694,7 @@ class Api private constructor(private val base: String, private val token: Strin
                             401 -> "访问令牌无效，请到「设置」页重新填写"
                             403 -> "没有访问权限，请到「设置」页检查令牌"
                             in 500..599 -> "服务器内部错误，请稍后再试"
-                            else -> serverMsg ?: "提交失败（HTTP ${resp.code}）"
+                            else -> serverMsg ?: fallback(resp.code)
                         },
                         kind,
                     )
@@ -2715,6 +2712,52 @@ class Api private constructor(private val base: String, private val token: Strin
             throw UserFacingException("网络异常，请稍后重试", ApiErrorKind.NETWORK)
         }
     }
+
+    /**
+     * PUT 一个 JSON 请求体并解析响应（**写阈值**用它）。
+     */
+    private inline fun <reified T> put(path: String, payload: JsonObject): T {
+        val body = payload.toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url(base + path)
+            .header("Authorization", "Bearer $token")
+            .put(body)
+            .build()
+        return executeJson(req) { "保存失败（HTTP $it）" }
+    }
+
+    /**
+     * DELETE 一个端点并解析响应（**恢复默认**用它）。
+     */
+    private inline fun <reified T> delete(path: String): T {
+        val req = Request.Builder()
+            .url(base + path)
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        return executeJson(req) { "恢复默认失败（HTTP $it）" }
+    }
+
+    /**
+     * POST 一个 JSON 请求体并解析响应。
+     *
+     * ⚠️ **v0.100.0**：用户反馈要提交 ⇒ 需要写操作。
+     * 以前只有 `get` 与车控那条**手写**的 post ⇒ 这里补一个**统一**的，
+     * 免得每个写操作各抄一遍错误处理（抄一遍就多一个漂移点）。
+     *
+     * ⚠️ **v0.237.0 补记**：v0.100.0 那句「补一个统一的」**当时只统一了 post 自己**
+     * （`postMultipart` 后来又抄了一份）⇒ 本轮加 `PUT` / `DELETE` 时**不再抄第三份**，
+     * 三者一起收到 [executeJson] 里（行为不变：同样的中文文案、同样的错误分级）。
+     */
+    private inline fun <reified T> post(path: String, payload: JsonObject): T {
+        val body = payload.toString().toRequestBody("application/json".toMediaType())
+        val req = Request.Builder()
+            .url(base + path)
+            .header("Authorization", "Bearer $token")
+            .post(body)
+            .build()
+        return executeJson(req) { "提交失败（HTTP $it）" }
+    }
     /**
      * POST 一个 **multipart** 请求体（截图上传用）。
      *
@@ -2727,39 +2770,7 @@ class Api private constructor(private val base: String, private val token: Strin
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
-        try {
-            client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val parsed = runCatching { json.decodeFromString<ApiError>(text) }.getOrNull()
-                    val serverMsg = parsed?.error?.takeIf { it.isNotBlank() }
-                    val kind = when {
-                        resp.code == 401 || resp.code == 403 -> ApiErrorKind.AUTH
-                        resp.code in 500..599 -> ApiErrorKind.SERVER
-                        else -> ApiErrorKind.OTHER
-                    }
-                    throw UserFacingException(
-                        when (resp.code) {
-                            401 -> "访问令牌无效，请到「设置」页重新填写"
-                            403 -> "没有访问权限，请到「设置」页检查令牌"
-                            in 500..599 -> "服务器内部错误，请稍后再试"
-                            else -> serverMsg ?: "上传失败（HTTP ${resp.code}）"
-                        },
-                        kind,
-                    )
-                }
-                return json.decodeFromString(text)
-            }
-        } catch (e: UserFacingException) {
-            throw e
-        } catch (e: SerializationException) {
-            throw UserFacingException(
-                "服务器返回的数据格式不对，请确认服务端是最新的版本",
-                ApiErrorKind.PARSE,
-            )
-        } catch (e: IOException) {
-            throw UserFacingException("网络异常，请稍后重试", ApiErrorKind.NETWORK)
-        }
+        return executeJson(req) { "上传失败（HTTP $it）" }
     }
 
     fun cars(): List<Car> = get("/api/v1/cars")
@@ -2944,6 +2955,41 @@ class Api private constructor(private val base: String, private val token: Strin
     fun battery(carId: Int): BatteryHealth = get("/api/v1/cars/$carId/battery")
     fun appLatest(): AppLatest = get("/api/v1/app/latest")
 
+    // ── 告警阈值（阶段④第 2 轮 · ADR #152）────────────────────────────
+    //
+    // ⚠️ **只读服务端给的元信息、只把改动写回去** —— App **不自己判**任何阈值
+    // （ADR #38 / #150）：服务端拒绝时，400 的正文里就是原因 ⇒ **原样上抛**，
+    // 界面照原文显示（见 ui/ThresholdEdit.kt 的写入策略）。
+
+    /** 读全部告警阈值（生效值 ＋ 默认值 ＋ 逐项元信息 ＋ 被拒绝的覆盖）。 */
+    fun thresholds(): ThresholdsResponse = get("/api/v1/thresholds")
+
+    /**
+     * 写一个阈值。
+     *
+     * ⚠️ **越界 / 非整数 / 组合不成立 ⇒ 服务端 400**，正文里是中文原因
+     * ⇒ 这里**原样**抛（不改写、不自己先拦一遍）。
+     */
+    fun setThreshold(key: String, value: Double): ThresholdsResponse =
+        put(
+            "/api/v1/thresholds/" + thresholdKeyOrThrow(key),
+            buildJsonObject { put("value", value) },
+        )
+
+    /** 把一个阈值**恢复默认**（删掉那一行覆盖）。 */
+    fun resetThreshold(key: String): ThresholdsResponse =
+        delete("/api/v1/thresholds/" + thresholdKeyOrThrow(key))
+
+    /**
+     * 阈值键只许是小写字母 / 数字 / 下划线 —— **拼 URL 前先校验形状**
+     * （万一将来服务端改了键的形状，也不会拼出奇怪的 URL）。
+     */
+    private fun thresholdKeyOrThrow(key: String): String {
+        if (!key.matches(Regex("[a-z0-9_]+"))) {
+            throw IllegalArgumentException("阈值键不合法")
+        }
+        return key
+    }
     // ── 用户反馈（v0.100.0）────────────────────────────────────────
     //
     // ⚠️ 反馈的**上下文**（哪个页面 / 哪个版本 / 哪台车）由客户端**自动带上** ——
@@ -3336,4 +3382,62 @@ data class FeedbackItem(
 data class FeedbackList(
     val items: List<FeedbackItem> = emptyList(),
     val total: Int = 0,
+)
+
+// ── 告警阈值（阶段④第 2 轮 · ADR #152）────────────────────────────────
+//
+// ⚠️ **阈值与判定都在服务端**（ADR #150 / #38）：
+// 这里给的是**阈值本身**（键 / 中文名 / 说明 / 单位 / 当前生效值 / 默认值 /
+// 允许范围 / 是否被覆盖 / 最后写入时刻），App **只渲染**、**只提交**。
+//
+// ⚠️ **App 绝不在客户端算一套告警**：这里**没有**任何「拿阈值比一下」的代码。
+
+/**
+ * 一个阈值在接口里的样子（**逐字对应**服务端 api/thresholds.go 的 thresholdView）。
+ *
+ * ⚠️ 键名写错不会报错、只会静默变默认值（本仓库的老教训）⇒ 字段名与服务端逐字一致。
+ */
+@Serializable
+data class ThresholdItem(
+    /** 存储键（= API 字段名 = 路径参数）。 */
+    val key: String = "",
+    /** 中文名（服务端给的，App 原样显示）。 */
+    val label: String = "",
+    /** 一句话说明（服务端给的，App 原样显示）。 */
+    val note: String = "",
+    /** 单位（bar / 小时 / %）。 */
+    val unit: String = "",
+    /** **当前生效**的值。 */
+    val value: Double = 0.0,
+    /** 默认值（= 不配置时的值）。 */
+    val default: Double = 0.0,
+    /** 允许写入的取值范围下界。 */
+    val min: Double = 0.0,
+    /** 允许写入的取值范围上界。 */
+    val max: Double = 0.0,
+    /** 当前生效值是否**不等于**默认值。 */
+    val overridden: Boolean = false,
+    /** 最后一次写入的时刻（null = 从没写过）。 */
+    @Serializable(with = InstantSer::class) val updated_at: Instant? = null,
+)
+
+/**
+ * 阈值的全量视图。
+ *
+ * ⚠️ [thresholds] / [defaults] 是「键 → 值」的两张表；[items] 是**逐项元信息**
+ * （界面按它渲染）。⚠️ [rejected] 是**被拒绝 / 被丢弃**的覆盖 ⇒
+ * 服务端**不悄悄丢掉** ⇒ App 要把它显示出来。
+ */
+@Serializable
+data class ThresholdsResponse(
+    /** 生效值（键 → 值）。 */
+    val thresholds: Map<String, Double> = emptyMap(),
+    /** 默认值（键 → 值）。 */
+    val defaults: Map<String, Double> = emptyMap(),
+    /** 逐项元信息（含中文名 / 单位 / 范围 / 是否被覆盖）。 */
+    val items: List<ThresholdItem> = emptyList(),
+    /** 最后一次写入的时刻（null = 从没写过）。 */
+    @Serializable(with = InstantSer::class) val updated_at: Instant? = null,
+    /** 被拒绝 / 被丢弃的覆盖（**逐字**服务端给的）。 */
+    val rejected: List<String> = emptyList(),
 )

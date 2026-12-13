@@ -3288,6 +3288,61 @@ def _run_http(host: str, port: int, path: str) -> None:
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
+@mcp.tool(annotations=RO)
+def teslamate_thresholds() -> dict:
+    """查**当前生效的告警阈值**（服务端唯一一份）。
+
+    **什么时候用**：用户问「胎压下限现在是多少」「数据多久算过期」
+    「低电量提醒线是几成」「未锁车提醒是多久」「车窗未关多久才提醒」—— 都归它。
+
+    ⚠️ **只读**：改阈值**只能**由车主在 App 的「设置 → 告警阈值」页做
+    （阈值是**车主的策略**：多严由车主定；模型改错了没人核对）
+    ⇒ 本工具**只透传**服务端的结果，**不给任何写入能力**。
+
+    ⚠️ 「当前生效」可能与「默认值」不同 ⇒ 那是车主自己改过（服务端表里的覆盖）
+    ⇒ 报的时候**两个都要说**（只报生效值会让人以为那就是出厂值）。
+
+    ⚠️ 「推送时间阈值」（未锁车 / 车窗未关的那两个分钟数）是**服务端的固定值**
+    （v0.238.0 起判定搬回服务端，但**还没进可配置表**）⇒ **只读、不可改**。
+    ⚠️ 服务端**没给**这一段时，本工具也**不给**（不编那两个数）。
+    """
+    d = _get("/api/v1/thresholds")
+    if not isinstance(d, dict) or "error" in d:
+        return d
+    items = d.get("items") or []
+    rows = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        rows.append({
+            "键": it.get("key"),
+            "名称": it.get("label"),
+            "说明": it.get("note"),
+            "单位": it.get("unit"),
+            "当前生效": it.get("value"),
+            "默认值": it.get("default"),
+            "允许范围": "%s ~ %s" % (it.get("min"), it.get("max")),
+            "被车主改过": bool(it.get("overridden")),
+        })
+    out = {
+        "阈值条数": len(rows),
+        "逐项": rows,
+        "当前生效": d.get("thresholds"),
+        "默认值": d.get("defaults"),
+        "最后更新": d.get("updated_at"),
+        # ⚠️ 被拒绝的写入**如实透传**（服务端不悄悄丢掉 ⇒ 这里也不悄悄丢）。
+        "被拒绝的写入": d.get("rejected") or [],
+    }
+    # ⚠️ 推送用的那两个分钟数：**服务端给了才透传**（没给就不编）。
+    pt = d.get("push_timeouts")
+    if isinstance(pt, dict) and pt:
+        out["推送时间阈值"] = {
+            "未锁车(分钟)": pt.get("unlock_minutes"),
+            "车窗未关(分钟)": pt.get("window_minutes"),
+        }
+    return out
+
+
 def _main() -> None:
     """命令行入口。
 

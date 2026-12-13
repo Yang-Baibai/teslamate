@@ -61,6 +61,20 @@ const (
 	//   里程要额外查库，而数据年龄本来就在状态里（DataAgeHours）⇒ 一个数就够。
 	//   停着不动时车不会上报 ⇒ 数据年龄随时间涨 ⇒ ≥2 小时即视为停着。
 	LowBatteryParkedAgeHours = 2
+
+	// ⚠️ **v0.238.0（ADR #153）**：推送侧的两个**时间**阈值（未锁车 / 车窗未关）。
+	//
+	//	原来这两个「30 分钟」**写死在推送脚本里**（scripts/watch-car.ps1 的
+	//	UnlockTimeoutMinutes / WindowTimeoutMinutes）
+	//	⇒ 同一个阈值两处各写一份 ⇒ 改一处就打架（ADR #38 的老毛病）
+	//	⇒ 现在搬回服务端（判定在 api/continuous_alerts.go），
+	//	**默认值仍是 30 分钟** ⇒ 不改任何配置时线上行为与现在完全一致。
+	//
+	//	⚠️ 本轮**只搬位置，不进可配置表**（tm_alert_thresholds）：
+	//	要让车主自己调这两项 ⇒ 得改 App 的「告警阈值」页（8 项 → 10 项）
+	//	与它的副标题 ⇒ 那是 App 轮次的活，留给后续轮次（见 ADR #153 的「代价」）。
+	UnlockTimeoutMinutes = 30
+	WindowTimeoutMinutes = 30
 )
 
 // LowBatteryResult 「低电量」的判定结果（纯函数 ⇒ 单测钉得住）。

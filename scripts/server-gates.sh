@@ -470,5 +470,52 @@ case "$ENVFMT" in
   SKIP)  ok ".env 格式跳过（本机没有 .env / teslamate.env）" ;;
   *)     fail ".env 格式闸门自身出错（扫描器没有输出）—— 这次没检查成，不算通过" ;;
 esac
+# ── ⑧ ADR 索引表必须按号升序（新条目加在**表尾**）────────────────────
+#
+# ⚠️ **这个坑连踩三次**：2026-11-04（#58 插到 #57 之前、#60 插到 #59 之前），
+#   **2026-12-13 又踩了一次**（#153 插到 #152 之前 ⇒ 当场纠正）
+#   ⇒ 索引表乱序**没有任何报错**（要靠人眼或 grep 才看得出来）
+#   ⇒ 这里补一道机检。
+#
+# ⚠️ **只查表尾 8 行**（不是全表）：历史深处有旧乱序（#41→#38、#82→#81、#142→#141）
+#   与重复号（#23 / #81 各出现两次，表下已注明）⇒ 全表判会**假红**。
+#   ⇒ 规矩是「**新条目加在表尾**」⇒ 查表尾就够（乱序都是从表尾那几行插进去的）。
+ADRORD=$(python - <<'PY' 2>/dev/null
+import pathlib, re, sys
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+except Exception:
+    pass
+ADR = pathlib.Path('docs/adr.md')
+if not ADR.exists():
+    print('SKIP'); sys.exit(0)
+nums = []
+for i, ln in enumerate(ADR.read_text(encoding='utf-8-sig', errors='replace').splitlines(), 1):
+    m = re.match(r'^\|\s*(\d+)\s*\|', ln)
+    if m:
+        nums.append((int(m.group(1)), i))
+if not nums:
+    print('SKIP'); sys.exit(0)
+TAIL = 8
+problems = []
+tail = nums[-TAIL:]
+for (a, ia), (b, ib) in zip(tail, tail[1:]):
+    if b <= a:
+        problems.append('行 %d 的 #%d 后面跟的是 #%d（行 %d）⇒ 索引表**不是升序**' % (ia, a, b, ib))
+last = nums[-1]
+mx = max(n for n, _ in nums)
+if last[0] != mx:
+    problems.append('索引表**最后一行**是 #%d（行 %d），而全表最大是 #%d ⇒ 新条目没加在表尾'
+                    % (last[0], last[1], mx))
+print('HITS:' + ' || '.join(problems) if problems else 'CLEAN')
+PY
+)
+case "$ADRORD" in
+  HITS:*) fail "ADR 索引表行序 —— $(echo "$ADRORD" | sed 's/^HITS://')"
+          echo "    ⇒ 新条目要加在索引表的**最后一行**（docs/adr.md 的「决策变更规则」写明了这条）" ;;
+  CLEAN) ok "ADR 索引表行序（表尾按号升序、新条目在表尾）" ;;
+  SKIP)  ok "ADR 索引表行序跳过（本机没有 docs/adr.md）" ;;
+  *)     fail "ADR 索引表闸门自身出错（扫描器没有输出）—— 这次没检查成，不算通过" ;;
+esac
 echo "══ 结果：$PASS 过 / $FAIL 败 ══"
 [ "$FAIL" -eq 0 ]

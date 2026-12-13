@@ -455,6 +455,14 @@ type thresholdsResponse struct {
 	UpdatedAt *time.Time `json:"updated_at"`
 	// Rejected 被拒绝/被丢弃的覆盖（**不悄悄丢掉**）。
 	Rejected []string `json:"rejected"`
+	// PushTimeouts 推送侧那两个**固定**的时间阈值（未锁车 / 车窗未关，单位：分钟）。
+	//
+	// ⚠️ 为什么混在这个响应里：它们也是「告警阈值」的一部分
+	//（车主会问「未锁车提醒是多久」）⇒ 让飞书**只读**能答这件事。
+	// ⚠️ **不在 items 里** ⇒ App 的「告警阈值」页看不见它们、也**改不了**
+	//（本轮只是把判定搬回服务端；让车主调 ⇒ 留给 App 轮次，ADR #153）。
+	// ⚠️ 值的事实源 = api/alerts.go 的常量（**只有一处**）。
+	PushTimeouts map[string]int `json:"push_timeouts"`
 }
 
 // buildThresholdsResponse 组装视图（纯函数 ⇒ 单测钉得住）。
@@ -465,6 +473,10 @@ func buildThresholdsResponse(th Thresholds, updated map[string]time.Time, reject
 		Defaults:   thresholdsMap(base),
 		Items:      []thresholdView{},
 		Rejected:   []string{},
+		PushTimeouts: map[string]int{
+			"unlock_minutes": UnlockTimeoutMinutes,
+			"window_minutes": WindowTimeoutMinutes,
+		},
 	}
 	var latest *time.Time
 	for _, sp := range thresholdSpecs {

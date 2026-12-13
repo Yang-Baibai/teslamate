@@ -38,6 +38,7 @@
 | GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
 | PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
 | DELETE | /api/v1/thresholds/{key} | 把一个阈值**恢复默认** |
+| POST | /api/v1/cars/{id}/continuous_alerts | **持续状态告警**（未锁车 / 车窗未关）：报一次观测 ⇒ 服务端推进计时器 ⇒ 给结论（⚠️ 有副作用的读，MCP 不调） |
 | GET | /api/v1/feedback?limit=&status= | **用户反馈**列表（新的在前；`status` 只认 `new` / `handled`） |
 | POST | /api/v1/feedback | 提交一条用户反馈（body: `{"message":"…","screen":"…","app_version":"…","car_id":1,"car_name":"…"}`） |
 | POST | /api/v1/feedback/{id}/status | 改反馈状态 / 写评估结论（body: `{"status":"doing"}` / `{"status":"skip","note":"理由"}` / `{"status":"done"}` / `{"status":"new"}`） |
@@ -125,7 +126,7 @@
 
 | 端点 | 方法 | body | 说明 |
 |---|---|---|---|
-| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息）/ `updated_at` / `rejected`（被拒绝的覆盖） |
+| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息）/ `updated_at` / `rejected`（被拒绝的覆盖）/ `push_timeouts`（⚠️ **v0.238.0**：推送侧那两个**固定**的时间阈值，**只读、不可改**） |
 | `/api/v1/thresholds/{key}` | PUT | `{"value": 2.8}` | 写一个阈值；**400** 时带中文原因（越界 / 非整数 / 组合不成立） |
 | `/api/v1/thresholds/{key}` | DELETE | — | 恢复默认（删掉那一行覆盖） |
 
@@ -144,6 +145,26 @@
 
 > ⚠️ **跨字段规则**（组合不成立 ⇒ 400）：胎压下限 < 上限、注意 < 过期、严重偏低 < 低电量。
 > ⚠️ 读表失败（表不存在 / DB 异常）⇒ **回落默认值**并记日志 ⇒ 阈值功能不可用**不连累**告警判定。
+### ⚠️ v0.238.0：`POST /api/v1/cars/{id}/continuous_alerts`（持续状态告警 · **判定在服务端**）
+
+> **判定只在服务端一处**（ADR #38 / #153）：「未锁车 / 车窗未关」这两条告警的
+> **什么时候起算 / 什么时候清零 / 什么时候跳过** ＋ 那两个 **30 分钟**阈值，**全在服务端**
+> （`api/continuous_alerts.go`）⇒ 推送脚本**只报观测、只读结论**。
+>
+> ⚠️ **这是个「有副作用的读」**：调用它 = 报告一次观测 ⇒ **推进一次计时器**。
+> ⇒ 只有推送脚本会调（每轮一次）；**MCP 不调**（飞书随口一问不该改计时器）。
+>
+> ⚠️ **发版顺序：服务端先、脚本后** —— 反过来 ⇒ 新脚本对着旧服务端会 **404** ⇒ 那两条告警静默失效。
+
+| 端点 | 方法 | body | 说明 |
+|---|---|---|---|
+| `/api/v1/cars/{id}/continuous_alerts` | POST | `{"locked":true,"locked_stale":false,"open_windows":["左前窗"],"open_windows_stale":false,"moving_now":false}` | 报告一次观测 ⇒ 推进计时器 ⇒ 给结论（`conclusions` 里含阈值 / 是否超时 / 起点 / 已持续分钟数 / `window_judgement_skipped`（在动或不知道 ⇒ 整条跳过）/ `state_known`（计时器状态读到了没有）） |
+
+> ⚠️ 三态都是**三态**：`locked` / `open_windows` / `moving_now` 的 **null 与 false 不是一回事**
+> （null = **不知道** ⇒ 计时器**保持不动**；`open_windows: []` = 全关着）⇒ 别把 null 当成「不是」。
+>
+> ⚠️ 计时器状态落在服务端自己的表 `tm_continuous_alert_state`（容器重启不丢）。
+
 ### /drives 列表项
 `id` `start_date` `end_date` `duration_min` `distance_km` `start_place`/`end_place`（geofence 优先） `start_soc`/`end_soc` `energy_kwh` `wh_per_km` `speed_max` `outside_temp_avg` `odometer_start/end`
 

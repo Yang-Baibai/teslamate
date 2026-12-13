@@ -42,6 +42,9 @@ $StateFile  = Join-Path $Tmp 'state.json'
 $StatusFile = Join-Path $Tmp 'status.json'
 $LogFile    = Join-Path $Tmp 'watch.log'
 $BriefFile  = Join-Path $Tmp 'brief.json'
+# ⚠️ **v0.238.0（ADR #153）**：持续状态告警（未锁车 / 车窗未关）的**结论**罐头脑
+#   （与服务端 JSON 同形）—— 判定搬回服务端 ⇒ 自测喂「服务端说什么」。
+$AlertsFile = Join-Path $Tmp 'continuous-alerts.json'
 # ⚠️ **v0.191.0**：电池体检报告的罐头（与服务端 JSON 同形）。
 $BatteryBriefFile = Join-Path $Tmp 'battery-brief.json'
 # ⚠️ **v0.230.0**：用车时段结论的罐头（与服务端 JSON 同形）。
@@ -111,6 +114,9 @@ function Set-Status([hashtable]$fields) {
 function Invoke-Watch([switch]$UseHttp, [switch]$BriefFail, [switch]$BatteryFail, [switch]$EnergyFail, [switch]$ChargeCostFail) {
   $argv = @('-NoProfile', '-File', $WatchCar,
             '-StateFile', $StateFile, '-LogFile', $LogFile,
+            # ⚠️ **v0.238.0（ADR #153）**：持续状态告警的结论来自**服务端**
+            #   ⇒ 自测喂**罐头**（与服务端 JSON 同形）。
+            '-ContinuousAlertsFile', $AlertsFile,
             '-DryRun', '-CarName', '测试车')
   if ($UseHttp) {
     # 走 HTTP，但指向一个连不上的端口 ⇒ 触发「取数失败」分支。
@@ -417,6 +423,33 @@ function Set-ChargeCostSlot([string]$slot) {
   ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
 }
 
+# 喂一份**罐头的**持续状态告警结论（与服务端 JSON 同形）。
+#
+# ⚠️ **v0.238.0（ADR #153）**：判定搬回服务端了 ⇒ 计时规则（起算 / 清零 / 跳过）
+#   与那两个阈值**不再由脚本算** ⇒ 自测改成「**服务端说什么，脚本就照做什么**」。
+#   计时规则本身由**服务端的 Go 单测**钉住（api/continuous_alerts_test.go）。
+#
+# ⚠️ 这里**只喂结论**：脚本把事实报给服务端、服务端判完给结论，
+#   中间那一段（观测 → 判定）由服务端单测守着（这里喂不到）。
+function Set-Alerts([hashtable]$fields) {
+  $c = @{
+    unlock_timeout_minutes   = 30
+    unlocked_timeout         = $false
+    unlocked_since           = $null
+    unlocked_minutes         = 0
+    window_timeout_minutes   = 30
+    window_open_timeout      = $false
+    window_open_since        = $null
+    window_open_minutes      = 0
+    window_judgement_skipped = $false
+    state_known              = $true
+    observed_at              = (Get-Date).ToUniversalTime().ToString('o')
+  }
+  foreach ($k in $fields.Keys) { $c[$k] = $fields[$k] }
+  $body = @{ car_id = 1; conclusions = $c }
+  ($body | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $AlertsFile -Encoding utf8
+}
+
 function Reset-Log {
   if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
 }
@@ -426,14 +459,9 @@ function Read-StateJson {
   return (Get-Content -LiteralPath $StateFile -Raw -Encoding utf8 | ConvertFrom-Json)
 }
 
-# 把状态文件里某个计时器往前拨 minutes 分钟（模拟「已经开着这么久了」）。
-function Age-Timer([string]$key, [double]$minutes) {
-  $s = Read-StateJson
-  if ($null -eq $s) { return }
-  $since = (Get-Date).ToUniversalTime().AddMinutes(-$minutes).ToString('o')
-  $s | Add-Member -NotePropertyName $key -NotePropertyValue $since -Force
-  ($s | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $StateFile -Encoding utf8
-}
+# ⚠️ **v0.238.0（ADR #153）**：Age-Timer 助手**删掉了** ——
+#   计时器状态归**服务端**了 ⇒ 脚本的状态文件里不再有那两个起点
+#   ⇒ 「把起点往前拨」这件事只能由**服务端**的表来拨（Go 单测守着）。
 
 # 取最后一轮「本轮结束」里的某个计时器时长（分钟）。
 #
@@ -452,6 +480,8 @@ function Get-LastElapsed([string]$label) {
   return [double]$m.Groups[1].Value
 }
 Write-Host "══ 推送引擎自测 ══"
+# ⚠️ **v0.238.0（ADR #153）**：默认「服务端说：都还没到点」。
+Set-Alerts @{}
 
 # ═════════════════════════════════════════════════════════════════
 # 场景 1：同一个问题连着 5 轮 —— 只该推 1 次（洞 ① 告警风暴）
@@ -498,13 +528,13 @@ Set-Status @{ tpms_alert = $true; tpms_alert_wheels = @('左后'); tpms_alert_de
 Invoke-Watch | Out-Null
 $s = Read-StateJson
 Assert-Eq $true (Get-JsonProp (Get-JsonProp $s 'alerted') 'tpms') "成功轮之后记住了「已告知胎压异常」"
-Assert-True ($null -ne (Get-JsonProp $s 'unlocked_since')) "成功轮之后记下了未锁车计时"
+Assert-Eq $null (Get-JsonProp $s 'unlocked_since') "成功轮之后**不记**未锁车计时（计时器归服务端了 · ADR #153）"
 
 # 接着挂 3 轮
 1..3 | ForEach-Object { Invoke-Watch -UseHttp | Out-Null }
 $s = Read-StateJson
 Assert-Eq $true (Get-JsonProp (Get-JsonProp $s 'alerted') 'tpms') "挂掉期间「已告知胎压异常」没被冲掉"
-Assert-True ($null -ne (Get-JsonProp $s 'unlocked_since')) "挂掉期间未锁车计时没被冲掉"
+Assert-Eq $null (Get-JsonProp $s 'unlocked_since') "挂掉期间也不会冒出未锁车计时（那归服务端 · ADR #153）"
 Assert-Eq 3 (Get-JsonProp $s 'fail_count') "失败计数被正确累加"
 
 # ═════════════════════════════════════════════════════════════════
@@ -521,73 +551,86 @@ Assert-Eq 0 (Count-Push $pushes '胎压异常') "恢复后**没有**重推旧的
 # ═════════════════════════════════════════════════════════════════
 # 场景 6：未锁车超时（洞 ④）
 # ═════════════════════════════════════════════════════════════════
-Write-Host "── 场景 6：未锁车超时提醒"
+Write-Host "── 场景 6：未锁车超时提醒（结论由服务端给 · ADR #153）"
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
 Set-Status @{ locked = $false }
+Set-Alerts @{ unlocked_timeout = $false }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '已解锁超过') "刚解锁还没到 30 分钟 —— 不该吵"
+Assert-Eq 0 (Count-Push $pushes '已解锁超过') "服务端说还没到点 —— 不该吵"
 
-Age-Timer 'unlocked_since' 31
+# 服务端说超时了（并给出起点与时长）
+$sinceUtc = (Get-Date).ToUniversalTime().AddMinutes(-31).ToString('o')
+Set-Alerts @{ unlocked_timeout = $true; unlocked_minutes = 31; unlocked_since = $sinceUtc }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '已解锁超过') "解锁超过 30 分钟 —— 提醒 1 次"
+Assert-Eq 1 (Count-Push $pushes '已解锁超过') "服务端说超时 —— 提醒 1 次"
 
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
 Assert-Eq 1 (Count-Push $pushes '已解锁超过') "持续未锁 —— 不会重复提醒"
 
-Set-Status @{ locked = $true }
+# ⚠️ 文案里的分钟数**必须来自服务端**（脚本不许自己写死一个数）
+if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Set-Alerts @{ unlocked_timeout = $true; unlocked_minutes = 45; unlocked_since = $sinceUtc; unlock_timeout_minutes = 45 }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '车已锁好') "锁好了 —— 推「已恢复」"
+Assert-Eq 1 (Count-Push $pushes '已解锁超过 45 分钟') "阈值文案里的分钟数取自服务端（45，而不是脚本写死的 30）"
+
+Set-Alerts @{ unlocked_timeout = $false }
+Invoke-Watch | Out-Null
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '车已锁好') "服务端说好了 —— 推「已恢复」"
 
 # ═════════════════════════════════════════════════════════════════
 # 场景 7：车窗未关超时（洞 ④）
 # ═════════════════════════════════════════════════════════════════
-Write-Host "── 场景 7：车窗未关超时提醒"
+Write-Host "── 场景 7：车窗未关超时提醒（结论由服务端给 · ADR #153）"
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
 Set-Status @{ open_windows = @('左前窗') }
+Set-Alerts @{ window_open_timeout = $false }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "刚开着还没到 30 分钟 —— 不该吵"
+Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "服务端说还没到点 —— 不该吵"
 
-Age-Timer 'window_open_since' 31
+Set-Alerts @{ window_open_timeout = $true; window_open_minutes = 31; window_open_since = $sinceUtc }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "车窗开着超过 30 分钟 —— 提醒 1 次"
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "服务端说超时 —— 提醒 1 次"
 
-Set-Status @{ open_windows = @() }
+Set-Alerts @{ window_open_timeout = $false }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '车窗已关好') "车窗关好了 —— 推「已恢复」"
+Assert-Eq 1 (Count-Push $pushes '车窗已关好') "服务端说好了 —— 推「已恢复」"
 
 # ═════════════════════════════════════════════════════════════════
 # 场景 8：读不到 ≠ 关掉（计时器不许被重置）
 # ═════════════════════════════════════════════════════════════════
-Write-Host "── 场景 8：状态未知时计时器保持不动"
+Write-Host "── 场景 8：服务端给不出结论 ⇒ 两条都不判（也不推恢复）"
+#
+# ⚠️ **v0.238.0（ADR #153）**：这条规矩（读不到 ≠ 已经好了 ⇒ 计时保持不动）
+#   现在是**服务端**的判定（api/continuous_alerts.go ＋ 它的 Go 单测钉住）。
+#   脚本这边只剩一条：**服务端说给不出结论时，一条都不许推** ——
+#   推「已恢复」就是**假成功**（条件翻转 ≠ 事实恢复，v0.78.0 修过的那类）。
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
 Set-Status @{ locked = $false; open_windows = @('右前窗') }
+Set-Alerts @{ unlocked_timeout = $true; window_open_timeout = $true }
 Invoke-Watch | Out-Null
-$before = Read-StateJson
-Assert-True ($null -ne (Get-JsonProp $before 'unlocked_since')) "起点：未锁车计时已启动"
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '已解锁超过') "先按服务端的结论推一次未锁车"
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "先按服务端的结论推一次车窗未关"
 
-# 现在「读不到锁车状态」（null）与「读不到车窗状态」（null）
-Set-Status @{ locked = $null; open_windows = $null }
+# 现在服务端**给不出结论**（计时器状态读不到）⇒ 这两条**都不判**
+Set-Alerts @{ unlocked_timeout = $true; window_open_timeout = $true; state_known = $false }
 Invoke-Watch | Out-Null
-$after = Read-StateJson
-Assert-True ($null -ne (Get-JsonProp $after 'unlocked_since')) "锁车状态未知 ⇒ 未锁车计时**没被重置**"
-Assert-True ($null -ne (Get-JsonProp $after 'window_open_since')) "车窗状态未知 ⇒ 车窗计时**没被重置**"
-
-# 「确实锁好了」才清零
-Set-Status @{ locked = $true; open_windows = @() }
-Invoke-Watch | Out-Null
-$after2 = Read-StateJson
-Assert-Eq $null (Get-JsonProp $after2 'unlocked_since') "确认锁好了 ⇒ 未锁车计时清零"
-Assert-Eq $null (Get-JsonProp $after2 'window_open_since') "确认车窗全关 ⇒ 车窗计时清零"
+$pushes = @(Get-Pushes)
+Assert-Eq 1 (Count-Push $pushes '已解锁超过') "服务端没结论时**不许**再推未锁车告警"
+Assert-Eq 0 (Count-Push $pushes '车已锁好') "服务端没结论时**不许**推「已锁好」（那是假成功）"
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "服务端没结论时**不许**再推车窗告警"
+Assert-Eq 0 (Count-Push $pushes '车窗已关好') "服务端没结论时**不许**推「车窗已关好」（那是假成功）"
 
 # ═════════════════════════════════════════════════════════════════
 # 场景 9：首次运行不把「本来就在充电」当成「刚刚开始充电」
@@ -764,18 +807,21 @@ Assert-Eq 0 (Count-Push $pushes '故障码') "没有遥测块 —— 一条故�
 # ⚠ 旧版为什么没被抓到：
 #   旧断言只问「有没有超过 30 分钟」⇒ **31 分钟和 511 分钟都算过** ⇒ 绿灯。
 #   ⇒ 这里必须断言**具体分钟数**，否则这个洞还会回来。
-Write-Host "── 场景 23：计时器不被时区吃掉 8 小时"
+Write-Host "── 场景 23：服务端给的起点要按本地时间渲染（不被时区吃掉 8 小时）"
+#
+# ⚠️ **v0.238.0（ADR #153）**：起点与时长现在由**服务端**给（UTC 时间戳 ＋ 分钟数），
+#   脚本只负责把起点**渲染成本地时间**⇒ 那个 8 小时的洞就在这一步（还在脚本里）。
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
 Set-Status @{ locked = $false; open_windows = @('左前窗') }
-Invoke-Watch | Out-Null             # 第 1 轮：刚开着，计时从 0 起
-Age-Timer 'window_open_since' 31    # 把起点拨到 31 分钟前（写法与脚本一致：UTC + Z）
-Age-Timer 'unlocked_since' 31
+$sinceUtc = (Get-Date).ToUniversalTime().AddMinutes(-31).ToString('o')
+Set-Alerts @{ unlocked_timeout = $true; unlocked_minutes = 31; unlocked_since = $sinceUtc
+              window_open_timeout = $true; window_open_minutes = 31; window_open_since = $sinceUtc }
 Invoke-Watch | Out-Null
 $winM = Get-LastElapsed '车窗'
 $unlM = Get-LastElapsed '未锁'
-Assert-True ($null -ne $winM -and $winM -ge 30 -and $winM -le 33) "31 分钟前开的窗 ⇒ 计时器应读出 31 分钟左右，实际 $winM 分钟（读成 511 就是那个 8 小时的时区错）"
-Assert-True ($null -ne $unlM -and $unlM -ge 30 -and $unlM -le 33) "31 分钟前解锁 ⇒ 计时器应读出 31 分钟左右，实际 $unlM 分钟"
+Assert-True ($null -ne $winM -and $winM -ge 30 -and $winM -le 33) "服务端说持续 31 分钟 ⇒ 日志里应读出 31 分钟左右，实际 $winM 分钟（读成 511 就是那个 8 小时的时区错）"
+Assert-True ($null -ne $unlM -and $unlM -ge 30 -and $unlM -le 33) "服务端说持续 31 分钟 ⇒ 日志里应读出 31 分钟左右，实际 $unlM 分钟"
 
 # 正文里的起点必须是**真实起点**（本地时间），不能早 8 小时。
 $winBody = ''
@@ -938,28 +984,24 @@ Assert-Eq $monthSlot (Get-JsonProp $s 'last_battery_brief_slot') "没有记录�
 #   车其实已经锁好了，但服务端给的是「车断线前的最后已知值」（locked_stale=true）
 #   ⇒ 脚本若把它当**事实** ⇒ 未锁车计时器持续走 ⇒ 30 分钟后必推一条假告警。
 #   （实测：车已锁好，却收到「已解锁超过 30 分钟」。）
-Write-Host "── 场景 36：stale 的锁车状态 ⇒ 不启动计时器、不推"
-Set-Status @{ locked = $false; locked_stale = $true }
+Write-Host "── 场景 36~37：stale ⇒ **服务端**不当它是事实（判定归服务端 · ADR #153）"
+#
+# ⚠️ 这两条规矩（stale ⇒ 当作「读不到」⇒ 计时器保持不动；读不到 ≠ 没锁）
+#   现在由**服务端**判（api/continuous_alerts.go），并由**它的 Go 单测**钉住。
+#   脚本这边要守的是另一半：**服务端说没超时 / 给不出结论 ⇒ 一条都不推**。
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Set-Status @{ locked = $false; locked_stale = $true }
+Set-Alerts @{ unlocked_timeout = $false }
 Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -eq (Get-JsonProp $s 'unlocked_since')) "stale 的锁车状态 ⇒ 不启动未锁车计时（读不到 ≠ 没锁）"
 $pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '已解锁超过') "stale ⇒ 不推未锁车告警"
+Assert-Eq 0 (Count-Push $pushes '已解锁超过') "服务端说没超时 ⇒ 不推未锁车告警"
 
-Write-Host "── 场景 37：已经在计时 ⇒ 状态转 stale ⇒ 计时器保持不动"
-Set-Status @{ locked = $false }
-Reset-Log
-if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+# 服务端**给不出结论**（计时器状态读不到）⇒ 也不许推「已锁好」（那是假成功）
+Set-Alerts @{ unlocked_timeout = $false; state_known = $false }
 Invoke-Watch | Out-Null
-$s = Read-StateJson
-$before = Get-JsonProp $s 'unlocked_since'
-Assert-True ($null -ne $before) "先正常计时一轮（stale=false）"
-Set-Status @{ locked = $false; locked_stale = $true }
-Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-Eq $before (Get-JsonProp $s 'unlocked_since') "状态转 stale ⇒ 计时器**保持不动**（读不到 ≠ 已经好了）"
+$pushes = @(Get-Pushes)
+Assert-Eq 0 (Count-Push $pushes '车已锁好') "服务端给不出结论 ⇒ **不许**推「已锁好」（那是假成功）"
 
 # ═════════════════════════════════════════════════════════════════
 # 场景 38：陈旧的车窗结论 ⇒ 当作「读不到」（用户反馈 #226 的同款风险）
@@ -968,15 +1010,14 @@ Assert-Eq $before (Get-JsonProp $s 'unlocked_since') "状态转 stale ⇒ 计时
 # ⚠ 守的是**车窗版**的同一条假告警：
 #   车离线时遥测给的是「断线前的最后已知值」（open_windows_stale=true）
 #   ⇒ 脚本若把它当事实 ⇒ 「车窗未关」计时器持续走 ⇒ 30 分钟后必推假告警。
-Write-Host "── 场景 38：陈旧的车窗结论 ⇒ 不启动计时器、不推"
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $true }
+Write-Host "── 场景 38：陈旧的车窗结论 ⇒ **服务端**不当它是事实（判定归服务端 · ADR #153）"
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
+Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $true }
+Set-Alerts @{ window_open_timeout = $false }
 Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "陈旧的车窗结论 ⇒ 不启动车窗计时（读不到 ≠ 开着）"
 $pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "陈旧 ⇒ 不推车窗未关告警"
+Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "服务端说没超时 ⇒ 不推车窗未关告警"
 
 # ══════════════════════════════════════════════════════════════════
 # ══════════════════════════════════════════════════════════════════
@@ -992,54 +1033,34 @@ Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "陈旧 ⇒ 不推车窗�
 # ⚠ 还要守「**不推假的恢复**」：告警推过之后用户**没关窗直接开走」
 #   ⇒ 若在行驶中把条件判成「好了」⇒ 下降沿推出「✅ 车窗已关好」⇒ 而窗其实还开着
 #   ⇒ 那是 v0.78.0 修过的那类**假成功**（充电结束 ≠ 充电完成）。
-Write-Host "── 场景 39：行驶中 ⇒ 车窗计时打断、且不推假恢复"
+Write-Host "── 场景 39：服务端说「跳过」⇒ 一条都不推（尤其不推假恢复）"
+#
+# ⚠️ **v0.238.0（ADR #153）**：「行驶中 / 不知道在不在动 ⇒ 整条判定跳过」
+#   现在由**服务端**说（ADR #128 的规矩，判定搬回服务端）⇒ 脚本照做即可。
+#   脚本这边要守的是**假成功**那条：告警推过之后用户**没关窗直接开走**，
+#   服务端说「跳过」⇒ 脚本**不许**把条件判成「好了」⇒ 不许推「✅ 车窗已关好」。
 Reset-Log
 if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
-
-# ① 行驶中 ⇒ 不启动计时器
 Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $true }
-Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "行驶中 ⇒ 不启动车窗计时（那 30 分钟该从停车那一刻起算）"
 
-# ② 停着 ⇒ 正常起算；满 30 分钟 ⇒ 推一次告警
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
-Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "停着 ⇒ 正常开始计时"
-Age-Timer 'window_open_since' 31
+# ① 服务端说还没到点 ⇒ 不推
+Set-Alerts @{ window_open_timeout = $false }
 Invoke-Watch | Out-Null
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "停着开着超过 30 分钟 —— 提醒 1 次"
+Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "服务端说还没到点 ⇒ 不推"
 
-# ③ 告警推过之后，用户没关窗直接开走 ⇒ 计时打断，且**不推**假的「已关好」
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $true }
+# ② 服务端说超时 ⇒ 推一次
+Set-Alerts @{ window_open_timeout = $true; window_open_minutes = 31; window_open_since = $sinceUtc }
 Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -eq (Get-JsonProp $s 'window_open_since')) "行驶中 ⇒ 计时被打断（停车后重新起算）"
 $pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '车窗已关好') "行驶中 ⇒ 不推「车窗已关好」（那是一条假成功 —— 窗还开着）"
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "服务端说超时 ⇒ 提醒 1 次"
 
-# ④ 停下车来（窗还开着）⇒ 重新起算；还没到 30 分钟 ⇒ 不推
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
+# ③ 告警推过之后，用户没关窗直接开走 ⇒ 服务端说「跳过」⇒ **不推**假的「已关好」
+Set-Alerts @{ window_open_timeout = $false; window_judgement_skipped = $true }
 Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "停下车 ⇒ 重新开始计时"
 $pushes = @(Get-Pushes)
-Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "停下车（还没到 30 分钟）⇒ 不重推车窗告警"
-
-# ⑤ 「不知道车在不在动」（服务端没给 moving_now）⇒ 计时保持不动，且不推
-Reset-Log
-if (Test-Path -LiteralPath $StateFile) { Remove-Item -LiteralPath $StateFile -Force }
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $false }
-Invoke-Watch | Out-Null
-Age-Timer 'window_open_since' 31
-Set-Status @{ open_windows = @('左前窗'); open_windows_stale = $false; moving_now = $null }
-Invoke-Watch | Out-Null
-$s = Read-StateJson
-Assert-True ($null -ne (Get-JsonProp $s 'window_open_since')) "不知道 ⇒ 计时保持不动（既不启动也不清零）"
-$pushes = @(Get-Pushes)
-Assert-Eq 0 (Count-Push $pushes '车窗未关超过') "不知道 ⇒ 不推车窗告警（不确定车停没停）"
+Assert-Eq 0 (Count-Push $pushes '车窗已关好') "服务端说「跳过」⇒ 不推「车窗已关好」（那是一条假成功 —— 窗还开着）"
+Assert-Eq 1 (Count-Push $pushes '车窗未关超过') "服务端说「跳过」⇒ 也不许再推告警"
 
 
 # ═════════════════════════════════════════════════════════════════
@@ -1239,6 +1260,27 @@ Assert-Eq 1 (Count-Push @(Get-Pushes) '充电花费') "两条都到期 ⇒ 推�
 Assert-Eq 0 (Count-Push @(Get-Pushes) '用车能耗') "两条都到期 ⇒ 用车时段那条让位（不连着来两条）"
 $env:WATCH_ENERGY_PERIOD_ENABLED = '0'
 $env:WATCH_CHARGE_COST_ENABLED = '0'
+
+# ═════════════════════════════════════════════════════════════════
+# 场景：脚本里**不许**再有自己的一份阈值判定（ADR #153 的护栏）
+# ═════════════════════════════════════════════════════════════════
+#
+# ⚠️ 守的是「判定写在两处」那个老毛病（ADR #38）：
+#   脚本里只要还留着一个「30 分钟」或一个自己的计时器，
+#   改一边就打架 ⇒ 而车主看到的是**互相矛盾的两个渠道**。
+#
+# ⚠️ 判据是**源码级**的（不看写法形态）：只要脚本里还出现
+#   「自己的阈值参数」「自己算时长」「自己记那两个起点」，就报红。
+Write-Host "── 场景：脚本里没有自己的阈值判定"
+$src = Get-Content -LiteralPath $WatchCar -Raw -Encoding utf8
+Assert-True (-not $src.Contains('UnlockTimeoutMinutes')) "脚本里不该再有「未锁车阈值」参数（判定归服务端）"
+Assert-True (-not $src.Contains('WindowTimeoutMinutes')) "脚本里不该再有「车窗阈值」参数（判定归服务端）"
+# ⚠️ 查的是**函数定义**（不是名字出现）—— 脚本里那句「Get-SinceMinutes 删掉了」
+#   的**注释**里当然还有这个名字 ⇒ 查名字会把正确的注释也判红。
+Assert-True (-not $src.Contains('function Get-SinceMinutes')) "脚本里不该再自己算「持续了多久」（服务端给结论）"
+Assert-True (-not $src.Contains("unlocked_since    = `$unlockedSince")) "脚本里不该再记未锁车计时起点（那是两份事实源）"
+Assert-True (-not $src.Contains("window_open_since = `$windowSince")) "脚本里不该再记车窗计时起点（那是两份事实源）"
+Assert-True ($src.Contains('continuous_alerts')) "脚本必须去**服务端**取持续状态告警的结论"
 
 # ═════════════════════════════════════════════════════════════════
 # 清理 + 汇总
