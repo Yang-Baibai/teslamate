@@ -798,18 +798,20 @@ UN=$(echo "$TH" | python -c "import json,sys;print(int(json.load(sys.stdin)['pus
 WN=$(echo "$TH" | python -c "import json,sys;print(int(json.load(sys.stdin)['push_timeouts']['window_minutes']))" 2>/dev/null)
 if [ -n "$UN" ] && [ -n "$WN" ]; then
   # 上界是 1440 ⇒ 到顶了就往下探一格（别拿越界值当探针，那测的是拒收不是写入）。
-  PU="$UN"; [ "$PU" -ge 1440 ] && PU=$((UN-1)) || PU=$((UN+1))
-  PW="$WN"; [ "$PW" -ge 1440 ] && PW=$((WN-1)) || PW=$((WN+1))
+  # ⚠️ 变量名带 TH_ 前缀：本脚本后面还有一个 `PU`（POSTGRES_USER）—— 同名会把它覆盖成
+  #    一个数字 ⇒ psql 报 `role "31" does not exist`（v0.241.0 实测踩到）。
+  TH_P1="$UN"; [ "$TH_P1" -ge 1440 ] && TH_P1=$((UN-1)) || TH_P1=$((UN+1))
+  TH_P2="$WN"; [ "$TH_P2" -ge 1440 ] && TH_P2=$((WN-1)) || TH_P2=$((WN+1))
   BG=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    -d "{\"values\":{\"unlock_timeout_minutes\":$PU,\"window_timeout_minutes\":$PW}}" \
+    -d "{\"values\":{\"unlock_timeout_minutes\":$TH_P1,\"window_timeout_minutes\":$TH_P2}}" \
     "$B/api/v1/thresholds")
-  echo "$BG" | PU="$PU" PW="$PW" python -c "
+  echo "$BG" | TH_P1="$TH_P1" TH_P2="$TH_P2" python -c "
 import json,os,sys
 d=json.load(sys.stdin)
 assert len(d.get('items') or []) == 10, '批量写入后应仍返回 10 项'
 by={i['key']: i['value'] for i in d['items']}
-assert by['unlock_timeout_minutes'] == float(os.environ['PU']), '未锁车阈值没写进去'
-assert by['window_timeout_minutes'] == float(os.environ['PW']), '车窗阈值没写进去'
+assert by['unlock_timeout_minutes'] == float(os.environ['TH_P1']), '未锁车阈值没写进去'
+assert by['window_timeout_minutes'] == float(os.environ['TH_P2']), '车窗阈值没写进去'
 " 2>/dev/null \
     && ok "thresholds 批量写入（一次写两项，回读生效）" || fail "thresholds 批量写入"
   # 改回原值（**必须还原**：别把冒烟探针留在车主的配置里）。
@@ -829,12 +831,18 @@ else
 fi
 
 # 18d. 拒收文案必须是**中文名**（不出现英文键名），而且**不落库**。
-BR=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"values":{"tpms_min_bar":9}}' -o /tmp/smoke_th_bad.json -w '%{http_code}' "$B/api/v1/thresholds")
+#
+# ⚠️ 正文与状态码**一次取回**（同一行用 | 分隔）：不要走 `-o /tmp/...` ——
+#    Git Bash 的 /tmp 与 Windows python 看到的 /tmp 不是同一个目录
+#    ⇒ python 打开的是另一个文件（或打不开）⇒ 判据必挂（v0.241.0 实测踩到）。
+BADOUT=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"values":{"tpms_min_bar":9}}' -w '|%{http_code}' "$B/api/v1/thresholds")
+BR="${BADOUT##*|}"
+BADBODY="${BADOUT%|*}"
 if [ "$BR" = "400" ]; then
-  python -c "
-import io,sys
-body=io.open('/tmp/smoke_th_bad.json',encoding='utf-8').read()
+  echo "$BADBODY" | python -c "
+import json,sys
+body=sys.stdin.read()
 assert '胎压正常下限' in body, '拒收文案里没有中文名: %r' % body[:200]
 assert 'tpms_min_bar' not in body, '拒收文案里出现了英文键名（车主看不懂）: %r' % body[:200]
 " 2>/dev/null \
