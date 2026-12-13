@@ -89,7 +89,11 @@ fun SettingsThresholdsPage(
     }
 
     /**
-     * 保存：**原样提交** ⇒ 服务端拒绝时**原样显示服务端给的原因**。
+     * 保存：**一次批量提交**（v0.241.0 · ADR #155）⇒ 服务端一次判定、一次落库。
+     *
+     * ⚠️ 成功时服务端把**写完之后的全量视图**直接返回 ⇒ 用它刷新界面
+     * （不必再读一次 ⇒ 也就没有「读回来的那一刻又被别人改了」这种窗口）。
+     * ⚠️ 失败时**逐字**显示服务端那句话（含它给的中文名），不改写、不自己另写一套。
      */
     fun save() {
         val client = api ?: return
@@ -105,40 +109,22 @@ fun SettingsThresholdsPage(
         saveError = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                applyThresholdEdits(plan.edits) { edit ->
-                    runCatching { client.setThreshold(edit.key, edit.value) }
-                        .fold(
-                            onSuccess = { ThresholdAttempt(applied = true) },
-                            onFailure = { e ->
-                                ThresholdAttempt(applied = false, reason = e.message ?: "保存失败")
-                            },
-                        )
-                }
-            }
-            // ⚠️ 写完**重新读一次** ⇒ 界面上显示的是**服务端**的当前生效值
-            // （不是我们「以为」写进去了的那个数）。
-            val refreshed = runCatching { withContext(Dispatchers.IO) { client.thresholds() } }.getOrNull()
-            if (refreshed != null) {
-                val failedKeys = result.failures.map { it.key }.toSet()
-                view = refreshed
-                drafts = refreshed.items.associate { item ->
-                    // 没写进去的那几项**保留用户的草稿**（别把人家填的抹掉）
-                    item.key to if (item.key in failedKeys) {
-                        drafts[item.key] ?: formatThresholdNumber(item.value)
-                    } else {
-                        formatThresholdNumber(item.value)
-                    }
-                }
+                runCatching { client.setThresholds(thresholdBatch(plan.edits)) }
             }
             busy = false
-            if (result.allApplied) {
-                saved = true
-                saveError = null
-            } else {
-                saved = false
-                // ⚠️ **逐字**用服务端给的原因（不改写、不自己另写一套）。
-                saveError = result.failures.joinToString("；") { it.reason }
-            }
+            result
+                .onSuccess { v ->
+                    view = v
+                    drafts = v.items.associate { it.key to formatThresholdNumber(it.value) }
+                    saved = true
+                    saveError = null
+                }
+                .onFailure { e ->
+                    // ⚠️ 失败时**保留用户填的草稿**（别把人家改的东西抹掉）：
+                    // 服务端一项都没写 ⇒ 界面上「当前生效」仍是服务端那份，草稿还在输入框里。
+                    saved = false
+                    saveError = e.message ?: "保存失败"
+                }
         }
     }
 
@@ -239,7 +225,7 @@ fun SettingsThresholdsPage(
         }
         // ── 底部固定：保存 ＋ 反馈 ─────────────────────────────────
         //
-        // ⚠️ **为什么固定在底部**：这一页有 **8 项**（每项 4~5 行）⇒ 按钮若放在卡片末尾，
+        // ⚠️ **为什么固定在底部**：这一页有 **10 项**（每项 4~5 行）⇒ 按钮若放在卡片末尾，
         // 车主改完上面那项要**一路滚到底**才找得到「保存」⇒ 反馈必须落在**用户视线所在处**。
         Column(
             Modifier

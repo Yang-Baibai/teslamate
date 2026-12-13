@@ -4,13 +4,21 @@ import com.teslamate.app.ThresholdItem
 import java.math.BigDecimal
 
 /**
- * ⚠️ **v0.237.0（阶段④第 2 轮 · ADR #152）：告警阈值的编辑逻辑（纯函数 ⇒ JVM 单测钉得住）**。
+ * ⚠️ **v0.241.0（ADR #155）：告警阈值的编辑逻辑（纯函数 ⇒ JVM 单测钉得住）**。
  *
  * ## 这一层只做三件事
  *
  * ① 把**服务端给的元信息**变成界面上的字（格式化）；
  * ② 算出**哪些要提交**（草稿与服务端当前值不同才算）；
- * ③ 写失败时**换个顺序再试**（见 [applyThresholdEdits]）。
+ * ③ 把要提交的改动摊成**一次批量请求的载荷**（见 [thresholdBatch]）。
+ *
+ * ## 为什么是「一次批量」而不是「逐项写」
+ *
+ * 服务端的阈值之间有**组合关系**（例：胎压下限必须小于上限）⇒ 逐项写时，
+ * 先写的那一笔会落在「暂时不成立」的状态里被拒（v0.237.0 只能靠「换顺序再试」，
+ * 两轮请求、而 App 并不知道哪两项是一对）。
+ * v0.241.0 起服务端有**批量写入端点**（一次判定、一次落库 · ADR #155）
+ * ⇒ App 把改动**一次交出**，成对改动不再需要重试。
  *
  * ## 明确**不做**的事（ADR #38 / #150 的老规矩）
  *
@@ -23,21 +31,13 @@ import java.math.BigDecimal
 /** 一次待提交的阈值改动。 */
 data class ThresholdEdit(
     val key: String,
-    /** 服务端给的中文名（失败时用来指认是哪一项）。 */
+    /** 服务端给的中文名（服务端拒收时**它自己**会点名，这里只用于本地格式报错）。 */
     val label: String,
-    /** 用户填的新值。 */
+    /** 用户填的新值（**原样**，不经客户端夹取）。 */
     val value: Double,
 )
 
-/** 一次写入尝试的结果。 */
-data class ThresholdAttempt(
-    /** 写成功了吗。 */
-    val applied: Boolean,
-    /** 服务端给的原因（**逐字**）；成功时为 null。 */
-    val reason: String? = null,
-)
-
-/** 一条没写进去的改动。 */
+/** 一条没提交的改动。 */
 data class ThresholdFailure(
     val key: String,
     val label: String,
@@ -46,17 +46,6 @@ data class ThresholdFailure(
     /** true = **服务端**拒绝的；false = 客户端根本没发出去（填的不是数字）。 */
     val fromServer: Boolean,
 )
-
-/** 一次「保存」的结果。 */
-data class ThresholdSaveResult(
-    /** 写成功了的改动。 */
-    val applied: List<ThresholdEdit> = emptyList(),
-    /** 没写进去的改动（含原因）。 */
-    val failures: List<ThresholdFailure> = emptyList(),
-) {
-    /** 全都写进去了吗。 */
-    val allApplied: Boolean get() = failures.isEmpty()
-}
 
 /**
  * 阈值的数字：去掉多余的 0、不出现科学计数法。
@@ -122,57 +111,11 @@ fun planThresholdEdits(
 }
 
 /**
- * 最多写几轮（第一轮 ＋ 一轮重试）。
+ * 把改动摊成**一次批量请求**的载荷（键 → 值）。
  *
- * ⚠️ 两轮够用的理由：服务端的阈值是**三对互相独立**的关系
- * （下限/上限、注意/过期、严重偏低/低电量）⇒ 一轮落地之后，第二轮必然能成。
+ * ⚠️ 只做「摊平」这一件事：**不排序、不分组、不拆对** —— 哪些键互相约束
+ * **只有服务端知道**（ADR #38 / #150）⇒ App 一次全交出，由服务端一次判定、一次落库。
+ * ⚠️ 值**原样**放进载荷（不夹到 min/max 之间）⇒ 越界由服务端拒收并说明原因。
  */
-const val MAX_WRITE_PASSES = 2
-
-/**
- * 把改动写回去：**写失败的不立刻放弃，换个顺序再试一轮**。
- *
- * ## 为什么需要它
- *
- * 服务端的阈值之间有**组合关系**（例：胎压下限必须小于上限）⇒
- * 一次改一对时，先写的那一笔可能落在「暂时不成立」的状态里而被拒
- * （例：下限 2.5→3.5、上限 3.3→4.0 ⇒ 先写下限会被拒）。
- *
- * ## 关键：**App 不知道**那些组合规则
- *
- * ⚠️ 组合规则**只在服务端一处**（ADR #38 / #150）⇒
- * App **不许**把「哪些键是一对」抄一份（抄了就漂 ⇒ 两端口径打架）。
- * ⇒ 这里用的是**与规则无关**的办法：**先写别的，再回来重试**。
- *
- * @param attempt 真正写一笔（由调用方注入网络实现；纯函数 ⇒ 单测可钉）。
- */
-fun applyThresholdEdits(
-    edits: List<ThresholdEdit>,
-    attempt: (ThresholdEdit) -> ThresholdAttempt,
-): ThresholdSaveResult {
-    val applied = mutableListOf<ThresholdEdit>()
-    val reasons = mutableMapOf<String, String>()
-    val pending = edits.toMutableList()
-    var pass = 0
-    while (pending.isNotEmpty() && pass < MAX_WRITE_PASSES) {
-        pass++
-        var progressed = false
-        val iterator = pending.iterator()
-        while (iterator.hasNext()) {
-            val edit = iterator.next()
-            val res = attempt(edit)
-            if (res.applied) {
-                applied += edit
-                iterator.remove()
-                progressed = true
-            } else {
-                reasons[edit.key] = res.reason ?: "服务端没说明原因"
-            }
-        }
-        if (!progressed) break
-    }
-    val failures = pending.map { e ->
-        ThresholdFailure(e.key, e.label, reasons[e.key] ?: "服务端没说明原因", true)
-    }
-    return ThresholdSaveResult(applied, failures)
-}
+fun thresholdBatch(edits: List<ThresholdEdit>): Map<String, Double> =
+    edits.associate { it.key to it.value }

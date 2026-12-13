@@ -7,6 +7,8 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,6 +82,10 @@ const (
 	thresholdKeyLowBatterySoc            = "low_battery_soc"
 	thresholdKeyLowBatterySevereSoc      = "low_battery_severe_soc"
 	thresholdKeyLowBatteryParkedAgeHours = "low_battery_parked_age_hours"
+	// ⚠️ v0.241.0：这两个原来只是「服务端固定值」（只读透出）⇒ 现在**进可配置表**
+	//（ADR #155）⇒ 车主能在 App 的「告警阈值」页改「未锁车提醒多久 / 车窗未关多久」。
+	thresholdKeyUnlockTimeoutMinutes = "unlock_timeout_minutes"
+	thresholdKeyWindowTimeoutMinutes = "window_timeout_minutes"
 )
 
 // thresholdSpecs 全部可配置阈值（**顺序 = 响应里的顺序** ⇒ 稳定）。
@@ -163,6 +169,31 @@ var thresholdSpecs = []thresholdSpec{
 		Max:     72,
 		Integer: true,
 	},
+	// ⚠️ **v0.241.0（ADR #155）**：这两个原来是推送侧那两个 30 分钟（只读透出），
+	// 现在**同一张表里可配置** ⇒ 「未锁车提醒多久」由车主定，判定仍在服务端一处。
+	//
+	// Max 取 1440（24 小时）：再长就等于「关掉这两条提醒」，而**关掉**应该走
+	// 「把值调大」之外的显式开关（本轮没有那个开关 ⇒ 不许用 0 表示关）。
+	{
+		Key:     thresholdKeyUnlockTimeoutMinutes,
+		Label:   "未锁车提醒（分钟）",
+		Note:    "这么久没上锁就提醒",
+		Unit:    "分钟",
+		Default: UnlockTimeoutMinutes,
+		Min:     1,
+		Max:     1440,
+		Integer: true,
+	},
+	{
+		Key:     thresholdKeyWindowTimeoutMinutes,
+		Label:   "车窗未关提醒（分钟）",
+		Note:    "停着开着窗这么久就提醒",
+		Unit:    "分钟",
+		Default: WindowTimeoutMinutes,
+		Min:     1,
+		Max:     1440,
+		Integer: true,
+	},
 }
 
 // thresholdSpecFor 按键取清单项（找不到 = nil）。
@@ -191,6 +222,10 @@ type Thresholds struct {
 	LowBatterySoc            int
 	LowBatterySevereSoc      int
 	LowBatteryParkedAgeHours int
+	// UnlockTimeoutMinutes / WindowTimeoutMinutes 推送侧那两条「持续状态」
+	// 的提醒时长（v0.241.0 起可配置 · ADR #155）。
+	UnlockTimeoutMinutes int
+	WindowTimeoutMinutes int
 }
 
 // defaultThresholds 现行阈值（**默认值的事实源 = api/alerts.go 的常量**）。
@@ -206,6 +241,8 @@ func defaultThresholds() Thresholds {
 		LowBatterySoc:            LowBatterySoc,
 		LowBatterySevereSoc:      LowBatterySevereSoc,
 		LowBatteryParkedAgeHours: LowBatteryParkedAgeHours,
+		UnlockTimeoutMinutes:     UnlockTimeoutMinutes,
+		WindowTimeoutMinutes:     WindowTimeoutMinutes,
 	}
 }
 
@@ -228,6 +265,10 @@ func (t Thresholds) get(key string) float64 {
 		return float64(t.LowBatterySevereSoc)
 	case thresholdKeyLowBatteryParkedAgeHours:
 		return float64(t.LowBatteryParkedAgeHours)
+	case thresholdKeyUnlockTimeoutMinutes:
+		return float64(t.UnlockTimeoutMinutes)
+	case thresholdKeyWindowTimeoutMinutes:
+		return float64(t.WindowTimeoutMinutes)
 	}
 	return 0
 }
@@ -251,6 +292,10 @@ func (t *Thresholds) set(key string, v float64) bool {
 		t.LowBatterySevereSoc = int(v)
 	case thresholdKeyLowBatteryParkedAgeHours:
 		t.LowBatteryParkedAgeHours = int(v)
+	case thresholdKeyUnlockTimeoutMinutes:
+		t.UnlockTimeoutMinutes = int(v)
+	case thresholdKeyWindowTimeoutMinutes:
+		t.WindowTimeoutMinutes = int(v)
 	default:
 		return false
 	}
@@ -268,18 +313,40 @@ func thresholdsMap(t Thresholds) map[string]float64 {
 
 // ---------- 校验 ----------
 
+// thresholdNumText 阈值的数字写法（去掉多余的 0：2.5 / 9 / 30）。
+//
+// ⚠️ 用 `-1` 精度（最短往返）而不是 `%g`：%g 会把 1440 印成 1440、但把 0.05 印成
+// 0.05 也可能变成科学计数法（看数值）⇒ 车主读不懂的那种写法。
+func thresholdNumText(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// thresholdLabel 键 → 中文名（**拒收文案必须说人话**）。
+//
+// ⚠️ **v0.241.0（ADR #155）**：拒收文案原来印的是**英文键名**（如 tpms_min_bar）
+// ⇒ 车主在 App 的「告警阈值」页看到的是「tpms_min_bar 的取值 9 超出允许范围」
+// ⇒ 他根本不知道那是哪一项 ⇒ 所以改用服务端自己那份中文名（元信息的**同一份**）。
+func thresholdLabel(key string) string {
+	if sp := thresholdSpecFor(key); sp != nil {
+		return sp.Label
+	}
+	return key
+}
+
 // validateThresholdValue 单个值的合法性（范围 + 整数性）。
 //
 // ⚠️ **不许静默截断**：越界就是越界 ⇒ 写入时直接拒绝（400）。
+// ⚠️ 文案里只说**中文名**，不出现英文键名（车主看不懂键名）。
 func validateThresholdValue(sp thresholdSpec, v float64) error {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return fmt.Errorf("%s 的取值不是一个有限的数", sp.Key)
+		return fmt.Errorf("「%s」的取值不是一个有限的数", sp.Label)
 	}
 	if v < sp.Min || v > sp.Max {
-		return fmt.Errorf("%s 的取值 %g 超出允许范围 %g~%g", sp.Key, v, sp.Min, sp.Max)
+		return fmt.Errorf("「%s」的取值 %s 超出允许范围 %s~%s",
+			sp.Label, thresholdNumText(v), thresholdNumText(sp.Min), thresholdNumText(sp.Max))
 	}
 	if sp.Integer && v != math.Trunc(v) {
-		return fmt.Errorf("%s 的取值 %g 必须是整数", sp.Key, v)
+		return fmt.Errorf("「%s」的取值 %s 必须是整数", sp.Label, thresholdNumText(v))
 	}
 	return nil
 }
@@ -291,13 +358,18 @@ func validateThresholdValue(sp thresholdSpec, v float64) error {
 //	· 严重偏低 < 低电量（否则「严重」永远不成立）
 func validateThresholdSet(t Thresholds) error {
 	if t.TpmsMinBar >= t.TpmsMaxBar {
-		return fmt.Errorf("胎压正常下限 %g 必须小于上限 %g", t.TpmsMinBar, t.TpmsMaxBar)
+		return fmt.Errorf("「%s」必须小于「%s」（现在是 %s 与 %s）",
+			thresholdLabel(thresholdKeyTpmsMinBar), thresholdLabel(thresholdKeyTpmsMaxBar),
+			thresholdNumText(t.TpmsMinBar), thresholdNumText(t.TpmsMaxBar))
 	}
 	if t.DataWarnHours >= t.DataStaleHours {
-		return fmt.Errorf("数据注意 %d 小时必须小于过期 %d 小时", t.DataWarnHours, t.DataStaleHours)
+		return fmt.Errorf("「%s」必须小于「%s」（现在是 %d 与 %d）",
+			thresholdLabel(thresholdKeyDataWarnHours), thresholdLabel(thresholdKeyDataStaleHours),
+			t.DataWarnHours, t.DataStaleHours)
 	}
 	if t.LowBatterySevereSoc >= t.LowBatterySoc {
-		return fmt.Errorf("严重偏低阈值 %d%% 必须小于低电量阈值 %d%%",
+		return fmt.Errorf("「%s」必须小于「%s」（现在是 %d 与 %d）",
+			thresholdLabel(thresholdKeyLowBatterySevereSoc), thresholdLabel(thresholdKeyLowBatterySoc),
 			t.LowBatterySevereSoc, t.LowBatterySoc)
 	}
 	return nil
@@ -322,6 +394,16 @@ ON CONFLICT (key) DO UPDATE
    SET value = EXCLUDED.value, updated_at = now()`
 
 const sqlDeleteThreshold = `DELETE FROM tm_alert_thresholds WHERE key = $1`
+
+// sqlUpsertThresholdsBatch 一次写多项（**一条语句 ⇒ 原子**，ADR #155）。
+//
+// ⚠️ 为什么不是「把单条 upsert 循环放进一个事务」：一条语句本身就是原子的，
+// 还少一层事务管理（少一类「忘了 rollback」的坑）。
+const sqlUpsertThresholdsBatch = `
+INSERT INTO tm_alert_thresholds (key, value, updated_at)
+SELECT k, v, now() FROM unnest($1::text[], $2::double precision[]) AS t(k, v)
+ON CONFLICT (key) DO UPDATE
+   SET value = EXCLUDED.value, updated_at = now()`
 
 // ensureThresholdsTable 建表（启动时调用一次）。
 //
@@ -359,7 +441,8 @@ func applyThresholdOverrides(base Thresholds, overrides map[string]float64) (Thr
 			continue
 		}
 		if err := validateThresholdValue(*sp, v); err != nil {
-			rejected = append(rejected, key+"（"+err.Error()+"）")
+			// ⚠️ err 里已经是**中文名**（车主看得懂）⇒ 不再前缀英文键名。
+			rejected = append(rejected, err.Error())
 			continue
 		}
 		th.set(key, v)
@@ -369,15 +452,18 @@ func applyThresholdOverrides(base Thresholds, overrides map[string]float64) (Thr
 	case th.TpmsMinBar >= th.TpmsMaxBar:
 		th.TpmsMinBar = base.TpmsMinBar
 		th.TpmsMaxBar = base.TpmsMaxBar
-		rejected = append(rejected, "tpms_min_bar/tpms_max_bar（下限不小于上限）")
+		rejected = append(rejected, thresholdLabel(thresholdKeyTpmsMinBar)+" / "+
+			thresholdLabel(thresholdKeyTpmsMaxBar)+"（下限不小于上限 ⇒ 这一对已退回默认值）")
 	case th.DataWarnHours >= th.DataStaleHours:
 		th.DataWarnHours = base.DataWarnHours
 		th.DataStaleHours = base.DataStaleHours
-		rejected = append(rejected, "data_warn_hours/data_stale_hours（注意不小于过期）")
+		rejected = append(rejected, thresholdLabel(thresholdKeyDataWarnHours)+" / "+
+			thresholdLabel(thresholdKeyDataStaleHours)+"（注意不小于过期 ⇒ 这一对已退回默认值）")
 	case th.LowBatterySevereSoc >= th.LowBatterySoc:
 		th.LowBatterySevereSoc = base.LowBatterySevereSoc
 		th.LowBatterySoc = base.LowBatterySoc
-		rejected = append(rejected, "low_battery_soc/low_battery_severe_soc（严重偏低不小于低电量）")
+		rejected = append(rejected, thresholdLabel(thresholdKeyLowBatterySevereSoc)+" / "+
+			thresholdLabel(thresholdKeyLowBatterySoc)+"（严重偏低不小于低电量 ⇒ 这一对已退回默认值）")
 	}
 	return th, rejected
 }
@@ -455,13 +541,12 @@ type thresholdsResponse struct {
 	UpdatedAt *time.Time `json:"updated_at"`
 	// Rejected 被拒绝/被丢弃的覆盖（**不悄悄丢掉**）。
 	Rejected []string `json:"rejected"`
-	// PushTimeouts 推送侧那两个**固定**的时间阈值（未锁车 / 车窗未关，单位：分钟）。
+	// PushTimeouts 推送侧那两个时间阈值（未锁车 / 车窗未关，单位：分钟）的**生效值**。
 	//
 	// ⚠️ 为什么混在这个响应里：它们也是「告警阈值」的一部分
 	//（车主会问「未锁车提醒是多久」）⇒ 让飞书**只读**能答这件事。
-	// ⚠️ **不在 items 里** ⇒ App 的「告警阈值」页看不见它们、也**改不了**
-	//（本轮只是把判定搬回服务端；让车主调 ⇒ 留给 App 轮次，ADR #153）。
-	// ⚠️ 值的事实源 = api/alerts.go 的常量（**只有一处**）。
+	// ⚠️ **v0.241.0（ADR #155）起它们也在 items 里**（可配置 ＋ App 能改）
+	// ⇒ 这两处必须是**同一个生效值**（都从传进来的 Thresholds 取，不各读一处）。
 	PushTimeouts map[string]int `json:"push_timeouts"`
 }
 
@@ -474,8 +559,8 @@ func buildThresholdsResponse(th Thresholds, updated map[string]time.Time, reject
 		Items:      []thresholdView{},
 		Rejected:   []string{},
 		PushTimeouts: map[string]int{
-			"unlock_minutes": UnlockTimeoutMinutes,
-			"window_minutes": WindowTimeoutMinutes,
+			"unlock_minutes": th.UnlockTimeoutMinutes,
+			"window_minutes": th.WindowTimeoutMinutes,
 		},
 	}
 	var latest *time.Time
@@ -595,6 +680,80 @@ func handleThresholdsSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := db.Exec(ctx, sqlUpsertThreshold, key, *in.Value); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	th, updated, rejected := readThresholdsView(ctx)
+	writeJSON(w, buildThresholdsResponse(th, updated, rejected))
+}
+
+// thresholdBatchInput 「一次写多项」的请求体。
+type thresholdBatchInput struct {
+	Values map[string]*float64 `json:"values"`
+}
+
+// handleThresholdsSetBatch 一次写多项阈值（PUT /api/v1/thresholds）。
+//
+// ⚠️ **v0.241.0（ADR #155）**：原来只有「一次一个键」的写入口 ⇒ 改一对互相约束的
+// 阈值（胎压下限 / 上限）时，第一笔落在「暂时不成立」的状态里会被拒 ⇒ App 只能
+// 「先写别的、再回来重试」（两轮请求，而 App 并不知道哪两项是一对）。
+// ⇒ 现在 **一次判定、一次落库**：整批先按**合并后的状态**校验，全部合法才写；
+// 任何一项不合法 ⇒ **一项都不写**（400 ＋ 中文原因，不出现半套阈值）。
+func handleThresholdsSetBatch(w http.ResponseWriter, r *http.Request) {
+	var in thresholdBatchInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体不是合法的 JSON")
+		return
+	}
+	if len(in.Values) == 0 {
+		writeErr(w, http.StatusBadRequest, "请求体里没有 values（要一次写至少一项）")
+		return
+	}
+	// 键名排序 ⇒ 报错与落库的顺序都稳定（map 的遍历顺序是随机的）。
+	keys := make([]string, 0, len(in.Values))
+	for k := range in.Values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	// ① 逐项校验：键必须认识；值必须有限、在范围内、整数。
+	for _, key := range keys {
+		sp := thresholdSpecFor(key)
+		if sp == nil {
+			writeErr(w, http.StatusBadRequest, "没有这个阈值："+key)
+			return
+		}
+		vp := in.Values[key]
+		if vp == nil {
+			writeErr(w, http.StatusBadRequest, "「"+sp.Label+"」的值为空")
+			return
+		}
+		if err := validateThresholdValue(*sp, *vp); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	// ② 合并后整体校验（组合关系只在服务端一处）。
+	cur, _, _ := readThresholdsView(ctx)
+	next := cur
+	for _, key := range keys {
+		next.set(key, *in.Values[key])
+	}
+	if err := validateThresholdSet(next); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if db == nil {
+		writeErr(w, http.StatusServiceUnavailable, "阈值功能不可用（没有数据库连接）")
+		return
+	}
+	// ③ 一次落库（一条语句 ⇒ 原子）。
+	vals := make([]float64, 0, len(keys))
+	for _, key := range keys {
+		vals = append(vals, *in.Values[key])
+	}
+	if _, err := db.Exec(ctx, sqlUpsertThresholdsBatch, keys, vals); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

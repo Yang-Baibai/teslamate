@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,7 +13,7 @@ import (
 //
 // ## 这组单测钉什么
 //
-//  ① **默认值 = 现行阈值**（8 个数逐个钉死）
+//  ① **默认值 = 现行阈值**（10 个数逐个钉死）
 //     ⇒ 「不改配置时线上行为与现在完全一致」不是一句承诺，是断言。
 //  ② **覆盖真的生效**（改阈值 ⇒ 判定跟着变）。
 //  ③ **坏配置不许悄悄生效**：越界 / 非整数 / 未知键 / 组合不成立
@@ -39,6 +40,9 @@ func TestDefaultThresholdsMatchCurrentConstants(t *testing.T) {
 		{thresholdKeyLowBatterySoc, float64(th.LowBatterySoc), 20},
 		{thresholdKeyLowBatterySevereSoc, float64(th.LowBatterySevereSoc), 10},
 		{thresholdKeyLowBatteryParkedAgeHours, float64(th.LowBatteryParkedAgeHours), 2},
+		// ⚠️ v0.241.0（ADR #155）：这两个原来只是「只读透出」的固定值 ⇒ 现在进可配置表。
+		{thresholdKeyUnlockTimeoutMinutes, float64(th.UnlockTimeoutMinutes), 30},
+		{thresholdKeyWindowTimeoutMinutes, float64(th.WindowTimeoutMinutes), 30},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -56,6 +60,9 @@ func TestDefaultThresholdsMatchCurrentConstants(t *testing.T) {
 	if th.DataStaleHours != DataStaleHours || th.DataWarnHours != DataWarnHours {
 		t.Fatalf("数据新鲜度两个默认值与 alerts.go 的常量对不上：%+v", th)
 	}
+	if th.UnlockTimeoutMinutes != UnlockTimeoutMinutes || th.WindowTimeoutMinutes != WindowTimeoutMinutes {
+		t.Fatalf("未锁车 / 车窗未关的默认值与 alerts.go 的常量对不上：%+v", th)
+	}
 }
 
 // TestDefaultThresholdsAreValid 默认值本身必须**通过跨字段校验**。
@@ -69,8 +76,8 @@ func TestDefaultThresholdsAreValid(t *testing.T) {
 //
 // ⚠️ 这是**清单与实现的对账**：少写一个 switch 分支 ⇒ 这里立刻红。
 func TestThresholdSpecsAreConsistent(t *testing.T) {
-	if len(thresholdSpecs) != 8 {
-		t.Fatalf("可配置阈值应该是 8 个，现在是 %d", len(thresholdSpecs))
+	if len(thresholdSpecs) != 10 {
+		t.Fatalf("可配置阈值应该是 10 个（8 个告警 ＋ 未锁车 / 车窗未关两个提醒时长），现在是 %d", len(thresholdSpecs))
 	}
 	seen := map[string]bool{}
 	th := defaultThresholds()
@@ -232,6 +239,43 @@ func TestValidateThresholdValue(t *testing.T) {
 	}
 	if err := validateThresholdValue(spInt, 12); err != nil {
 		t.Fatalf("整数不该被拒：%v", err)
+	}
+}
+
+// TestRejectionMessagesUseChineseLabels 拒收文案必须是**车主看得懂的中文名**（ADR #155）。
+//
+// ⚠️ 为什么单钉这一条：App 的「告警阈值」页把服务端这句话**原样印在按钮下面** ——
+// 印的是「tpms_min_bar 的取值 9 超出允许范围」时，车主根本不知道那是哪一项
+// （他没见过键名，也不该需要见过）。
+func TestRejectionMessagesUseChineseLabels(t *testing.T) {
+	sp := *thresholdSpecFor(thresholdKeyTpmsMinBar)
+	err := validateThresholdValue(sp, 9)
+	if err == nil {
+		t.Fatal("9 超出范围，必须被拒")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, sp.Label) {
+		t.Errorf("拒收文案里没有中文名 %q：%q", sp.Label, msg)
+	}
+	for _, key := range []string{thresholdKeyTpmsMinBar, thresholdKeyUnlockTimeoutMinutes} {
+		if strings.Contains(msg, key) {
+			t.Errorf("拒收文案里出现英文键名 %q：%q", key, msg)
+		}
+	}
+
+	// 跨字段规则也一样（车主改一对的时候最容易撞上这条）。
+	th := defaultThresholds()
+	th.TpmsMinBar = th.TpmsMaxBar
+	setErr := validateThresholdSet(th)
+	if setErr == nil {
+		t.Fatal("下限等于上限必须被拒")
+	}
+	if !strings.Contains(setErr.Error(), thresholdLabel(thresholdKeyTpmsMinBar)) ||
+		!strings.Contains(setErr.Error(), thresholdLabel(thresholdKeyTpmsMaxBar)) {
+		t.Errorf("跨字段的拒收文案必须点名是哪两项：%q", setErr.Error())
+	}
+	if strings.Contains(setErr.Error(), "tpms_") {
+		t.Errorf("跨字段的拒收文案里不许出现英文键名：%q", setErr.Error())
 	}
 }
 

@@ -113,7 +113,8 @@ enum class SettingsRoute {
     /**
      * ⚠️ **v0.237.0（阶段④第 2 轮 · ADR #152）：告警阈值**。
      *
-     * 8 个告警阈值（胎压 / 数据新鲜度 / 低电量）改成可配置之后（ADR #150），
+     * 告警阈值（胎压 / 数据新鲜度 / 低电量 / 未锁车与车窗的提醒时长）改成可配置之后
+     *（ADR #150 / #155；v0.241.0 起是 **10 项**），
      * 车主需要一个**能点的**入口 ⇒ 这一页只渲染服务端给的元信息、可改可存。
      */
     Thresholds,
@@ -616,13 +617,13 @@ private fun SettingsRootPage(
                         subtitle = baselineSummary(settings.currentBaselines),
                     ) { onOpen(SettingsRoute.Maintenance) }
                     RowDivider()
-                    // ⚠️ **v0.237.0**：告警阈值的入口 —— 8 个阈值（胎压 / 数据新鲜度 /
-                    // 低电量）现在可以自己调（ADR #150）。
+                    // ⚠️ **v0.237.0**：告警阈值的入口 —— 10 个阈值（胎压 / 数据新鲜度 /
+                    // 低电量 ＋ 未锁车与车窗的提醒时长）现在可以自己调（ADR #150 / #155）。
                     // ⚠️ 副标题只说**这一页管什么**（不显示「已改几项」⇒ 那要进二级页
                     // 才知道；设置根页不额外拉一次接口）。
                     SettingRow(
                         title = "告警阈值",
-                        subtitle = "胎压 · 数据新鲜度 · 低电量",
+                        subtitle = "胎压 · 数据新鲜度 · 电量 · 提醒时长",
                     ) { onOpen(SettingsRoute.Thresholds) }
                 }
             }

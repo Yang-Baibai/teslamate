@@ -718,6 +718,139 @@ for r in rs:
 " 2>/dev/null \
   && ok "charge_stats 四个区间（键/顺序 + 滚动窗口单调 + 「全部」不截断 + 字段齐全）" || fail "charge_stats 四个区间"
 
+# 18a. v0.241.0：**充电账单**（`/api/v1/cars/{id}/charge_cost`）—— 这个端点以前**不在冒烟里**。
+#
+# ⚠️ 为什么必须补：它是「这段时间充电花了多少钱」的唯一出口（App 的账单卡与飞书
+#    都读它）⇒ 改坏了**没有任何判据会红**（App 上只是那张卡读不出来）。
+# ⚠️ 断言的是**结构与不变量**（金额天天在变）：
+#    · 四个窗口的键与顺序固定（App 的分段控件按 key 取）；
+#    · sessions = billable + unknown（不许有「既不算钱也说不清」的场次）；
+#    · **没有可记账场次 ⇒ 不给金额**（null），不印成 0 元（反幻觉）；
+#    · 服务端渲染好的标题 / 正文 / 口径都在（ADR #41：文案只有服务端一份）。
+CC=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/charge_cost?window=week")
+echo "$CC" | python -c "
+import json,sys
+d=json.load(sys.stdin)
+assert d.get('window_key') == 'week', 'window_key 不对: %r' % d.get('window_key')
+assert d.get('window_label'), '缺 window_label'
+assert d.get('server_timezone'), '缺 server_timezone'
+for k in ('sessions','billable_sessions','unknown_sessions','windows','session_list','summary','caveat','title','body','currency'):
+    assert k in d, 'charge_cost 缺字段 '+k
+assert [w.get('key') for w in d['windows']] == ['week','last_week','month','last_month'], \
+    '四个窗口的键/顺序不对: %s' % [w.get('key') for w in d['windows']]
+assert d['sessions'] == d['billable_sessions'] + d['unknown_sessions'], \
+    'sessions 与 billable+unknown 对不上: %r' % d
+assert d['sessions'] >= len(d['session_list']), 'sessions 少于列出的场次（说明数字与清单不同源）'
+if d['billable_sessions'] == 0:
+    assert d['total_cost_yuan'] is None, '没有可记账场次却给了金额'
+    assert d['total_kwh'] is None, '没有可记账场次却给了度数'
+else:
+    assert d['total_cost_yuan'] is not None and d['total_kwh'] is not None, '有可记账场次却不给金额/度数'
+" 2>/dev/null \
+  && ok "charge_cost 本周（四窗口键序 + 场次自洽 + 没有样本就不给数 + 文案齐）" || fail "charge_cost 本周"
+
+# 自然月那一档也要能取（口径与「本周」不同：自然月不是滚动 30 天 · ADR #40）。
+CCM=$(curl -s -m 15 -H "Authorization: Bearer $TOKEN" "$B/api/v1/cars/1/charge_cost?window=month")
+echo "$CCM" | python -c "
+import json,sys
+d=json.load(sys.stdin)
+assert d.get('window_key') == 'month', '自然月的 window_key 不对: %r' % d.get('window_key')
+assert d.get('window_start') and d.get('window_end'), '缺窗口边界'
+" 2>/dev/null \
+  && ok "charge_cost 自然月" || fail "charge_cost 自然月"
+
+# 18b. v0.241.0：**可配置的告警阈值**（`/api/v1/thresholds`）—— 这个端点也以前**不在冒烟里**。
+#
+# ⚠️ 为什么必须补：阈值决定**什么时候报警**，而它的写入口只有 App 设置页
+#    ＋ 现在新增的批量端点 ⇒ 改坏了车主只能发现「告警不响了」。
+# ⚠️ 断言四件事：
+#    ① **10 项**（8 个告警阈值 ＋ 未锁车 / 车窗未关的提醒时长）；
+#    ② 每一项都有**中文名**（App 原样印它；缺了或等于键名 ⇒ 车主看不懂）；
+#    ③ 里外一致：`push_timeouts` 与 items 里那两个键**同一个值**；
+#    ④ 批量写入**一次写两项**能生效、能改回来；越界时**拒收文案说中文名**且不落库。
+TH=$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$B/api/v1/thresholds")
+echo "$TH" | python -c "
+import json,sys
+d=json.load(sys.stdin)
+items=d.get('items') or []
+assert len(items) == 10, '可配置阈值应该是 10 项，实际 %d 项' % len(items)
+keys=[i.get('key') for i in items]
+for k in ('unlock_timeout_minutes','window_timeout_minutes'):
+    assert k in keys, '缺 '+k+' ⇒ 那两个提醒时长还没进可配置表'
+for i in items:
+    k=i.get('key'); lab=i.get('label')
+    assert lab, '阈值 %s 没有中文名（App 要印它）' % k
+    assert lab != k, '阈值 %s 的中文名就是键名（车主看不懂）' % k
+    assert i.get('note'), '阈值 %s 没有说明' % k
+    assert i.get('min') <= i.get('value') <= i.get('max'), '阈值 %s 的生效值不在范围内' % k
+by={i['key']: i['value'] for i in items}
+pt=d.get('push_timeouts') or {}
+assert pt.get('unlock_minutes') == by['unlock_timeout_minutes'], 'push_timeouts 与 items 的未锁车阈值不一致'
+assert pt.get('window_minutes') == by['window_timeout_minutes'], 'push_timeouts 与 items 的车窗阈值不一致'
+" 2>/dev/null \
+  && ok "thresholds 10 项（中文名齐 + push_timeouts 与 items 同值）" || fail "thresholds 10 项"
+
+# 18c. 批量写入：**一次请求写两项**（成对改动不再需要分两次）＋ 立刻改回来。
+#
+# ⚠️ 只把「提醒时长」＋1 分钟再改回：语义上无害（提醒晚 1 分钟），而它能证明
+#    「一次判定、一次落库」这条路真的通（服务端 200 ＋ 回读生效 ＋ 能还原）。
+UN=$(echo "$TH" | python -c "import json,sys;print(int(json.load(sys.stdin)['push_timeouts']['unlock_minutes']))" 2>/dev/null)
+WN=$(echo "$TH" | python -c "import json,sys;print(int(json.load(sys.stdin)['push_timeouts']['window_minutes']))" 2>/dev/null)
+if [ -n "$UN" ] && [ -n "$WN" ]; then
+  # 上界是 1440 ⇒ 到顶了就往下探一格（别拿越界值当探针，那测的是拒收不是写入）。
+  PU="$UN"; [ "$PU" -ge 1440 ] && PU=$((UN-1)) || PU=$((UN+1))
+  PW="$WN"; [ "$PW" -ge 1440 ] && PW=$((WN-1)) || PW=$((WN+1))
+  BG=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"values\":{\"unlock_timeout_minutes\":$PU,\"window_timeout_minutes\":$PW}}" \
+    "$B/api/v1/thresholds")
+  echo "$BG" | PU="$PU" PW="$PW" python -c "
+import json,os,sys
+d=json.load(sys.stdin)
+assert len(d.get('items') or []) == 10, '批量写入后应仍返回 10 项'
+by={i['key']: i['value'] for i in d['items']}
+assert by['unlock_timeout_minutes'] == float(os.environ['PU']), '未锁车阈值没写进去'
+assert by['window_timeout_minutes'] == float(os.environ['PW']), '车窗阈值没写进去'
+" 2>/dev/null \
+    && ok "thresholds 批量写入（一次写两项，回读生效）" || fail "thresholds 批量写入"
+  # 改回原值（**必须还原**：别把冒烟探针留在车主的配置里）。
+  RG=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"values\":{\"unlock_timeout_minutes\":$UN,\"window_timeout_minutes\":$WN}}" \
+    "$B/api/v1/thresholds")
+  echo "$RG" | UN="$UN" WN="$WN" python -c "
+import json,os,sys
+d=json.load(sys.stdin)
+by={i['key']: i['value'] for i in d['items']}
+assert by['unlock_timeout_minutes'] == float(os.environ['UN']), '没还原未锁车阈值'
+assert by['window_timeout_minutes'] == float(os.environ['WN']), '没还原车窗阈值'
+" 2>/dev/null \
+    && ok "thresholds 批量写入后已还原" || fail "thresholds 还原（车主配置可能被改动！）"
+else
+  fail "thresholds 批量写入（取不到当前提醒时长）"
+fi
+
+# 18d. 拒收文案必须是**中文名**（不出现英文键名），而且**不落库**。
+BR=$(curl -s -m 10 -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"values":{"tpms_min_bar":9}}' -o /tmp/smoke_th_bad.json -w '%{http_code}' "$B/api/v1/thresholds")
+if [ "$BR" = "400" ]; then
+  python -c "
+import io,sys
+body=io.open('/tmp/smoke_th_bad.json',encoding='utf-8').read()
+assert '胎压正常下限' in body, '拒收文案里没有中文名: %r' % body[:200]
+assert 'tpms_min_bar' not in body, '拒收文案里出现了英文键名（车主看不懂）: %r' % body[:200]
+" 2>/dev/null \
+    && ok "thresholds 越界被拒（400 ＋ 中文名、不出现键名）" || fail "thresholds 越界拒收文案"
+else
+  fail "thresholds 越界应被拒（实际 $BR）"
+fi
+TH2=$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$B/api/v1/thresholds")
+echo "$TH2" | python -c "
+import json,sys
+d=json.load(sys.stdin)
+by={i['key']: i['value'] for i in d['items']}
+assert by['tpms_min_bar'] <= 3.5, '越界值居然落库了: %r' % by['tpms_min_bar']
+" 2>/dev/null \
+  && ok "thresholds 被拒的写入没有落库" || fail "thresholds 被拒的写入留下了脏数据"
+
 # 19. **MCP 契约自检必须全绿**（v0.163.0）
 #
 # ⚠️ 为什么加这条：契约自检（mcp/check_tool_fields.py）本来**没人跑** ——
