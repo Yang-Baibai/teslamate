@@ -32,7 +32,7 @@ TeslaMate（开源采集）→ PostgreSQL → 自写 Go API → 自写 Android A
 
 | 路径 | 是什么 | 先看这几个文件 |
 |---|---|---|
-| `api/` | **Go 服务**（唯一的判定与聚合层） | `main.go`（路由表）· `handlers.go`（端点）· `models.go`（响应结构）· `queries.go`（SQL）· `alerts.go`（阈值判定）· `thresholds.go`（**阈值可配置**：默认值 ＋ 服务端表里的覆盖 · v0.234.0）· `vehicle_safety.go` + `telemetry_vehicle.go`（车窗/车门/哨兵）· `battery_decay.go`（电池衰减）· `charge_outcome.go`（充电结局）· `charge_brief.go`（充电简报：服务端渲染好的标题+正文）· `tesla_command.go`（车控）· `feedback.go`（用户反馈 + 截图） |
+| `api/` | **Go 服务**（唯一的判定与聚合层） | `main.go`（路由表）· `handlers.go`（端点）· `models.go`（响应结构）· `queries.go`（SQL）· `alerts.go`（阈值判定）· `thresholds.go`（**阈值可配置**：默认值 ＋ 服务端表里的覆盖；v0.241.0 起 **10 项**、支持批量写入 · ADR #155）· `vehicle_safety.go` + `telemetry_vehicle.go`（车窗/车门/哨兵）· `battery_decay.go`（电池衰减）· `charge_outcome.go`（充电结局）· `charge_brief.go`（充电简报：服务端渲染好的标题+正文）· `tesla_command.go`（车控）· `feedback.go`（用户反馈 + 截图） |
 | `app-android/` | **Android App**（Compose，Kotlin） | `Api.kt`（所有 HTTP 与数据类）· `ui/AppRoot.kt`（导航与 App 级状态）· `ui/StatusScreen.kt`（车况页）· `ui/RecordsScreen.kt` · `ui/ChargeListPage.kt`（充电列表页）· `ui/ChargeComponents.kt`（充电/行程组件，**没有顶层屏**）· `ui/StatsScreen.kt`（用量页）· `ui/SettingsScreen.kt`（设置 + 大部分二级页）· `ui/ThresholdsPage.kt`（设置页「告警阈值」二级页 · 阶段④第 2 轮）· `ui/Theme.kt`（颜色/字阶令牌）· `ui/Motion.kt`（动效令牌）· `ui/Widgets.kt`（共用组件） |
 | `mcp/` | **MCP 服务**（给 Hermes / minimaxcode / 任意 agent 用的工具集） | `teslamate_mcp.py`（**31 个工具 ＋ 3 个 resources ＋ 双传输**）· `check_tool_fields.py`（**字段映射自检**）· `check_hermes_config.py`（Hermes 配置体检）· `selftest_mcp.py`（四步自检） |
 | `scripts/` | **运维与发版脚本** | `watch-car.ps1`（主动通知引擎）· `watch-car-selftest.ps1`（它的自测）· `release.sh`（一键发版）· `release-feedback-gate.sh`（**发版前的用户反馈闸门**）· `smoke.sh`（冒烟）· `client-gates.sh` / `server-gates.sh`（门禁）· `hermes-gates.sh`（**Hermes 链路**门禁：服务端↔MCP↔推送脚本）· `probe-run.sh`（**负向探针**助手：在隔离副本里改坏源码 ⇒ 闸门必须报红）· `unit-tests.sh`（JVM 单测）· `backup-db.sh` / `backup-weekly.sh` · `tesla-authorize.ps1`（Tesla 授权）＋ `tesla-authorize-selftest.ps1`（它的自测）/ `tesla-partner.ps1`（车控签名） |
@@ -74,7 +74,7 @@ python mcp/check_tool_fields.py        # 顺带确认工具字段没漂
 # ③ 验证（**全绿才发版**）
 bash scripts/server-gates.sh            # Go 语法 / 密钥扫描 / 仓库卫生
 bash scripts/client-gates.sh            # 客户端 33 道闸门
-bash scripts/smoke.sh                   # 冒烟（49 项）
+bash scripts/smoke.sh                   # 冒烟（59 项）
 bash scripts/hermes-gates.sh           # Hermes 链路闸门（服务端↔MCP↔推送脚本）
 python mcp/check_tool_fields.py         # MCP 字段自检
 bash scripts/probe-run.sh hermes-gates.sh /path/to/probe.py  # 负向探针：隔离副本里改坏 ⇒ 闸门必须报红
