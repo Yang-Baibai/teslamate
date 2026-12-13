@@ -2965,16 +2965,21 @@ class Api private constructor(private val base: String, private val token: Strin
     fun thresholds(): ThresholdsResponse = get("/api/v1/thresholds")
 
     /**
-     * 写一个阈值。
+     * **一次写多项**阈值（`PUT /api/v1/thresholds`，v0.241.0 · ADR #155）。
      *
-     * ⚠️ **越界 / 非整数 / 组合不成立 ⇒ 服务端 400**，正文里是中文原因
-     * ⇒ 这里**原样**抛（不改写、不自己先拦一遍）。
+     * ⚠️ 服务端**一次判定、一次落库**：任何一项不合法 ⇒ 400 ＋ 中文原因，
+     * 而且**一项都不写** ⇒ 这里也**原样**上抛（不改写、不自己先拦一遍）。
+     * ⚠️ 这就是「成对改动」的正解：App 不必知道哪两项互相约束（ADR #38）。
      */
-    fun setThreshold(key: String, value: Double): ThresholdsResponse =
-        put(
-            "/api/v1/thresholds/" + thresholdKeyOrThrow(key),
-            buildJsonObject { put("value", value) },
-        )
+    fun setThresholds(values: Map<String, Double>): ThresholdsResponse {
+        val items = buildJsonObject {
+            for ((key, v) in values) {
+                put(thresholdKeyOrThrow(key), v)
+            }
+        }
+        val body = buildJsonObject { put("values", items) }
+        return put("/api/v1/thresholds", body)
+    }
 
     /** 把一个阈值**恢复默认**（删掉那一行覆盖）。 */
     fun resetThreshold(key: String): ThresholdsResponse =

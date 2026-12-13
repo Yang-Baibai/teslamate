@@ -7,15 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * ⚠️ **v0.237.0（阶段④第 2 轮 · ADR #152）：告警阈值的编辑逻辑**。
+ * ⚠️ **v0.241.0（ADR #155）：告警阈值的编辑逻辑**。
  *
  * ## 盯住三件事
  *
  * ① **客户端不预判阈值**：越界不越界、组合不组合 ⇒ **只有服务端知道**（ADR #38 / #150）
  *    ⇒ App 原样提交、原样显示服务端给的原因。
- * ② **成对的改动要能写进去**：服务端的组合规则（例：下限 < 上限）**只在服务端一处**
- *    ⇒ App 不知道「哪些键是一对」⇒ 用「先写别的、再回来重试」这种**与规则无关**的办法。
- * ③ **失败原因逐字来自服务端**：不改写、不自己另写一套说法。
+ * ② **一次批量提交**：成对的改动（下限 ＋ 上限）现在**一次交出**，
+ *    由服务端一次判定、一次落库 ⇒ App 不需要知道哪两项是一对（也就不必重试）。
+ * ③ **载荷是原样的**：不排序、不分组、不夹到 min/max 之间。
  */
 class ThresholdEditTest {
 
@@ -104,84 +104,31 @@ class ThresholdEditTest {
     }
 
     /**
-     * ⚠️ **成对的改动要能写进去**：
-     * 下限 2.5→3.5、上限 3.3→4.0 ⇒ 先写下限会被拒（3.5 ≥ 3.3），
-     * 但**先写上限**之后，下限就能写进去 ⇒ 「先写别的、再回来重试」成立。
+     * ⚠️ **成对的改动一次交出**：下限 2.5→3.5、上限 3.3→4.0。
+     * 这两个值单独看都合法，合起来才成立 ⇒ 必须**同一个载荷**送到服务端
+     * （服务端一次判定、一次落库 · ADR #155）⇒ 载荷里就是两项，不分轮。
      */
     @Test
-    fun `成对改动先写别的再重试就都能写进去`() {
-        val server = FakeServer()
-        val edits = listOf(
-            ThresholdEdit("lower", "胎压正常下限", 3.5),
-            ThresholdEdit("upper", "胎压正常上限", 4.0),
+    fun `成对改动进同一个批量载荷`() {
+        val items = listOf(
+            ThresholdItem(key = "tpms_min_bar", label = "胎压正常下限", value = 2.5, default = 2.5, min = 1.0, max = 3.5),
+            ThresholdItem(key = "tpms_max_bar", label = "胎压正常上限", value = 3.3, default = 3.3, min = 1.5, max = 5.0),
         )
-        val result = applyThresholdEdits(edits) { server.write(it) }
-        assertTrue("两笔都该写进去", result.allApplied)
-        assertEquals(3.5, server.lower, 1e-9)
-        assertEquals(4.0, server.upper, 1e-9)
-        assertEquals(
-            "下限第一轮被拒、第二轮成功",
-            listOf("lower=3.5", "upper=4.0", "lower=3.5"),
-            server.attempts,
+        val plan = planThresholdEdits(
+            items,
+            mapOf("tpms_min_bar" to "3.5", "tpms_max_bar" to "4"),
         )
+        assertEquals(2, plan.edits.size)
+        val batch = thresholdBatch(plan.edits)
+        assertEquals("一次载荷就带两项（不分轮）", 2, batch.size)
+        assertEquals(3.5, batch.getValue("tpms_min_bar"), 1e-9)
+        assertEquals(4.0, batch.getValue("tpms_max_bar"), 1e-9)
     }
 
-    /** 写不进去 ⇒ 原因与服务端给的**逐字**一致。 */
+    /** 载荷里的值**原样**（越界就带着越界值去，让服务端拒收并点名）。 */
     @Test
-    fun `写不进去时原因与服务端给的逐字一致`() {
-        val server = FakeServer()
-        val result = applyThresholdEdits(listOf(ThresholdEdit("lower", "胎压正常下限", 9.9))) { server.write(it) }
-        assertFalse(result.allApplied)
-        assertEquals(1, result.failures.size)
-        assertEquals("胎压正常下限 9.9 必须小于上限 3.3", result.failures[0].reason)
-        assertTrue("是服务端拒绝的", result.failures[0].fromServer)
-    }
-
-    /** 写不进去且**没有别的改动能落地** ⇒ 不做无谓的重试（只试一轮）。 */
-    @Test
-    fun `写不进去又没有别的改动能落地时不重试`() {
-        var calls = 0
-        val result = applyThresholdEdits(listOf(ThresholdEdit("k", "x", 1.0))) {
-            calls++
-            ThresholdAttempt(applied = false, reason = "服务端拒绝")
-        }
-        assertEquals("只试一轮（没有进展就不重试）", 1, calls)
-        assertEquals(1, result.failures.size)
-        assertEquals("服务端拒绝", result.failures[0].reason)
-    }
-
-    /**
-     * 一个**假的服务端**：记住当前上下限，组合不成立就拒绝（理由**逐字**）。
-     *
-     * ⚠️ 它的行为刻意与服务端 `api/thresholds.go` 的 `validateThresholdSet` 同型
-     * ⇒ 单测能证明「换顺序再试」这条路走得通。
-     */
-    private class FakeServer(var lower: Double = 2.5, var upper: Double = 3.3) {
-        val attempts = mutableListOf<String>()
-
-        fun write(edit: ThresholdEdit): ThresholdAttempt {
-            attempts += edit.key + "=" + edit.value
-            return when (edit.key) {
-                "lower" -> if (edit.value >= upper) {
-                    ThresholdAttempt(
-                        applied = false,
-                        reason = "胎压正常下限 " + edit.value + " 必须小于上限 " + upper,
-                    )
-                } else {
-                    lower = edit.value
-                    ThresholdAttempt(applied = true)
-                }
-                "upper" -> if (edit.value <= lower) {
-                    ThresholdAttempt(
-                        applied = false,
-                        reason = "胎压正常上限 " + edit.value + " 必须大于下限 " + lower,
-                    )
-                } else {
-                    upper = edit.value
-                    ThresholdAttempt(applied = true)
-                }
-                else -> ThresholdAttempt(applied = true)
-            }
-        }
+    fun `批量载荷原样带越界值`() {
+        val batch = thresholdBatch(listOf(ThresholdEdit("tpms_min_bar", "胎压正常下限", 9.9)))
+        assertEquals(9.9, batch.getValue("tpms_min_bar"), 1e-9)
     }
 }

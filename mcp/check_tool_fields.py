@@ -750,6 +750,22 @@ def check_battery_measurement_contract() -> list:
     if not note:
         bad.append("/battery 没有 measurement.note ⇒ 完整口径没有事实源")
     body = str(brief.get("正文") or "")
+    # ⚠️ **v0.241.0（修已知假红）**：**空窗口**的简报里**没有电池段** ——
+    # 服务端在「这个区间没有充电记录」那一支就收笔（renderChargeBrief 的早返回）
+    # ⇒ 这时要求正文出现测量口径是**判据错了**（2026-12-13 两次冒烟都败在这一项，
+    # 而线上数据完全正常：窗口内没有充电记录 ⇒ 没有「本窗口满充实测」可谈）。
+    #
+    # ⇒ 空窗口反过来断言**不该出现**：一次都没充过，却讲「哪一次满充测的 SOH」
+    #   就是在拿窗口外的旧值冒充这个窗口的话（反幻觉）。
+    #
+    # ⚠️ 判据用**服务端自己给的场次**（不是解析正文）：散文里数不出来，
+    # 而「场次」是同一份响应的结构化字段 ⇒ 不会与正文口径漂移。
+    count = brief.get("场次")
+    if count == 0:
+        if short in body:
+            bad.append("空窗口（0 场次）的简报正文里出现了测量口径 %r ⇒ 拿窗口外的旧值冒充本窗口"
+                       % (short,))
+        return bad
     if short not in body:
         bad.append("简报正文里没有测量口径 %r（正文：%r）⇒ 简报与 App 会说两套话"
                    % (short, body[:200]))

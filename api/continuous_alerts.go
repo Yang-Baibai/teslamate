@@ -130,11 +130,14 @@ type ContinuousConclusions struct {
 // 参数：
 //   - f：这一轮观测到的事实（锁车 / 车窗 / 在不在动 ＋ 各自的 stale）；
 //   - st：上一次的计时器状态（从库里读的）；
-//   - now：现在几点（UTC）。
-func EvaluateContinuousAlerts(f ContinuousFacts, st ContinuousState, now time.Time) (ContinuousConclusions, ContinuousState) {
+//   - now：现在几点（UTC）；
+//   - th：这一轮生效的阈值（**v0.241.0 起那两个 30 分钟可配置** · ADR #155）
+//     ⇒ 判定读的是传进来的那份，**不读全局常量**（否则配置改了判定不跟着改）。
+func EvaluateContinuousAlerts(f ContinuousFacts, st ContinuousState, now time.Time,
+	th Thresholds) (ContinuousConclusions, ContinuousState) {
 	out := ContinuousConclusions{
-		UnlockTimeoutMinutes: UnlockTimeoutMinutes,
-		WindowTimeoutMinutes: WindowTimeoutMinutes,
+		UnlockTimeoutMinutes: th.UnlockTimeoutMinutes,
+		WindowTimeoutMinutes: th.WindowTimeoutMinutes,
 		ObservedAt:           now,
 		StateKnown:           true,
 	}
@@ -158,7 +161,7 @@ func EvaluateContinuousAlerts(f ContinuousFacts, st ContinuousState, now time.Ti
 			m = 0
 		}
 		out.UnlockedMinutes = m
-		out.UnlockedTimeout = m >= float64(UnlockTimeoutMinutes)
+		out.UnlockedTimeout = m >= float64(th.UnlockTimeoutMinutes)
 	}
 	out.UnlockedSince = next.UnlockedSince
 
@@ -194,7 +197,7 @@ func EvaluateContinuousAlerts(f ContinuousFacts, st ContinuousState, now time.Ti
 		out.WindowOpenMinutes = m
 		// ⚠️ 判定被跳过时**不给结论**（不是「没问题」，是「这一轮不判」）。
 		if !out.WindowJudgementSkipped {
-			out.WindowOpenTimeout = m >= float64(WindowTimeoutMinutes)
+			out.WindowOpenTimeout = m >= float64(th.WindowTimeoutMinutes)
 		}
 	}
 	out.WindowOpenSince = next.WindowOpenSince
@@ -370,7 +373,8 @@ func handleContinuousAlertsObserve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("⚠️  读持续状态计时器失败（车 %d）：%v ⇒ 这两条告警这轮给不出结论", carID, err)
 	}
-	conclusions, next := EvaluateContinuousAlerts(facts, st, now)
+	// 阈值**现读**（改完立刻生效，不用重启容器）—— 与告警阈值同一个取数入口。
+	conclusions, next := EvaluateContinuousAlerts(facts, st, now, effectiveThresholds(ctx))
 	conclusions.StateKnown = known
 	if known {
 		if err := writeContinuousAlertState(ctx, carID, next); err != nil {

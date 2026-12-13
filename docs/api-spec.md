@@ -37,6 +37,7 @@
 | GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明） |
 | GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
 | PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
+| PUT | /api/v1/thresholds | **一次写多项**（body: `{"values":{"tpms_min_bar":2.6,"tpms_max_bar":3.4}}`）⇒ **一次判定、一次落库**；任一项不合法 ⇒ **400 且一项都不写**（⚠️ v0.241.0 · ADR #155） |
 | DELETE | /api/v1/thresholds/{key} | 把一个阈值**恢复默认** |
 | POST | /api/v1/cars/{id}/continuous_alerts | **持续状态告警**（未锁车 / 车窗未关）：报一次观测 ⇒ 服务端推进计时器 ⇒ 给结论（⚠️ 有副作用的读，MCP 不调） |
 | GET | /api/v1/feedback?limit=&status= | **用户反馈**列表（新的在前；`status` 只认 `new` / `handled`） |
@@ -126,7 +127,8 @@
 
 | 端点 | 方法 | body | 说明 |
 |---|---|---|---|
-| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息）/ `updated_at` / `rejected`（被拒绝的覆盖）/ `push_timeouts`（⚠️ **v0.238.0**：推送侧那两个**固定**的时间阈值，**只读、不可改**） |
+| `/api/v1/thresholds` | GET | — | 全量视图：`thresholds`（生效值）/ `defaults`（默认值）/ `items`（逐项元信息，**v0.241.0 起共 10 项**）/ `updated_at` / `rejected`（被拒绝的覆盖）/ `push_timeouts`（推送侧那两个提醒时长 —— ⚠️ **v0.241.0 起它们也在 `items` 里、可改**（ADR #155）；这一份永远是**同一个生效值**） |
+| `/api/v1/thresholds` | PUT | `{"values": {"key": 2.8}}` | **一次写多项**：整批按合并后的状态校验 ⇒ 全合法才写（**一条 SQL ⇒ 原子**）；任一项不合法 ⇒ **400**（中文原因，**一项都不写**） |
 | `/api/v1/thresholds/{key}` | PUT | `{"value": 2.8}` | 写一个阈值；**400** 时带中文原因（越界 / 非整数 / 组合不成立） |
 | `/api/v1/thresholds/{key}` | DELETE | — | 恢复默认（删掉那一行覆盖） |
 

@@ -218,6 +218,8 @@ func main() {
 	//   结论仍然由服务端算；App / MCP / 推送脚本都只读结论。
 	//   ⚠️ 本轮**只有服务端**：App 设置页与飞书侧留给后续轮次。
 	mux.HandleFunc("GET /api/v1/thresholds", auth(handleThresholdsGet))
+	// ⚠️ 批量写在**单键写之前**声明（顺序不影响 Go 1.22 的 mux 匹配，但读起来先整批后单项）。
+	mux.HandleFunc("PUT /api/v1/thresholds", auth(handleThresholdsSetBatch))
 	mux.HandleFunc("PUT /api/v1/thresholds/{key}", auth(handleThresholdsSet))
 	mux.HandleFunc("DELETE /api/v1/thresholds/{key}", auth(handleThresholdsReset))
 	// ⚠️ **v0.238.0（ADR #153）**：持续状态告警（未锁车 / 车窗未关）。
