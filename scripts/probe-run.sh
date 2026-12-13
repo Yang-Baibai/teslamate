@@ -18,7 +18,17 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PROBE="$ROOT/.git/probe_repo"
+# ⚠️ **v0.238.0 修**：**worktree 里 `.git` 是一个文件**（不是目录）⇒ 建不了 $ROOT/.git/probe_repo
+#   ⇒ 探针脚本以前**只在主仓库能用** ⇒ 而现在每轮迭代都在 worktree 里做
+#   ⇒ 「新建闸门 ⇒ 先跑负向探针」这条纪律**没法执行**（2026-12-13 实测踩到）。
+# ⇒ 副本改放**系统临时目录**（可用 PROBE_DIR 覆盖）；主仓库仍用 .git/probe_repo（老位置不变）。
+if [ -n "${PROBE_DIR:-}" ]; then
+  PROBE="$PROBE_DIR"
+elif [ -d "$ROOT/.git" ]; then
+  PROBE="$ROOT/.git/probe_repo"
+else
+  PROBE="${TMPDIR:-/tmp}/teslamate-probe_repo"
+fi
 GATE="${1:-client-gates.sh}"
 PROBE_SCRIPT="${2:-}"
 
