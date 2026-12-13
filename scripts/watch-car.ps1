@@ -49,9 +49,10 @@ param(
   [string]$LogFile = '',      # 覆盖日志路径
   [string]$ApiBase = '',      # 覆盖 API 地址
   [string]$CarName = '',      # 覆盖车名（省一次 /cars 请求）
-  [int]$UnlockTimeoutMinutes = 30,   # 未锁车多久算问题
-  [int]$WindowTimeoutMinutes = 30,   # 车窗未关多久算问题
   [int]$FailThreshold = 3,            # 连续失败几轮才推「服务挂了」
+  # ⚠️ **v0.238.0（ADR #153）**：持续状态告警（未锁车 / 车窗未关）的**结论**从服务端取。
+  #   自测用罐头文件（不给就走 HTTP ⇒ 读服务端那个端点）。
+  [string]$ContinuousAlertsFile = '',   # 从 JSON 文件读「未锁车 / 车窗未关」的结论（自测用；不给就走 HTTP）
   [string]$BriefFile = '',   # 从 JSON 文件读充电简报（自测用；不给就走 HTTP）
   [switch]$BriefPushFail,    # 测试钩子：模拟 Hermes 推送失败（自测用）
   [string]$BatteryBriefFile = '',   # 从 JSON 文件读电池体检报告（自测用；不给就走 HTTP）
@@ -359,16 +360,8 @@ function ConvertTo-UtcInstant($value) {
   }
 }
 
-function Get-SinceMinutes($iso, [datetime]$nowUtc) {
-  if ($null -eq $iso) { return $null }
-  try {
-    $utc = ConvertTo-UtcInstant $iso
-    if ($null -eq $utc) { return $null }
-    return ($nowUtc - $utc).TotalMinutes
-  } catch {
-    return $null
-  }
-}
+# ⚠️ **v0.238.0（ADR #153）**：Get-SinceMinutes **删掉了** ——
+#   「持续了多久」现在由**服务端**算（脚本只读结论）⇒ 脚本里不该再有一份时长计算。
 
 # 把状态里的起点转成**本地时间**文本（给推送文案用）。
 #
@@ -710,65 +703,85 @@ if ($null -ne $owProp -and $null -ne $owProp.Value) {
 # 「车窗未关」计时器持续走 ⇒ 30 分钟后必推一条**假告警**
 # （与锁车同型 —— 用户反馈 #226 的同款风险）。
 $windowsStale = [bool](Get-Prop $st 'open_windows_stale' $false)
+# ⚠️ **v0.238.0（ADR #153）**：报给服务端的观测是**原值** ＋ stale 标志
+#   （服务端自己判「读不到 / 旧值」⇒ 计时器保持不动 —— 判定不在这边）。
+$openWindowsRaw = $openWindows
 if ($windowsStale) {
-  $openWindows = $null          # ⇒ 当作「不知道」⇒ 计时器保持不动
+  $openWindows = $null          # ⇒ 文案上当作「不知道」
 }
 
 # ═════════════════════════════════════════════════════════════════
-# 四、计时器：未锁车 / 车窗未关
+# 四、持续状态告警（未锁车 / 车窗未关）：**结论由服务端给**（v0.238.0 · ADR #153）
 # ═════════════════════════════════════════════════════════════════
 #
-# 为什么计时器在**脚本**这一层（而不是服务端）：
-#   「开着多久了才该提醒」是**通知策略**，不是车的事实；
-#   服务端重启会让内存里的计时归零 ⇒ 告警反复重来。
-#   脚本的状态文件在磁盘上，重启不丢 ⇒ 计时连续。
+# ⚠️ **判定只在服务端一处**（ADR #38）：
+#   「开着多久了才该提醒」这条规则（什么时候起算 / 什么时候清零 / 什么时候跳过）
+#   与那两个阈值（各 30 分钟）**现在全在服务端**（api/continuous_alerts.go）。
+#   本脚本**只报观测、只读结论** —— 不再自己比任何阈值。
 #
-# 三态处理：
-#   事实成立   → 计时开始 / 继续
-#   事实不成立 → 计时清零
-#   读不到    → **计时保持不动**（读不到 ≠ 已经好了）
+# ⚠️ 为什么观测由脚本报、而不是服务端自己取：
+#   服务端也能自己取，但那就得把 /status 里「锁车 / 车窗 / 在不在动」的装配逻辑
+#   **再抄一份**（连续状态是遥测 ＋ 轮询双源）⇒ 两份装配迟早漂
+#   ⇒ 那正是本项目反复吃亏的病。脚本报的是**它这一轮读到的事实**（事实不是判定）。
+#
+# ⚠️ 计时器状态现在落在**服务端自己的表**里（tm_continuous_alert_state）
+#   ⇒ 本脚本的状态文件里**不再有** unlocked_since / window_open_since
+#   （留着就是两份事实源 ⇒ 迟早打架）。
+$caRaw = $null
+if ($ContinuousAlertsFile) {
+  try {
+    $caRaw = Get-Content -LiteralPath $ContinuousAlertsFile -Raw -Encoding utf8 | ConvertFrom-Json
+  } catch { $caRaw = $null }
+} else {
+  try {
+    $observe = @{
+      locked             = $lockedRaw
+      locked_stale       = $lockedStale
+      open_windows       = $openWindowsRaw
+      open_windows_stale = $windowsStale
+      moving_now         = $movingRaw
+    } | ConvertTo-Json -Depth 5
+    $caRaw = Invoke-RestMethod -Uri "$ApiBase/api/v1/cars/$CarId/continuous_alerts" `
+      -Method Post -Body $observe -ContentType 'application/json; charset=utf-8' `
+      -Headers @{ Authorization = "Bearer $ApiToken" } -TimeoutSec 15
+  } catch { $caRaw = $null }
+}
 
-$unlockedSince = Get-Prop $prev 'unlocked_since' $null
-# ⚠️ **v0.193.0**：stale ⇒ 当作「读不到」⇒ 计时器**保持不动**。
-if ($null -ne $lockedRaw -and -not $lockedStale) {
-  if ([bool]$lockedRaw) {
-    $unlockedSince = $null                      # 锁好了 → 计时清零
-  } elseif (-not $unlockedSince) {
-    $unlockedSince = $nowIso                    # 开始计时
+# ── 服务端的结论（脚本只读它，不自己判）─────────────────────────
+$ca = Get-Prop $caRaw 'conclusions' $null
+$unlockedTimeout      = $false
+$unlockedSince        = $null
+$unlockedMinutes      = 0
+$unlockTimeoutMinutes = 30
+$windowOpenTimeout    = $false
+$windowSince          = $null
+$windowMinutes        = 0
+$windowTimeoutMinutes = 30
+$windowSkipped        = $false
+$caProblem = ''
+$caJudgeable = $false
+if ($null -eq $ca) {
+  # ⚠️ 服务端没给结论 ⇒ 这两条**不判**（也不推恢复）——
+  #   推恢复就是**假成功**（条件翻转 ≠ 事实恢复，v0.78.0 修过的那类）。
+  $caProblem = '服务端没给结论（这两条告警这轮不判）'
+} else {
+  $unlockedTimeout      = [bool](Get-Prop $ca 'unlocked_timeout' $false)
+  $unlockedSince        = Get-Prop $ca 'unlocked_since' $null
+  $unlockedMinutes      = [double](Get-Prop $ca 'unlocked_minutes' 0)
+  $unlockTimeoutMinutes = [int](Get-Prop $ca 'unlock_timeout_minutes' 30)
+  $windowOpenTimeout    = [bool](Get-Prop $ca 'window_open_timeout' $false)
+  $windowSince          = Get-Prop $ca 'window_open_since' $null
+  $windowMinutes        = [double](Get-Prop $ca 'window_open_minutes' 0)
+  $windowTimeoutMinutes = [int](Get-Prop $ca 'window_timeout_minutes' 30)
+  $windowSkipped        = [bool](Get-Prop $ca 'window_judgement_skipped' $false)
+  if (-not [bool](Get-Prop $ca 'state_known' $true)) {
+    # ⚠️ 服务端说「计时器状态读不到」⇒ 它**给不出结论** ⇒ 这两条**不判**
+    #   （不许拿它给的布尔当真 —— 那是「不知道」，不是「没问题」）。
+    $caProblem = '服务端的计时器状态读不到（这两条告警这轮不判）'
+  } else {
+    $caJudgeable = $true
   }
 }
-# lockedRaw 为 null（不知道）⇒ 计时保持不动
-$unlockedMinutes = Get-SinceMinutes $unlockedSince $nowUtc
-$unlockedTimeout = ($null -ne $unlockedMinutes) -and ($unlockedMinutes -ge $UnlockTimeoutMinutes)
-
-$windowSince = Get-Prop $prev 'window_open_since' $null
-# ⚠️ **v0.218.0**：车窗计时**只数「停着开着」的时间**。
-#
-#   · 在动（moving_now = true）⇒ 这段「停着开着」被打断 ⇒ **计时清零**
-#     ⇒ 停车后重新起算 ⇒ 那 30 分钟从「车停着开着」那一刻起算。
-#   · 不知道（moving_now 缺失 / null）⇒ **保持不动**（既不启动、也不清零）⇒ 不猜。
-#   · 停着（moving_now = false）⇒ 正常起算；全关上了就清零。
-#
-# ⚠️ 为什么「在动」是**清零**而不是「挂起」：
-#   挂起 ⇒ 计时器还留着行驶前那个起点 ⇒ 停车后那段行驶时间**仍算在内**
-#   ⇒ 可能一停车就推「已开着 87 分钟」，而「停着」其实才刚开始 ⇒ 口径不准。
-#   ⇒ 清零 ⇒ 计时器永远只量「**连续停着开着**」的时长 ⇒ 口径准。
-#   ⇒ 而「清零」**不会**推出假的「✅ 车窗已关好」——
-#     因为在动时**整条车窗告警判定被跳过**（见下面）⇒ 条件不会翻转。
-if ($isMoving) {
-  $windowSince = $null                          # 在动 ⇒ 打断计时（停车后重新起算）
-} elseif (-not $isUnknown) {
-  if ($null -ne $openWindows) {
-    if ($openWindows.Count -eq 0) {
-      $windowSince = $null                        # 全关上了 → 计时清零
-    } elseif (-not $windowSince) {
-      $windowSince = $nowIso                      # 开始计时
-    }
-  }
-}
-# openWindows 为 null（不知道）⇒ 计时保持不动
-$windowMinutes = Get-SinceMinutes $windowSince $nowUtc
-$windowTimeout = ($null -ne $windowMinutes) -and ($windowMinutes -ge $WindowTimeoutMinutes)
 
 # ═════════════════════════════════════════════════════════════════
 # 五、逐条判定（上升沿 + 恢复闭环）
@@ -971,28 +984,37 @@ Update-Alert $alerted 'service_unreachable' $false `
   "✅ 车况服务已恢复" `
   "已重新读到车况数据，接下来继续盯着。"
 
-# ── 未锁车超时 ──
-$unlockedSinceText = Get-SinceLocalText $unlockedSince
-Update-Alert $alerted 'unlocked_timeout' $unlockedTimeout `
-  "🔓 $CarName 已解锁超过 $UnlockTimeoutMinutes 分钟" `
-  "从 $unlockedSinceText 起一直没上锁。`n如果已经停好了，回 App 点一下「锁车」就行。" `
-  "✅ $CarName 车已锁好" `
-  "锁车状态恢复正常。"
-
-# ── 车窗未关超时 ──
-$windowText = if ($openWindows -and $openWindows.Count -gt 0) { $openWindows -join '、' } else { "未知" }
-$windowSinceText = Get-SinceLocalText $windowSince
-# ⚠️ **v0.218.0**：**在动 / 不知道 ⇒ 整条车窗告警判定跳过**。
-#   不推告警、**也不推「已关好」** ⇒ 不会在行驶中推出一条假的恢复
-#   —— 那是 v0.78.0 修过的那类**假成功**：条件翻转 ≠ 事实恢复。
-if ($isMoving -or $isUnknown) {
-  Write-LogQuiet "ℹ️ 车窗告警判定跳过（车在动 / 不知道在不在动）"
+# ── 未锁车超时 / 车窗未关超时（**结论由服务端给** · ADR #153）──
+#
+# ⚠️ 服务端**没给结论**时，这两条**一条都不推**（连「已恢复」也不推）——
+#   推恢复就是**假成功**（条件翻转 ≠ 事实恢复，v0.78.0 修过的那类）。
+if (-not $caJudgeable) {
+  Write-LogQuiet "ℹ️ 未锁车 / 车窗未关这两条判定跳过（服务端没给结论 ⇒ 不推、也不推恢复）"
 } else {
-  Update-Alert $alerted 'window_open_timeout' $windowTimeout `
-    "⚠️ $CarName 车窗未关超过 $WindowTimeoutMinutes 分钟" `
-    "开着的是：$windowText（自 $windowSinceText 起）。`n停在露天的话记得关窗。" `
-    "✅ $CarName 车窗已关好" `
-    "车窗状态恢复正常。"
+  # ── 未锁车超时 ──
+  $unlockedSinceText = Get-SinceLocalText $unlockedSince
+  Update-Alert $alerted 'unlocked_timeout' $unlockedTimeout `
+    "🔓 $CarName 已解锁超过 $unlockTimeoutMinutes 分钟" `
+    "从 $unlockedSinceText 起一直没上锁。`n如果已经停好了，回 App 点一下「锁车」就行。" `
+    "✅ $CarName 车已锁好" `
+    "锁车状态恢复正常。"
+
+  # ── 车窗未关超时 ──
+  $windowText = if ($openWindows -and $openWindows.Count -gt 0) { $openWindows -join '、' } else { "未知" }
+  $windowSinceText = Get-SinceLocalText $windowSince
+  # ⚠️ **v0.238.0（ADR #153）**：**「该不该判」这件事现在由服务端说**
+  #   （车在动 / 不知道在不在动 ⇒ 整条跳过 · ADR #128）
+  #   ⇒ 脚本不再自己判「在不在动」（那也是判定）。
+  #   跳过时既不推告警、**也不推「已关好」** ⇒ 不会在行驶中推出一条假的恢复。
+  if ($windowSkipped) {
+    Write-LogQuiet "ℹ️ 车窗告警判定跳过（服务端说：车在动 / 不知道在不在动）"
+  } else {
+    Update-Alert $alerted 'window_open_timeout' $windowOpenTimeout `
+      "⚠️ $CarName 车窗未关超过 $windowTimeoutMinutes 分钟" `
+      "开着的是：$windowText（自 $windowSinceText 起）。`n停在露天的话记得关窗。" `
+      "✅ $CarName 车窗已关好" `
+      "车窗状态恢复正常。"
+  }
 }
 
 # ═════════════════════════════════════════════════════════════════
@@ -1285,8 +1307,10 @@ Save-State @{
   last_charging     = $charging
   last_battery      = $battery
   last_added_kwh    = if ($charging) { $addedKwh } else { Get-Prop $prev 'last_added_kwh' }
-  unlocked_since    = $unlockedSince
-  window_open_since = $windowSince
+  # ⚠️ **v0.238.0（ADR #153）**：计时器状态**归服务端**了 ⇒ 这两项**不再由脚本记**
+  #   （留着就是两份事实源 ⇒ 迟早打架）。写成 null ⇒ 把老状态文件里的残留清掉。
+  unlocked_since    = $null
+  window_open_since = $null
   alerted           = $alerted
   fail_count        = 0
   last_check_at     = $nowIso
@@ -1306,4 +1330,5 @@ $mark = (($alerted.Keys | Sort-Object) -join ',')
 # ⚠️ 这里**必须**用 ${}：PowerShell 的变量名可以含中文，
 #    写成 "$unlockedM分钟" 会被解析成变量 `$unlockedM分钟`（不存在）⇒ 直接报错。
 #    同款陷阱在 Kotlin 模板里也咬过两次（"$s.stopCount"）。
-Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟)$lockedTag 车窗=$windowTimeout(持续${windowM}分钟)$windowTag 车在动=$movingTag 故障码=$($activeCodes.Count) 遥测接入=$telEver 已告知=[$mark]"
+$caTag = if ($caProblem) { "[$caProblem]" } else { '' }
+Write-Log "本轮结束：充电=$charging 电量=$battery 胎压告警=$tpmsAlert 数据过期=$dataStale fleet=$fleetState 未锁=$unlockedTimeout(持续${unlockedM}分钟)$lockedTag 车窗=$windowOpenTimeout(持续${windowM}分钟)$windowTag 车在动=$movingTag 故障码=$($activeCodes.Count) 遥测接入=$telEver 判定=$caTag 已告知=[$mark]"

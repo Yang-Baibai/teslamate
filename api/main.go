@@ -91,6 +91,10 @@ func main() {
 	// ⚠️ **v0.234.0（ADR #150）**：告警阈值表（**可配置**；默认值 = 现行阈值）。
 	// 建表失败不致命 —— 那样只是「阈值改不了」，告警判定照常用默认值。
 	ensureThresholdsTable(ctx)
+	// ⚠️ **v0.238.0（ADR #153）**：持续状态告警的**计时器状态**表
+	//（未锁车 / 车窗未关的「从什么时候起算」⇒ **判定搬回服务端**，ADR #38）。
+	// 建表失败不致命 —— 那样只是这两条告警给不出结论，其余照常。
+	ensureContinuousAlertStateTable(ctx)
 	// ⚠️ **v0.219.0**：地名兜底缓存表（TeslaMate 的地理编码断了时，用高德反查补地名）。
 	//
 	// ⚠️ **这张表建不出来就得起不来**（与上面几张「失败不致命」的表不同）：
@@ -216,6 +220,11 @@ func main() {
 	mux.HandleFunc("GET /api/v1/thresholds", auth(handleThresholdsGet))
 	mux.HandleFunc("PUT /api/v1/thresholds/{key}", auth(handleThresholdsSet))
 	mux.HandleFunc("DELETE /api/v1/thresholds/{key}", auth(handleThresholdsReset))
+	// ⚠️ **v0.238.0（ADR #153）**：持续状态告警（未锁车 / 车窗未关）。
+	//   POST → 推送脚本报告一次观测（锁车 / 车窗 / 在不在动 ＋ 各自的 stale）
+	//          ⇒ 服务端推进计时器、给出结论（**脚本只读结论，不再自己比阈值**）。
+	//   ⚠️ 这是「有副作用的读」⇒ **MCP 不调**（飞书随口一问不该改计时器）。
+	mux.HandleFunc("POST /api/v1/cars/{id}/continuous_alerts", auth(handleContinuousAlertsObserve))
 	// ⚠️ v0.66.0：车辆控制（车控下沉到本项目；Housekeeper 将来调这里）。
 	//   GET  → 支持哪些动作（App 与 MCP 用它渲染）
 	//   POST → 下发一条命令（/api/v1/cars/{id}/commands/{action}）

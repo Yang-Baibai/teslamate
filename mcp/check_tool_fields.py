@@ -318,6 +318,10 @@ SPEC = [
     ("teslamate_charge_cost", {"window": "last_week"}, "可算费用的场次", "算得出费用的场次数"),
     ("teslamate_charge_cost", {"window": "last_week"}, "算不出度数的场次", "算不出度数的场次数"),
     ("teslamate_charge_cost", {"window": "last_month"}, "窗口名", "上月那一档的窗口名"),
+    # ⚠️ **v0.238.0（阶段④第 3 轮）**：告警阈值的读工具（MCP 工具 teslamate_thresholds）。
+    # ⚠️ 只断言**恒在**的字段 —— 「推送时间阈值」那两个分钟数是**服务端给了才透传**的
+    # （旧版本服务端还没这个字段）⇒ 那条由 check_thresholds_contract() 按两条分支断言。
+    ("teslamate_thresholds", {}, "阈值条数", "可配置告警阈值的条数"),
 ]
 
 
@@ -2341,6 +2345,59 @@ def check_range_estimate_contract() -> list:
     return bad
 
 
+def check_thresholds_contract() -> list:
+    """阈值工具必须**只透传**服务端那份阈值表（不许自己算、不许自己编）。
+
+    ⚠️ **两条分支都成立**（形态无关，只看行为对不对）：
+
+    · 服务端给了「推送时间阈值」（v0.238.0 起的服务端）⇒ 工具要**逐字**对上；
+    · 服务端**没给**（旧版本服务端还没这个字段）⇒ 工具也**不许编**那两个数。
+
+    ⚠️ 为什么不能把那两个分钟数直接写进 SPEC：v0.238.0 之前线上服务端**还没有**
+    push_timeouts ⇒ 那条断言会**假红**（v0.182.0 踩过同款：把「车睡着时没有的字段」
+    写进 SPEC ⇒ 车一睡自检就红）。
+
+    ⚠️ 另外两条：**生效值 / 默认值**必须与服务端的表**逐字**一样
+    ⇒ 工具自己算一份就是第二套事实源（ADR #38）。
+    """
+    bad = []
+    try:
+        raw = T._get("/api/v1/thresholds")
+    except Exception as e:
+        return ["取原始阈值失败 %r" % (e,)]
+    if not isinstance(raw, dict) or "error" in raw:
+        return ["阈值端点取不到：%r" % (raw,)]
+    try:
+        tool = T.teslamate_thresholds()
+    except Exception as e:
+        return ["teslamate_thresholds 调用异常 %r" % (e,)]
+    if not isinstance(tool, dict) or "error" in tool:
+        return ["teslamate_thresholds 返回异常：%r" % (tool,)]
+
+    raw_items = raw.get("items") or []
+    if tool.get("阈值条数") != len(raw_items):
+        bad.append("阈值条数 %r 与服务端的 items 条数 %d 对不上"
+                   % (tool.get("阈值条数"), len(raw_items)))
+    if tool.get("当前生效") != raw.get("thresholds"):
+        bad.append("工具给的「当前生效」与服务端的 thresholds 表对不上（不许自己算）")
+    if tool.get("默认值") != raw.get("defaults"):
+        bad.append("工具给的「默认值」与服务端的 defaults 表对不上（不许自己算）")
+
+    raw_pt = raw.get("push_timeouts")
+    tool_pt = tool.get("推送时间阈值")
+    if isinstance(raw_pt, dict) and raw_pt:
+        if not isinstance(tool_pt, dict):
+            bad.append("服务端给了 push_timeouts，工具却没透传（飞书就答不出「未锁车提醒多久」）")
+        else:
+            if tool_pt.get("未锁车(分钟)") != raw_pt.get("unlock_minutes"):
+                bad.append("未锁车阈值与服务端对不上")
+            if tool_pt.get("车窗未关(分钟)") != raw_pt.get("window_minutes"):
+                bad.append("车窗未关阈值与服务端对不上")
+    elif tool_pt is not None:
+        bad.append("服务端没给 push_timeouts，工具却自己编了两个分钟数")
+    return bad
+
+
 def main() -> int:
     print("=== MCP 工具字段映射自检 ===")
     bad = []
@@ -2725,6 +2782,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 写基准只改用户说的那几项（不把别的清零）"
               % ("（纯函数）", "基准合并契约"))
     bad.extend(base_bad)
+
+    th_bad = check_thresholds_contract()
+    for b in th_bad:
+        print("  ✗ %s" % b)
+    if not th_bad:
+        print("  ✓ %-26s %-24s 阈值只透传服务端那份（生效值 / 默认值 / 推送的两个分钟数）"
+              % ("teslamate_thresholds", "阈值契约"))
+    bad.extend(th_bad)
 
     print("\n  ⇒ %s（%d 项不合规）" % ("通过" if not bad else "有问题", len(bad)))
     return 0 if not bad else 1
