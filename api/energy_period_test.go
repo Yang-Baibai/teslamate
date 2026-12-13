@@ -613,7 +613,6 @@ func (s *epFakeScanner) Scan(dest ...any) error {
 	for i, d := range dest {
 		switch p := d.(type) {
 		case *int:
-			p = p
 			*p = s.values[i].(int)
 		case *float64:
 			*p = s.values[i].(float64)
