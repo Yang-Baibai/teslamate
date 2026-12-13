@@ -20,6 +20,8 @@
 #    （本项目已验证：反引号计数法、括号配平法**都漏**，只有真正的解析器抓得住。）
 # ② **密钥扫描**：拿 `.env` 里**真实值**逐个比对工作区改动，
 #    外加常见赋值模式 —— 真实密钥绝不能进仓库。
+# ③ **Go 构建 ＋ vet**（见下面第 ⑩ 道）：类型错 / 死代码 / vet 规则 —— 
+#    ⚠️ **光有 `gofmt` 抓不到**（它只解析、只查格式）⇒ 这类错曾一路漏到复核。
 #
 # ## 退出码
 #   0 = 全部通过（或本机没有 docker → 语法闸门跳过）
@@ -27,9 +29,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIPPED=0
 ok()   { PASS=$((PASS+1)); echo "  ✓ $1"; }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ $1"; }
+# ⚠️ **跳过 ≠ 通过**：环境不具备（无 docker / 拉不到依赖）时如实说「没检查成」⇒ 单独计数，不混进「过」。
+skip() { SKIPPED=$((SKIPPED+1)); echo "  ⏭ $1"; }
 
 echo "══ 服务端闸门 ══"
 
@@ -517,5 +521,65 @@ case "$ADRORD" in
   SKIP)  ok "ADR 索引表行序跳过（本机没有 docs/adr.md）" ;;
   *)     fail "ADR 索引表闸门自身出错（扫描器没有输出）—— 这次没检查成，不算通过" ;;
 esac
-echo "══ 结果：$PASS 过 / $FAIL 败 ══"
+# ── ⑩ Go 构建 ＋ vet（编译期能抓到的错，别等复核才发现）────────────────
+#
+# ⚠️ **v0.240.0（独立复核查出的真问题）**：闸门 ① 只跑 `gofmt -e`（**只解析**），
+#    闸门 ⑥ 只跑 `gofmt -l`（**只查格式**）⇒ **两者都不做类型检查**。
+#    实测：`api/energy_period_test.go` 里留了一行 `p = p`（假扫描器的死代码），
+#    `go vet ./...` 报 `self-assignment of p to p`（退出码 1），
+#    而 `go test ./...` 的 vet 子集**不含 assign 分析器** ⇒ 闸门全绿、复核才发现。
+#    ⇒ 这里补上 **build ＋ vet**（vet 连**测试文件**一起查）。
+#
+# ⚠️ **为什么不会假红**（三条）：
+#    ① **不依赖本机装 Go**：跟闸门 ① / ⑥ 一样用 `golang:1.23-alpine` 容器跑；
+#    ② **不污染仓库**：先把 `api/` 拷进容器自己的文件系统再编译
+#       ⇒ 编译产物与 `go.sum` 的改动都落不进工作树；
+#    ③ **拉不到依赖 ⇒ 跳过、不报红**：模块缓存放在**具名卷**里（跑过一次就离线可用）；
+#       真拉不到时判成「本机拉不到依赖 ⇒ 这次没检查成」⇒ 明确**跳过**
+#       （环境问题不许变成假红；但它**不是**「检查通过」⇒ 单独一行标出来，不计入「过」）。
+if command -v docker >/dev/null 2>&1; then
+  if docker run --rm -v "${REPO_WIN}/api:/src" \
+       -v tm-go-modcache:/go/pkg/mod -v tm-go-buildcache:/root/.cache/go-build \
+       -w /tmp golang:1.23-alpine \
+       sh -c 'cp -a /src /tmp/src && cd /tmp/src && mkdir -p /tmp/gobuild && export GOPROXY=https://goproxy.cn,direct GOFLAGS=-mod=mod; go build -o /tmp/gobuild/ ./... > /tmp/build.log 2>&1; echo "build_rc=$?"; go vet ./... > /tmp/vet.log 2>&1; echo "vet_rc=$?"; echo "--- build ---"; cat /tmp/build.log; echo "--- vet ---"; cat /tmp/vet.log' \
+       > /tmp/gobuild.out 2>&1; then
+    BUILD_RC=$(sed -n 's/^build_rc=\([0-9]*\)$/\1/p' /tmp/gobuild.out | head -1)
+    VET_RC=$(sed -n 's/^vet_rc=\([0-9]*\)$/\1/p' /tmp/gobuild.out | head -1)
+    BUILD_LOG=$(sed -n '/^--- build ---$/,/^--- vet ---$/p' /tmp/gobuild.out)
+    VET_LOG=$(sed -n '/^--- vet ---$/,$p' /tmp/gobuild.out)
+    # 环境问题（网络不通 / 拉不到依赖）⇒ **跳过**，不许变成假红。
+    NETPAT='dial tcp|connection refused|no such host|i/o timeout|TLS handshake timeout|proxyconnect|context deadline exceeded|temporary failure in name resolution|network is unreachable'
+    if [ "${BUILD_RC:-1}" != "0" ]; then
+      if printf '%s' "$BUILD_LOG" | grep -Eq "$NETPAT"; then
+        skip "Go 构建/vet 跳过（本机拉不到依赖 ⇒ 这次没检查成）"
+      else
+        fail "Go 构建失败（go build ./...）"
+        printf '%s\n' "$BUILD_LOG" | grep -v '^--- ' | head -10 | sed 's/^/    /'
+        echo "    ⇒ 编译不过就别发版（线上跑的是旧二进制 ⇒ 看着像「代码没生效」）"
+      fi
+    elif [ "${VET_RC:-1}" != "0" ]; then
+      if printf '%s' "$VET_LOG" | grep -Eq "$NETPAT"; then
+        skip "Go 构建/vet 跳过（本机拉不到依赖 ⇒ 这次没检查成）"
+      else
+        fail "Go vet 报红（go vet ./...）"
+        printf '%s\n' "$VET_LOG" | grep -v '^--- ' | head -10 | sed 's/^/    /'
+        echo "    ⇒ vet 查的是**类型与写法**（含测试文件）⇒ 别等复核才发现"
+      fi
+    else
+      ok "Go 构建 ＋ vet（go build ./... ＋ go vet ./...）"
+    fi
+  else
+    # ⚠️ **拉不到镜像 ⇒ 跳过**（离线机器的常见情况）⇒ 环境问题不许变成假红。
+    if grep -Eq 'Unable to find image|pull access denied|manifest unknown|net/http|TLS handshake timeout|i/o timeout|no such host|connection reset|network is unreachable|dial tcp' /tmp/gobuild.out; then
+      skip "Go 构建/vet 跳过（本机拉不到 golang 镜像 ⇒ 这次没检查成）"
+    else
+      fail "Go 构建/vet 闸门（docker 执行失败）"
+      head -10 /tmp/gobuild.out | sed 's/^/    /'
+    fi
+  fi
+else
+  skip "Go 构建/vet 闸门跳过（本机无 docker）"
+fi
+
+echo "══ 结果：$PASS 过 / $FAIL 败$( [ "$SKIPPED" -gt 0 ] && echo " / $SKIPPED 跳过") ══"
 [ "$FAIL" -eq 0 ]

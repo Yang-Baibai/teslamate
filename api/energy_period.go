@@ -220,6 +220,15 @@ type EnergyPeriod struct {
 	NoWhTrips int `json:"no_wh_trips"`
 	// FewSampleTrips 同档基线样本不足（< 5 趟）⇒ 不下结论的趟数。
 	FewSampleTrips int `json:"few_sample_trips"`
+	// IncompleteRecords 窗口内**没有里程的行程记录**（这趟还没跑完 ⇒ 不是一趟行程）。
+	//
+	// ⚠️ 它们**不计入** TotalTrips / TotalKm / TotalMinutes（**不当「0 公里」填进合计**）
+	//    ⇒ 但**必须报出来**（否则用户以为这趟不存在）。
+	//
+	// ⚠️ **为什么会有这种行**：TeslaMate 在车**一动**就先建一行 drives 记录，
+	//    里程 / 时长 / 标定续航**全为 NULL**，等这趟跑完才回填
+	//    ⇒ 任何落在「这趟还没跑完」那段时间里的窗口都会带着这么一行（v0.240.0 修的 500 根因）。
+	IncompleteRecords int `json:"incomplete_records"`
 
 	// ── 文案（服务端渲染，客户端只透传）──
 	// Summary 事实摘要句（**常驻** ⇒ 宽度受 appCopyWidthLimit = 44 约束）。
@@ -243,6 +252,7 @@ const (
 	appCopyEnergyPeriodNoteShortTmpl      = "短途 %d 趟 %d 公里未纳入结论（每趟固定开销摊得少 ⇒ 与长途基线不可比）"
 	appCopyEnergyPeriodNoteExcludedTmpl   = "另有 %d 趟长途未纳入结论（同档样本不足 / Wh/km 超区间 / 算不出度数）"
 	appCopyEnergyPeriodNoteUnmeasuredTmpl = "共 %d 趟算不出度数（含短途；标定续航没降或缺）⇒ 上面的度数不含它们"
+	appCopyEnergyPeriodNoteIncompleteTmpl = "另有 %d 条行程记录未完成（没有里程）⇒ 未计入趟数与结论"
 	appCopyEnergyPeriodNoteThresholdTmpl  = "「明显费电」= 比同档基线高 %d%% 以上"
 	appCopyEnergyPeriodNoteEnergyTmpl     = "能耗口径：标定法净值（Δ标定续航 × 效率）；空调与空驶无实测值 ⇒ 不做归因"
 )
@@ -251,6 +261,11 @@ const (
 const (
 	appCopyEnergyPeriodCaveatNoData  = "这段时间还没有行程记录"
 	appCopyEnergyPeriodCaveatNoTrips = "这段时间没有 ≥ 20 公里的可比行程 ⇒ 不下结论"
+	// appCopyEnergyPeriodCaveatIncompleteTmpl 窗口里**只有没跑完的记录**时用。
+	//
+	// ⚠️ **不许**用「这段时间还没有行程记录」那种说法 ⇒ 明明有记录，只是还没跑完
+	//    ⇒ 说成「没有行程」= 把「不知道」说成「正常」（假安全）。
+	appCopyEnergyPeriodCaveatIncompleteTmpl = "这段时间只有 %d 条未完成的行程记录（还没跑完）⇒ 暂时给不出结论"
 )
 
 // 推送标题（**服务端渲染** ⇒ 脚本只转述，ADR #41）。
@@ -326,9 +341,17 @@ func lastWeekEnd(loc *time.Location, now time.Time) time.Time {
 
 // energyPeriodRow 窗口内一趟行程的原始行（DB）。
 type energyPeriodRow struct {
-	driveID     int
-	startDate   time.Time
-	km          float64
+	driveID   int
+	startDate time.Time
+	// km 里程（公里）。
+	//
+	// ⚠️ **可空**（nil = **没有里程**）：TeslaMate 在车一动时就先建一行 drives 记录，
+	//    里程 / 时长 / 标定续航**全为 NULL**，等这趟跑完才回填
+	//    ⇒ 那一行**不是一趟行程**，是「这趟还没跑完」的占位记录（v0.240.0 修的 500 根因）。
+	//
+	// ⚠️ **不许**把它当 0 公里填进合计（那是把「不知道」说成「0」⇒ 结论失真）
+	//    ⇒ 用可空指针，让编译器逼着每个使用点先判 nil。
+	km          *float64
 	minutes     float64
 	ascentM     float64
 	descentM    float64
@@ -352,8 +375,8 @@ SELECT d.id,
        COALESCE(d.descent, 0)::float8,
        d.start_rated_range_km::float8,
        d.end_rated_range_km::float8,
-       c.efficiency::float8,
-       CASE WHEN d.duration_min > 0
+       COALESCE(c.efficiency, 0)::float8,
+       CASE WHEN d.duration_min > 0 AND d.distance IS NOT NULL
             THEN round(d.distance::numeric / d.duration_min * 60)::int
             ELSE 0 END
 FROM drives d
@@ -362,6 +385,35 @@ WHERE d.car_id = $1
   AND (d.start_date AT TIME ZONE 'UTC') >= $2
   AND (d.start_date AT TIME ZONE 'UTC') <= $3
 ORDER BY d.start_date DESC`
+
+// energyPeriodScanner 扫一行（**只声明 Scan** ⇒ 单测能塞一个假的进来模拟 NULL）。
+type energyPeriodScanner interface {
+	Scan(dest ...any) error
+}
+
+// energyPeriodScanTargets 扫描目标（**顺序与 [sqlEnergyPeriodTrips] 的列一一对应**）。
+//
+// ⚠️ **顺序不许单独改**：改了就得连 SQL 一起改（单测里有一条钉住两边的列数）。
+func energyPeriodScanTargets(r *energyPeriodRow) []any {
+	return []any{
+		&r.driveID, &r.startDate, &r.km, &r.minutes, &r.ascentM, &r.descentM,
+		&r.startRated, &r.endRated, &r.efficiency, &r.avgSpeedKph,
+	}
+}
+
+// scanEnergyPeriodRow 扫一行。
+//
+// ⚠️ **为什么抽出来**：v0.240.0 之前这里直接把 NULL 里程扫进 **float64
+//
+//	⇒ 报 “can't scan into dest[2]: cannot scan NULL into *float64” ⇒ 整个端点 500。
+//	抽成函数后，单测能**真的**模拟一次「驱动把 NULL 递进来」⇒ 钉住这个场景。
+func scanEnergyPeriodRow(rows energyPeriodScanner) (energyPeriodRow, error) {
+	var r energyPeriodRow
+	if err := rows.Scan(energyPeriodScanTargets(&r)...); err != nil {
+		return r, err
+	}
+	return r, nil
+}
 
 // loadEnergyPeriodRows 取窗口内的全部行程。
 func loadEnergyPeriodRows(ctx context.Context, carID int, ws, we time.Time) ([]energyPeriodRow, error) {
@@ -372,9 +424,8 @@ func loadEnergyPeriodRows(ctx context.Context, carID int, ws, we time.Time) ([]e
 	defer rows.Close()
 	out := []energyPeriodRow{}
 	for rows.Next() {
-		var r energyPeriodRow
-		if err := rows.Scan(&r.driveID, &r.startDate, &r.km, &r.minutes, &r.ascentM, &r.descentM,
-			&r.startRated, &r.endRated, &r.efficiency, &r.avgSpeedKph); err != nil {
+		r, err := scanEnergyPeriodRow(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -388,7 +439,7 @@ func loadEnergyPeriodRows(ctx context.Context, carID int, ws, we time.Time) ([]e
 // ⚠️ 与 Wh/km 口径**同源**（wh_per_km = Δ标定续航 × 效率 × 1000 / km）。
 // ⚠️ 标定续航**不降反升**（温度 / 胎压 / 充电后重算）⇒ 算不出 ⇒ 返回 false（不给数，不编）。
 func energyPeriodTripKwh(r energyPeriodRow) (float64, bool) {
-	if r.startRated == nil || r.endRated == nil || r.efficiency <= 0 || r.km <= 0.1 {
+	if r.km == nil || r.startRated == nil || r.endRated == nil || r.efficiency <= 0 || *r.km <= 0.1 {
 		return 0, false
 	}
 	delta := *r.startRated - *r.endRated
@@ -429,7 +480,12 @@ type energyPeriodStats struct {
 	noWh            int
 	fewSample       int
 	noBaseline      int
-	conclusion      []energyPeriodTrip
+	// incomplete 窗口里**没有里程的行程记录**（这趟还没跑完 ⇒ 不是一趟行程）。
+	//
+	// ⚠️ 它们**不进** totalTrips / totalKm / totalMinutes（不当 0 公里填进去）
+	//    ⇒ 但要**报出来**（不许默默不报）。
+	incomplete int
+	conclusion []energyPeriodTrip
 }
 
 // classifyEnergyPeriod 把窗口内的行程分类（**事实** / **短途** / **不进结论** / **进结论**）。
@@ -443,8 +499,17 @@ type energyPeriodStats struct {
 func classifyEnergyPeriod(rows []energyPeriodRow, pool []climbCalibRow, model *ClimbModel) *energyPeriodStats {
 	st := &energyPeriodStats{}
 	for _, r := range rows {
+		// ⚠️ **没有里程的记录** = 这趟**还没跑完**（TeslaMate 先建行、后回填）
+		//    ⇒ 它**不是一趟行程** ⇒ 不进趟数 / 里程 / 结论；
+		//    ⇒ **不许**当 0 公里填进合计（那会把「不知道」说成「0」⇒ 结论失真）；
+		//    ⇒ 但**必须明说**（note 一行 ＋ 计数字段 ＋ 空窗口时的 caveat）。
+		if r.km == nil {
+			st.incomplete++
+			continue
+		}
+		km := *r.km
 		st.totalTrips++
-		st.totalKm += r.km
+		st.totalKm += km
 		st.totalMinutes += int(r.minutes)
 
 		kwh, hasKwh := energyPeriodTripKwh(r)
@@ -453,10 +518,10 @@ func classifyEnergyPeriod(rows []energyPeriodRow, pool []climbCalibRow, model *C
 			st.kwhMeasured = true
 		}
 
-		if r.km < consumptionMinKm {
+		if km < consumptionMinKm {
 			// 短途：**不进结论**（ADR #141/#142）⇒ 但如实报出来（趟数 / 公里 / 度数）。
 			st.shortTrips++
-			st.shortKm += r.km
+			st.shortKm += km
 			if hasKwh {
 				st.shortKwh += kwh
 				st.shortKwhOK = true
@@ -477,7 +542,7 @@ func classifyEnergyPeriod(rows []energyPeriodRow, pool []climbCalibRow, model *C
 			st.unmeasured++
 			continue
 		}
-		wh, ok := tripInsightWhPerKm(r.km, r.startRated, r.endRated, r.efficiency)
+		wh, ok := tripInsightWhPerKm(km, r.startRated, r.endRated, r.efficiency)
 		if !ok {
 			st.noWh++
 			continue
@@ -494,7 +559,7 @@ func classifyEnergyPeriod(rows []energyPeriodRow, pool []climbCalibRow, model *C
 		it := energyPeriodTrip{
 			driveID:     r.driveID,
 			startDate:   r.startDate,
-			km:          r.km,
+			km:          km,
 			minutes:     r.minutes,
 			avgSpeedKph: float64(r.avgSpeedKph),
 			whPerKm:     wh,
@@ -502,11 +567,11 @@ func classifyEnergyPeriod(rows []energyPeriodRow, pool []climbCalibRow, model *C
 			deltaPct:    (wh/base.WhPerKm - 1.0) * 100.0,
 		}
 		// 爬升归因（**同一套**系数与同一套分档）。
-		if model != nil && model.Basis == "calib_net" && r.km > 0 && r.avgSpeedKph > 0 {
+		if model != nil && model.Basis == "calib_net" && km > 0 && r.avgSpeedKph > 0 {
 			if lo, hi, ok3 := tripInsightBucketRange(float64(r.avgSpeedKph)); ok3 {
-				gUp := r.ascentM / r.km
-				gDn := r.descentM / r.km
-				if _, _, _, _, extra, extraM, ok4 := tripInsightClimb(model, lo, hi, gUp, gDn, r.km); ok4 {
+				gUp := r.ascentM / km
+				gDn := r.descentM / km
+				if _, _, _, _, extra, extraM, ok4 := tripInsightClimb(model, lo, hi, gUp, gDn, km); ok4 {
 					it.climbExtra = extra
 					it.climbMeters = extraM
 				}
@@ -578,6 +643,7 @@ func buildEnergyPeriod(spec energyPeriodWindowSpec, ws, we time.Time, loc *time.
 		ShortUnmeasuredTrips: st.shortUnmeasured,
 		NoWhTrips:            st.noWh,
 		FewSampleTrips:       st.fewSample + st.noBaseline,
+		IncompleteRecords:    st.incomplete,
 	}
 	if st.kwhMeasured {
 		v := round1(st.totalKwh)
@@ -744,6 +810,10 @@ func energyPeriodNote(ws, we time.Time, loc *time.Location, tz string,
 	if st.unmeasured > 0 {
 		lines = append(lines, fmt.Sprintf(appCopyEnergyPeriodNoteUnmeasuredTmpl, st.unmeasured))
 	}
+	// **没跑完**的行程记录（没有里程）⇒ 不计入趟数与结论（但必须明说）。
+	if st.incomplete > 0 {
+		lines = append(lines, fmt.Sprintf(appCopyEnergyPeriodNoteIncompleteTmpl, st.incomplete))
+	}
 	lines = append(lines, fmt.Sprintf(appCopyEnergyPeriodNoteThresholdTmpl, threshold))
 	lines = append(lines, appCopyEnergyPeriodNoteEnergyTmpl)
 	return joinLines(lines)
@@ -752,6 +822,10 @@ func energyPeriodNote(ws, we time.Time, loc *time.Location, tz string,
 // energyPeriodCaveat 算不出结论时**明说**（不给数，不编）。
 func energyPeriodCaveat(st *energyPeriodStats) string {
 	switch {
+	case st.totalTrips == 0 && st.incomplete > 0:
+		// ⚠️ 明明有记录（只是还没跑完）⇒ 不许说成「还没有行程记录」
+		//    （把「不知道」说成「没有」= 假安全）。
+		return fmt.Sprintf(appCopyEnergyPeriodCaveatIncompleteTmpl, st.incomplete)
 	case st.totalTrips == 0:
 		return appCopyEnergyPeriodCaveatNoData
 	case len(st.conclusion) == 0:
