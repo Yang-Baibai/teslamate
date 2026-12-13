@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func epRow(id int, km, whPerKm float64, speed int, at time.Time) energyPeriodRow
 	return energyPeriodRow{
 		driveID:     id,
 		startDate:   at,
-		km:          km,
+		km:          epFloat(km),
 		minutes:     km / float64(speed) * 60,
 		efficiency:  eff,
 		startRated:  epFloat(start),
@@ -583,4 +584,243 @@ func TestEnergyPeriodNoteWidth(t *testing.T) {
 			t.Errorf("口径行宽度 %d > %d：%q", w, noteLineWidthLimit, line)
 		}
 	}
+}
+
+// --------------------------------------------------------------------------
+// ⑩ **没跑完的行程记录**（v0.240.0 修的那个 500 的根因）
+//
+// ⚠️ **背景**：TeslaMate 在车一动时就先建一行 drives 记录（里程 / 时长 / 标定续航
+//    **全为 NULL**），等这趟跑完才回填 ⇒ 任何「窗口里含这趟还没跑完」的查询，
+//    以前都会把 NULL 里程扫进非空目标 ⇒ `can't scan into dest[2]: cannot scan NULL into *float64` ⇒ **整个端点 500**。
+//    ⇒ `last_week` 正常（固定边界 ⇒ 不含进行中的记录）⇒ `week` / `month` 500。
+//
+// ⇒ 纪律：**不许把 NULL 当 0 填进去**（那是把「不知道」说成「0」⇒ 结论失真）。
+// --------------------------------------------------------------------------
+
+// epFakeScanner 模拟驱动的扫描行为：**NULL → 目标指针置 nil**（pgx 对 **float64 的行为）。
+type epFakeScanner struct {
+	values []any // 每一列的值（nil = SQL 的 NULL）
+	err    error
+}
+
+func (s *epFakeScanner) Scan(dest ...any) error {
+	if s.err != nil {
+		return s.err
+	}
+	if len(dest) != len(s.values) {
+		return fmt.Errorf("列数对不上：%d 个目标 / %d 列", len(dest), len(s.values))
+	}
+	for i, d := range dest {
+		switch p := d.(type) {
+		case *int:
+			p = p
+			*p = s.values[i].(int)
+		case *float64:
+			*p = s.values[i].(float64)
+		case **float64:
+			if s.values[i] == nil {
+				*p = nil
+			} else {
+				v := s.values[i].(float64)
+				*p = &v
+			}
+		case *time.Time:
+			*p = s.values[i].(time.Time)
+		default:
+			return fmt.Errorf("没实现的扫描目标 %T", d)
+		}
+	}
+	return nil
+}
+
+// epIncompleteRowValues 一行「还没跑完」的记录：里程 / 标定续航**全是 NULL**。
+func epIncompleteRowValues(at time.Time) []any {
+	return []any{737, at, nil, 0.0, 0.0, 0.0, nil, nil, 0.146, 0}
+}
+
+// 扫描层：NULL 里程**不许**把这一行炸掉（以前就是在这里 500 的）。
+func TestEnergyPeriodScanSurvivesNullDistance(t *testing.T) {
+	at := time.Date(2026, 12, 13, 11, 21, 45, 0, time.UTC)
+	row, err := scanEnergyPeriodRow(&epFakeScanner{values: epIncompleteRowValues(at)})
+	if err != nil {
+		t.Fatalf("NULL 里程不该让扫描失败：%v", err)
+	}
+	if row.km != nil {
+		t.Fatalf("里程应当是「没有」（nil），不该被填成 %v", *row.km)
+	}
+	if row.driveID != 737 {
+		t.Fatalf("行程 id = %d，期望 737", row.driveID)
+	}
+}
+
+// 分类层：**没里程的行不是一趟行程** ⇒ 不进趟数 / 里程 / 度数，但要**报出来**。
+func TestEnergyPeriodIncompleteRowIsNotAFabricatedTrip(t *testing.T) {
+	loc := epLoc(t)
+	now := epAt(2026, time.December, 10, 22, 23, loc)
+	spec, _ := energyPeriodWindowSpecByKey("week")
+	at := now.Add(-2 * time.Hour).UTC()
+
+	row, err := scanEnergyPeriodRow(&epFakeScanner{values: epIncompleteRowValues(at)})
+	if err != nil {
+		t.Fatalf("扫描失败：%v", err)
+	}
+	st := classifyEnergyPeriod([]energyPeriodRow{row}, nil, nil)
+	if st.totalTrips != 0 {
+		t.Fatalf("没跑完的记录不该算一趟：totalTrips = %d", st.totalTrips)
+	}
+	if st.totalKm != 0 {
+		t.Fatalf("没跑完的记录不该贡献里程：totalKm = %v", st.totalKm)
+	}
+	if st.incomplete != 1 {
+		t.Fatalf("未完成记录数 = %d，期望 1", st.incomplete)
+	}
+
+	out := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
+		[]energyPeriodRow{row}, nil, nil, nil, 5)
+	if out.TotalTrips != 0 || out.TotalKm != 0 {
+		t.Fatalf("结论里也不该出现这趟：total_trips=%d total_km=%v", out.TotalTrips, out.TotalKm)
+	}
+	if out.TotalKwh != nil {
+		t.Fatalf("没有能量可测的趟 ⇒ total_kwh 必须是「没有」（nil），不该是 %v", *out.TotalKwh)
+	}
+	if out.Verdict != "" || out.DeltaPct != nil {
+		t.Fatalf("没有可比样本 ⇒ 不该下结论：%+v", out)
+	}
+	if out.IncompleteRecords != 1 {
+		t.Fatalf("未完成记录数没透出：incomplete_records = %d", out.IncompleteRecords)
+	}
+	// ⚠️ 明明有记录（只是还没跑完）⇒ **不许**说成「这段时间还没有行程记录」。
+	if out.Caveat != fmt.Sprintf(appCopyEnergyPeriodCaveatIncompleteTmpl, 1) {
+		t.Fatalf("caveat = %q，期望 %q", out.Caveat,
+			fmt.Sprintf(appCopyEnergyPeriodCaveatIncompleteTmpl, 1))
+	}
+	if !strings.Contains(out.Note, "未完成") {
+		t.Fatalf("口径说明里没有明说「未完成」：%q", out.Note)
+	}
+}
+
+// 有正常行程时：**未完成的记录不许混进事实里**（也不许把 0 公里加进总里程）。
+func TestEnergyPeriodIncompleteRowAlongsideNormalTrips(t *testing.T) {
+	loc := epLoc(t)
+	now := epAt(2026, time.December, 10, 22, 23, loc)
+	spec, _ := energyPeriodWindowSpecByKey("week")
+	pool := epPool(150, 5, 70)
+
+	incomplete, err := scanEnergyPeriodRow(&epFakeScanner{values: epIncompleteRowValues(now.Add(-time.Hour).UTC())})
+	if err != nil {
+		t.Fatalf("扫描失败：%v", err)
+	}
+	normal := epRow(1, 100, 180, 70, now.Add(-2*time.Hour))
+
+	out := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
+		[]energyPeriodRow{normal, incomplete}, pool, nil, nil, 5)
+
+	if out.TotalTrips != 1 {
+		t.Fatalf("趟数 = %d，期望 1（未完成的那条不算一趟）", out.TotalTrips)
+	}
+	if math.Abs(out.TotalKm-100) > 0.01 {
+		t.Fatalf("总里程 = %v，期望 100（不许把未完成那条当 0 公里混进来）", out.TotalKm)
+	}
+	if out.IncompleteRecords != 1 {
+		t.Fatalf("未完成记录数 = %d，期望 1", out.IncompleteRecords)
+	}
+	if out.ConclusionTrips != 1 {
+		t.Fatalf("结论趟数 = %d，期望 1", out.ConclusionTrips)
+	}
+	// 事实（总度数）只算能量可测的趟。
+	wantKwh := 180.0 * 100 / 1000.0
+	if out.TotalKwh == nil || math.Abs(*out.TotalKwh-wantKwh) > 0.05 {
+		t.Fatalf("总度数 = %v，期望 ≈%v", out.TotalKwh, wantKwh)
+	}
+}
+
+// 扫描层：**每一列都是 NULL** 的行也不该炸（防御：别再冒出第二个 500）。
+func TestEnergyPeriodScanSurvivesAllNullColumns(t *testing.T) {
+	at := time.Date(2026, 12, 13, 11, 21, 45, 0, time.UTC)
+	row, err := scanEnergyPeriodRow(&epFakeScanner{values: []any{1, at, nil, 0.0, 0.0, 0.0, nil, nil, 0.0, 0}})
+	if err != nil {
+		t.Fatalf("全 NULL 的行不该让扫描失败：%v", err)
+	}
+	if row.km != nil {
+		t.Fatalf("里程应当是 nil")
+	}
+	st := classifyEnergyPeriod([]energyPeriodRow{row}, nil, nil)
+	if st.totalTrips != 0 || st.incomplete != 1 {
+		t.Fatalf("分类不对：totalTrips=%d incomplete=%d", st.totalTrips, st.incomplete)
+	}
+}
+
+// SQL 侧：**列数与扫描目标一一对应**；且**不许**把 NULL 里程 COALESCE 成 0。
+//
+// ⚠️ 这是「不许把 NULL 当 0 填进去」的**机检**：谁想用 COALESCE(d.distance, 0)
+//
+//	把这个坑糊过去 ⇒ 这条单测当场报红。
+func TestEnergyPeriodSQLColumnsMatchScanTargets(t *testing.T) {
+	cols := epSelectColumns(sqlEnergyPeriodTrips)
+	targets := energyPeriodScanTargets(&energyPeriodRow{})
+	if len(cols) != len(targets) {
+		t.Fatalf("SQL 的列数 = %d，扫描目标数 = %d ⇒ 两边对不上（改了 SQL 就要改扫描顺序）",
+			len(cols), len(targets))
+	}
+	// 里程列（index 2）：必须**保持可空**（不许 COALESCE 成 0）。
+	kmCol := cols[2]
+	if strings.Contains(strings.ToUpper(kmCol), "COALESCE") {
+		t.Fatalf("里程列不许被 COALESCE 兜住（那会把「没有里程」说成「0 公里」）：%q", kmCol)
+	}
+	if !strings.Contains(kmCol, "d.distance") {
+		t.Fatalf("里程列不是 d.distance？%q", kmCol)
+	}
+	// 扫描目标必须是**可空指针**（**float64）⇒ NULL 才进得来。
+	if reflect.TypeOf(targets[2]).Elem().Kind() != reflect.Ptr {
+		t.Fatalf("里程的扫描目标必须是可空指针（指针套指针），当前是 %T", targets[2])
+	}
+	// 平均车速那列：**距离为 NULL 时不能算出 NULL**（否则又是 dest[N] 那个 500）。
+	speedCol := cols[9]
+	if !strings.Contains(speedCol, "d.distance IS NOT NULL") {
+		t.Fatalf("平均车速那列必须挡住 NULL 距离：%q", speedCol)
+	}
+	// 效率（cars.efficiency 可空）：要么 SQL 兜住，要么扫描成可空指针。
+	effCol := cols[8]
+	effPtr := reflect.TypeOf(targets[8]).Elem().Kind() == reflect.Ptr
+	if !strings.Contains(strings.ToUpper(effCol), "COALESCE") && !effPtr {
+		t.Fatalf("效率列既没被 COALESCE 兜住、也没扫成可空指针：%q", effCol)
+	}
+}
+
+// epSelectColumns 把 SELECT 那一段按**顶层逗号**拆开（括号里的逗号不算）。
+func epSelectColumns(sqlText string) []string {
+	s := strings.TrimSpace(sqlText)
+	up := strings.ToUpper(s)
+	i := strings.Index(up, "SELECT")
+	j := strings.Index(up, "FROM")
+	if i < 0 || j < 0 || j <= i {
+		return nil
+	}
+	body := s[i+len("SELECT") : j]
+	cols := []string{}
+	cur := strings.Builder{}
+	depth := 0
+	for _, c := range body {
+		switch c {
+		case '(':
+			depth++
+			cur.WriteRune(c)
+		case ')':
+			depth--
+			cur.WriteRune(c)
+		case ',':
+			if depth == 0 {
+				cols = append(cols, strings.TrimSpace(cur.String()))
+				cur.Reset()
+			} else {
+				cur.WriteRune(c)
+			}
+		default:
+			cur.WriteRune(c)
+		}
+	}
+	if last := strings.TrimSpace(cur.String()); last != "" {
+		cols = append(cols, last)
+	}
+	return cols
 }
