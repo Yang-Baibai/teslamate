@@ -18,6 +18,8 @@
 > ⚠️ **推送远端本轮没成功**：发版之后本机外网**整体不通**（GitHub 被解析到 fake-IP `198.18.x.x`，直连与本地代理都是 TLS 握手失败）
 > ⇒ 本地 master 领先 `origin/master`（`git rev-list --count origin/master..master`）
 > ⇒ **网络恢复后补推**；`scan_ref.py` 的远端 blob 扫描因此**本轮没跑**。
+> ⚠️ **2026-12-15 补记**：外网仍未恢复（`verge-mihomo` 进程在、出口节点坏：明文请求返 502、HTTPS 一律 `schannel` 握手失败；直连与走代理同症）
+> ⇒ **推送仍待补**；但 `scan_ref.py` **本身是纯本地的**（`rev-list --objects` ＋ `cat-file` 读本地对象）⇒ 已对**本地 HEAD** 跑过：**2930 blob、15 类判据零命中、`RESULT: ALL CLEAN`**。
 
 ### 一、做了什么
 
@@ -67,7 +69,7 @@
 - ❌ **没跑的（本轮真实状态）**：
   ① **推送远端**：发版后本机外网 TLS 全部失败（`curl` 直连 / 本地代理 / SSH 三条路都不通；GitHub 被解析成 fake-IP `198.18.x.x`）
      ⇒ 本地 master 领先 `origin/master`（`git rev-list --count origin/master..master`）⇒ **网络恢复后必须补推**；
-  ② **远端 blob 全量扫描**（`scan_ref.py`）⇒ 依赖远端 ⇒ 同上，**网络恢复后补跑**；
+  ② **远端 blob 全量扫描**：`scan_ref.py` **不依赖网络**（纯 `git rev-list --objects` ＋ `cat-file` 读本地对象）⇒ 2026-12-15 已对**本地 HEAD**（与待推的是同一批对象）跑过：**2930 blob、15 类判据零命中、ALL CLEAN** ⇒ 待推内容本身干净；剩下只有 `git push`（推成功后可再扫一遍远端 ref 作对账）；
   ③ 真机复核（v0.161.0 起为可选）；
   ④ 阶段⑤路线维度能耗、车况页「续航区间 ＋ 里程表」合并、令牌加固、阶段③账单口径 —— **本轮明确不做**（见 ROADMAP 欠账）。
 
