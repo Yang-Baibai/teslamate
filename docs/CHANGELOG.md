@@ -20,6 +20,8 @@
 > ⇒ **网络恢复后补推**；`scan_ref.py` 的远端 blob 扫描因此**本轮没跑**。
 > ⚠️ **2026-12-15 补记**：外网仍未恢复（`verge-mihomo` 进程在、出口节点坏：明文请求返 502、HTTPS 一律 `schannel` 握手失败；直连与走代理同症）
 > ⇒ **推送仍待补**；但 `scan_ref.py` **本身是纯本地的**（`rev-list --objects` ＋ `cat-file` 读本地对象）⇒ 已对**本地 HEAD** 跑过：**2930 blob、15 类判据零命中、`RESULT: ALL CLEAN`**。
+> ✅ **2026-12-15 订正（上面两行已过期，原文保留作痕迹）**：外网恢复（`curl https://github.com` 返回 **200**）⇒ **已推送成功**：`git ls-remote origin refs/heads/master` 实测 **远端与本地 `master` 同一 SHA**（`origin/master` 跟踪引用已同步）
+> ⇒ 「推送待补 / 本轮没跑」**不再成立**；`scan_ref.py` 对 `HEAD` 复扫：**2931 blob、15 类判据零命中、ALL CLEAN**。
 
 ### 一、做了什么
 
@@ -68,7 +70,7 @@
   底部保存按钮固定（`没有改动` → `保存阈值`），把「胎压正常下限」改成 `9` ⇒ 底部**原样显示服务端那句话**「「胎压正常下限」的取值 9 超出允许范围 1~3.5」；服务端回读 `tpms_min_bar=2.5 / overridden=false` ⇒ 拒收没留脏数据。截图见 `artifacts/shots/thresholds-10items-top.png`、`thresholds-10items-mid.png`、`thresholds-reject-chinese.png`。
 - ❌ **没跑的（本轮真实状态）**：
   ① **推送远端**：发版后本机外网 TLS 全部失败（`curl` 直连 / 本地代理 / SSH 三条路都不通；GitHub 被解析成 fake-IP `198.18.x.x`）
-     ⇒ 本地 master 领先 `origin/master`（`git rev-list --count origin/master..master`）⇒ **网络恢复后必须补推**；
+     ⇒ 本地 master 领先 `origin/master`（`git rev-list --count origin/master..master`）⇒ **网络恢复后必须补推**（⚠️ **2026-12-15 已补推成功**，见本段顶部订正）；
   ② **远端 blob 全量扫描**：`scan_ref.py` **不依赖网络**（纯 `git rev-list --objects` ＋ `cat-file` 读本地对象）⇒ 2026-12-15 已对**本地 HEAD**（与待推的是同一批对象）跑过：**2930 blob、15 类判据零命中、ALL CLEAN** ⇒ 待推内容本身干净；剩下只有 `git push`（推成功后可再扫一遍远端 ref 作对账）；
   ③ 真机复核（v0.161.0 起为可选）；
   ④ 阶段⑤路线维度能耗、车况页「续航区间 ＋ 里程表」合并、令牌加固、阶段③账单口径 —— **本轮明确不做**（见 ROADMAP 欠账）。
