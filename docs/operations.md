@@ -15,7 +15,7 @@ docker compose ps             # 查看状态；database 应显示 (healthy)
 ### 1.2 手机 App 连接信息
 | 项目 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；外出：Tailscale 组网后 `http://<电脑Tailscale IP>:8090` |
+| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；外出：现行 Tailscale 组网后 `http://<电脑Tailscale IP>:8090`；**目标（docs/29）**：统一 `https://<主机名>.<域名>`（迁移完成前仍按旧值） |
 | 令牌 | `.env` 文件中 `API_TOKEN=` 的值 |
 | 换令牌 | 改 `.env` → `docker compose up -d api` → App 设置页同步修改 |
 
@@ -165,7 +165,7 @@ curl -sI http://localhost:8090/apk/teslamate-app.apk | grep -iE "HTTP|content-ty
 | 症状 | 排查顺序 |
 |---|---|
 | App 全部接口 401 | App 设置页令牌 vs `.env` 的 API_TOKEN 不一致；改后须 `up -d api` |
-| App 提示网络错误 | `docker compose ps` 看 api 是否 Up；电脑 IP 是否变了；手机是否同网段/Tailscale 是否连通 |
+| App 提示网络错误 | `docker compose ps` 看 api 是否 Up；电脑 IP 是否变了；手机是否同网段/现行 Tailscale 是否连通（迁移后看 HTTPS 入口与证书是否有效） |
 | Grafana 打不开 | `docker compose logs grafana`；常见为 data 目录权限或镜像升级后 SQL revision 不匹配 |
 | 概览页图表报 SQL 错 | 三组兼容 SQL 缺失 → 按 §3.1 重跑并核对 revision |
 | 车辆数据停止更新 | teslamate 容器日志；token 过期需在 4000 端口重新登录特斯拉账号 |
@@ -182,7 +182,7 @@ curl -sI http://localhost:8090/apk/teslamate-app.apk | grep -iE "HTTP|content-ty
    > 该行的口令字面值已按用户要求保留原文，未做脱敏改写——这是刻意决定，不是疏漏。
 3. **Grafana 匿名 Admin**：`GF_AUTH_ANONYMOUS_ENABLED=true` 且角色 Admin。局域网便利性优先；若需收紧，置 false 并用 admin 账号登录。
 4. ~~**无自动备份**~~ ✅ **2026-10-16 已解决**：Windows 计划任务 `TeslaMate-WeeklyDBBackup`，每周日 03:00 自动执行 `scripts/backup-weekly.sh`（备份 + 轮转 + 写日志）。详见 §9。手动补备份仍用 §2.1 的 `backup-db.sh`。
-5. **API 明文 HTTP**：限定局域网 + Tailscale 内使用；严禁将 8090/3000/4000 直接端口映射到公网。
+5. **API 明文 HTTP**：限定局域网 + 现行 Tailscale 隧道内使用；严禁将 8090/3000/4000 直接端口映射到公网。公网化按 [docs/29](29-独立远程访问方案.md) 只开放 443/8443，并先完成 `/apk/` 签名保护与安全项。
 
 ## 6. 改密钥操作指南（如需）
 
@@ -222,6 +222,11 @@ docker compose up -d        # 让 teslamate/grafana/api 拿到新密码
  撤销：`rmdir C:\tm-ws`（仅删 junction，原中文路径不受影响）。也可用于本项目的源码同步脚本（见 `app-android/README.md`）。
 
 ## 8.5 远程访问（Tailscale）
+
+> ⚠️ **2026-12-18 新方向：本节是现行旧 Tailscale 方案的操作/排障记录。**
+> 去 Tailscale 的独立远程访问方案（自有域名 + VPS frp + 家侧 Caddy/ACME，公网仅 443/8443）见
+> [docs/29-独立远程访问方案.md](29-独立远程访问方案.md)。迁移完成前线上仍以本节为准；
+> 迁移完成后本节保留作历史，并把「Tailscale 是必要条件」就地标注订正。
 
 ### 当前状态（2026-10-16 实测更新）
 
@@ -413,7 +418,7 @@ TeslaMate 栈（本机 Docker）              Windows 计划任务
 ```
 
 **为什么监听放在服务端而不是 App 里**：
-- 这台电脑 7×24 开着，是 TeslaMate 的宿主；手机可能连不上它（外出 / Tailscale 卡住）。
+- 这台电脑 7×24 开着，是 TeslaMate 的宿主；手机可能连不上它（外出网络不通 / 服务未响应）。
   监听放在服务端，外出照样能收到提醒。
 - 判定口径统一在 API 层（`api/alerts.go`），App 和推送脚本读同一份结果。
 

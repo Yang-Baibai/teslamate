@@ -13,7 +13,7 @@
 | 6 | **地图渲染** | **高德静态图 API + 服务端中转** | (a) osmdroid + 高德瓦片 (b) 高德 Android SDK (c) OSM | (a) osmdroid 在 Compose/国产 ROM 下瓦片源被默认 Mapnik 覆盖，OSM 国内被墙（根因：logcat 见 Mapnik 404）(b) 需企业认证+签名绑定 (c) GFW | CHANGELOG v0.3.0 |
 | 7 | API Key 安全 | Key 只存服务端 `.env`，App 经 `/app/staticmap` 中转 | Key 打进 APK | 反编译即泄漏；配额被盗刷 | CHANGELOG v0.3.0 |
 | 8 | App 更新 | 自建 `/app/latest` + DownloadManager | 应用商店/公网托管 | 私人 App 无商店渠道；公网托管要服务器 | CHANGELOG v0.1.4 |
-| 9 | 远程访问 | Tailscale 组网 | 路由器端口映射 / frp | 无公网 IPv4；端口映射暴露面大 | CHANGELOG 2026-10-12 |
+| 9 | 远程访问 | Tailscale 组网 | 路由器端口映射 / frp | 无公网 IPv4；端口映射暴露面大 | CHANGELOG 2026-10-12；**2026-12-18 注**：已启动去 Tailscale 新方向（[docs/29](29-独立远程访问方案.md)），待车主拍板后以新 ADR 接替本决策 |
 | 10 | 字体缩放 | ~~App 内封顶 fontScale 1.15~~ → **v0.9.0 已解封**：直接用系统 fontScale（最高 **200%**） | 全布局响应式重写 | 小米官方文档证实大字号档会布局错乱；封顶是微信/抖音通行做法 | CHANGELOG v0.2.2；**解封见 v0.9.0**（首屏已改弹性布局 ⇒ 再封顶等于**明知有解却不给用户**，WCAG 1.4.4） |
 | 11 | 健康度分母 | 铭牌容量（NOMINAL_BATTERY_KWH 环境变量） | 历史实测最大值 / 满电续航反推 | 两者都随衰减漂移，健康度虚高且不可比（98% vs 85.2%） | CHANGELOG v0.5.0；data-dictionary.md §2 |
 | 12 | 充电费用 | 界面移除 | 显示"未记录" | cost 全库 NULL，展示价值为零 | CHANGELOG v0.5.0 |

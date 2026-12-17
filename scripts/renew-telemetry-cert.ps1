@@ -1,6 +1,10 @@
 #!/usr/bin/env pwsh
 # 续期 Fleet Telemetry 接收端的服务器证书。
 #
+# ⚠️ v0.242.0：本脚本是**旧 Tailscale 专用**（证书由 tailscale cert 签发）。
+#    去 Tailscale 后的证书续期方案（ACME DNS-01）见 docs/29-独立远程访问方案.md；
+#    迁移完成、Tailscale 下线后本脚本与对应计划任务一并退役。
+#
 # 为什么需要它：
 #   接收端用的是 **Tailscale 签的 Let's Encrypt 证书**（Tesla 会验，必须公开可信）。
 #   LE 证书有效期 90 天 ⇒ 过期后 Tesla 会拒绝连接，遥测数据直接断流。

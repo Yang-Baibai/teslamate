@@ -34,7 +34,8 @@ import (
 const (
 	// telemetryDefaultCAFile 服务器证书链的挂载路径（compose.yaml 里挂进来的）。
 	//
-	// ⚠️ 这是 **Tailscale 签的 Let's Encrypt 证书**（公开可信）——
+	// ⚠️ 必须是 **公开可信的 Let's Encrypt 证书**（旧部署由 Tailscale 签发；
+	//    去 Tailscale 后的替代方案见 docs/29-独立远程访问方案.md）——
 	//    raw TCP 模式下 Tesla 直接看到这张证书，自签会被拒。
 	telemetryDefaultCAFile = "/telemetry_certs/server.crt"
 
@@ -43,7 +44,7 @@ const (
 	// ⚠️ 443 与 8443 是**同一个域名的两个入口**：
 	//    443 给 Tesla 云拉应用公钥（普通 HTTPS），
 	//    8443 给车端推遥测（raw TCP 透传，端到端 mTLS）。
-	telemetryDefaultHost = "your-host.<tailnet域>.ts.net"
+	telemetryDefaultHost = "telemetry.<example.com>"
 	telemetryDefaultPort = 8443
 
 	// telemetryConfigTTL 配置 JWT 的有效期。

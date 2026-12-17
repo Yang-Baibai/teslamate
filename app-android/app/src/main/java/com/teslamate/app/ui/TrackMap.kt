@@ -51,9 +51,7 @@ fun TrackMap(
 ) {
     if (points.isEmpty()) return
 
-    // 服务端中转 URL：复用 settings.serverUrl（确保走 Tailscale 隧道）
-    // 兜底用 MagicDNS 主机名而非硬编码 IP —— Tailscale 的 IP 可能变，
-    // 主机名是稳定的（.env 的 APP_APK_URL 也已统一改成主机名）。
+    // 服务端中转 URL：复用 settings.serverUrl（与 API 同一个地址）。
     val ctx = LocalContext.current
     val baseUrl = settings?.serverUrl?.takeIf { it.isNotBlank() }
         ?: "http://your-host:8090"

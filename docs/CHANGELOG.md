@@ -10,6 +10,97 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-18（v0.242.0 · **开发分支未发版**：去 Tailscale 独立远程访问方案 docs/29 ＋ Tesla App 对标清单 docs/30 ＋ 本轮可落地代码/文案准备；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`。
+> 线上仍是 App **186 / 0.178.0**、服务端 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：worktree 内没有 `.env`，在**主仓库目录**跑 `scripts/feedback-triage.sh` 成功：
+> 6 条（#226 / #153 / #27 / #26 / #25 / #24）状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **方案文档：`docs/29-独立远程访问方案.md`**（新方向核心交付）：
+   - 梳理 App→API / 静态图 / 更新包 / Fleet Telemetry 入站 / 证书续期 / Tesla 域名登记 / 车控 / 推送的现状链路与全部 Tailscale 依赖点；
+   - 对比 6 个候选方案（VPS+frp、家庭 IPv6+DDNS、Cloudflare Tunnel、国内穿透 SaaS、自建 VPN、整体上云），
+     **推荐「自有域名 ＋ VPS 只跑 frps ＋ 家侧 frpc 出站 ＋ 家侧 Caddy 终结 HTTPS ＋ ACME DNS-01 证书」**：
+     公网只开 443（HTTPS）与 8443（遥测 raw TCP **端到端 mTLS**，中间不剥客户端证书），
+     家用网络零入站映射，证书私钥只在家侧；附占位符示例配置、安全审查（`/apk/` 免鉴权改造推荐短时效签名 URL、
+     API_TOKEN 复核/轮换、只开 443/8443、SSH/frp 控制口）、R0→R1→R2→R3 分阶段迁移、验收与回滚、资源清单。
+   - 涉及 VPS/域名/DNS API 令牌、Tesla 开发者后台/partner account 域名迁移等**需车主资源或认证授权**的事项
+     一律只写方案与推荐，**未实施**。
+2. **对标文档：`docs/30-TeslaApp对标与迭代清单.md`**（新交付）：
+   - 我方现状基线（21 个车控动作、4 个底栏 Tab、数据洞察/飞书推送/反馈闭环/MCP）；
+   - 与 Tesla 官方 App 的能力域差距表与逐项处置（官方功能随地区/车型/固件变化，未核实处标「待核对」）；
+   - 分级迭代计划：**阶段⑥** 独立远程访问（先决）→ **⑦-A** 低风险体验项（外跳高德导航到车/复制坐标、
+     车控常用排序、更新提示打磨）→ **⑦-B** 需先核对官方 proxy 参数语义再接入（充电口盖、定时充电/预约出发、
+     Keep/Pet/Camp、除霜、座椅通风、过热保护、软件更新安排、发送目的地）→ **⑦-C** 待车主拍板
+     （桌面小组件、双地址回退、交互式地图、本地通知是否突破 ADR #20、安全类控制）；明确不做项也逐条写清。
+3. **服务端：`APP_APK_URL` 支持站内相对路径**（`api/handlers.go`）：
+   - 新增纯函数 `resolveAppApkURL` + `firstForwardedValue`：仅当配置以单个 `/` 开头时，
+     用 `X-Forwarded-Proto` / `X-Forwarded-Host`（逗号分隔取第一个；协议只认 http/https，防注入）否则 `r.TLS`/`r.Host`
+     拼成绝对地址；绝对 http(s) 地址与其余形态**原样返回**（线上旧配置行为不变）。
+   - 新增 `api/apk_url_test.go`：表驱动覆盖相对路径+反代头/多值头/非法协议头/TLS/直连/绝对地址/协议相对/
+     无前导斜杠/空串/无 Host，另加一条 handler 接线测试断言响应体 `apk_url` 真的被解析。
+4. **App：网络错误提示去 Tailscale 化 + 设置页文案**（`NetworkHints.kt` 新文件、`Api.kt`、`ui/SettingsScreen.kt`）：
+   - `hintForNetworkFailure(e: IOException)` 纯函数按异常类型给中性中文提示（域名解析失败/连不上/读超时区分/
+     连接超时/HTTPS 证书/其它）；`Api.kt` 的 `getRaw` 与 `executeJson` 统一走它，删除三个旧 `catch` 分支与 Tailscale 文案；
+   - 设置页：「局域网 IP · Tailscale」→「局域网 IP · 外网地址」；帮助 ⓘ 改为「外出填配置好的外网 https:// 地址」；
+     服务器状态错误句改短（<44 视觉宽度）；地址输入为 `http://` 时显示「公网访问请用 https:// 地址」；
+   - 同步删除 `scripts/verbose-baseline.txt` 中旧的 Tailscale 长句条目（已不再需要常驻）。
+   - 新增 JVM 单测 `NetworkHintsTest.kt`（7 条：分类分支 + 全量不含 Tailscale）。
+5. **残留注释/脚本中性化**：
+   - `TrackMap.kt`、`TeslaMateApp.kt`、`api/fleet_telemetry.go`（默认占位符改 `telemetry.<example.com>`）、
+     `api/main.go`（`/apk/` 公网化前置说明）、`api/handlers.go` 注释、`scripts/watch-car.ps1` 失败告警与注释、
+     `scripts/renew-telemetry-cert.ps1`（头部标「旧 Tailscale 专用，迁移见 docs/29」）、
+     `scripts/tesla-partner.ps1` 注释、`compose.yaml` 注释（**就地订正**旧「没有 tls 段」说法：
+     实际 `fleet-telemetry/config.json` 已有 `tls` 段、mTLS 在容器内终止，Funnel/VPS frp 只是 raw TCP 透传）。
+6. **工具链修复：`scripts/sync-app-build-dir.sh`**：默认源目录改为**当前脚本所在仓库**的 `app-android`
+   （可用 `REPO_APP` 覆盖），robocopy 源目录改用其 Windows 路径（不再硬编码 `C:\tm-ws\app-android`）⇒
+   在 worktree 里跑 `unit-tests.sh` / `smoke.sh` 实测的是**当前分支源码**而非主仓库（避免假绿）；本机实测含中文路径可用。
+7. **仓库文档同步**：`docs/INDEX.md`、`docs/ROADMAP.md`（顶部新增阶段⑥/⑦与新方向声明；文末「按需维护」旧声明**就地订正并保留原文**）、
+   `docs/adr.md`（#9 行加迁移注记，**不新增 ADR**，待车主拍板后补）、`docs/architecture.md`（拓扑图注记/安全模型/旧 Tailscale 实测标注）、
+   `docs/operations.md`（§1.2/§4/§5/§8.5 注记/§10 文案）、`docs/27-FleetTelemetry接入.md`、
+   `docs/Tesla车控接入路径.md`、`docs/手机客户端使用说明.md`、`docs/28-真机复核清单.md`、
+   `docs/api-spec.md`、`README.md`、`api/README.md`。所有真实主机名/域名/密钥仍用占位符。
+
+### 二、为什么
+
+- **去 Tailscale 不是「换个工具」而是解决根因**：App 单一地址依赖隧道，手机网络切换后 Tailscale 卡死、
+  系统省电冻结 VPN 都是既有痛点（operations §8.5）；方案把「任意网络独立可用」变成默认能力，且手机不用装 VPN。
+- **公网化不能顺手把内网端口全推出去**：Grafana 匿名 Admin、API 明文 8090、`/apk/` 免鉴权都是当前靠隧道兜底的边界；
+  方案先写清暴露面与改造项（`/apk/` 签名 URL、令牌复核、只开 443/8443），等车主拍板再实施。
+- **相对 `APP_APK_URL` 是公网化的必要拼图**：容器里的 API 只看到明文 HTTP + 回环地址，不可能自己知道公网域名；
+  让配置写相对路径、由反代转发头拼地址，切换域名时不用再手改绝对地址（且旧绝对地址保持兼容）。
+- **错误文案是用户唯一能读到的诊断**：旧文案把所有连不上都归因「Tailscale 没连上」，去 Tailscale 后既错误又误导；
+  按异常类型中性化并把超时区分保留，同时不丢失原有诊断价值。
+- **对标清单先分清「能做的」和「要先查官方参数的」**：车控白名单端点存在 ≠ 参数语义已知，未核对就接等于猜；
+  文档把低风险体验项、待核对项与明确不做项分开，避免下一轮凭想象开工。
+- **worktree 单测假绿是流程级坑**：同步脚本硬编码主仓库路径会让分支单测永远测到旧代码，必须先修工具。
+
+### 三、影响
+
+- **线上**：零改动（`.env`、容器、APP_VERSION_*、数据库、定时任务、Hermes 网关均未动）；App 线上仍 186 / 0.178.0。
+- **分支行为**：
+  - `/api/v1/app/latest` 仅在 `APP_APK_URL` 以单个 `/` 开头时走新的转发头解析；绝对地址/空/其它形态结果不变。
+  - App 下一个版本（187 / 0.179.0）起：网络错误文案改为中性短句；设置页帮助/状态/副标题不再提 Tailscale；
+    地址为 http 时多一行 https 提示。旧版 App 无影响。
+- **文档**：ADR/ROADMAP 等旧 Tailscale 描述均保留原文并标注新方向或就地订正，未删除历史痕迹。
+- **待车主资源/认证决策**（不阻塞本轮）：详见 docs/29 §6 —— ①是否采用推荐方案及 VPS/域名/DNS API/备案资源；
+  ②只开 443/8443 的暴露面确认；③`/apk/` 签名 URL 改造批准；④API_TOKEN 强度复核与是否暴露前轮换；
+  ⑤Tesla 开发者后台「允许的源」与 partner account 域名迁移授权（需车主本人操作/配合）；⑥证书自动化与 Tailscale 下线时机。
+
+### 四、验证（实测）
+
+- ✅ **反馈分诊**：主仓库目录跑 `scripts/feedback-triage.sh` —— 6 条反馈全部 `done`，无待评估项。
+- ✅ **Go `gofmt -l .` 零输出；`go test ./...` 通过**（`golang:1.23-alpine` 容器，含新增 `apk_url_test.go`）。
+- ✅ **服务端闸门 10 过 / 0 败**（临时复制主仓库 `.env` 进 worktree 使密钥扫描／`.env` 格式／版本对齐真实执行；测后删除该副本、未提交）。
+- ✅ **客户端闸门 60 过 / 0 败**（含版本对齐；首次红过一次「啰嗦棘轮」：新状态句视觉宽度 = 44 触发阈值，已缩成 19 字／38 宽后通过）。
+- ✅ **Hermes 闸门 30 过 / 0 败**；`watch-car-selftest.ps1` **133 过 / 0 败**。
+- ✅ **JVM 单测**（同步脚本默认指向当前 worktree → `testDebugUnitTest --offline`）：BUILD SUCCESSFUL；含新增 `NetworkHintsTest`。
+- ✅ **冒烟 59 过 / 0 败**（首跑因构建目录残留 worktree 新文件触发同步防呆报 58/1，修好同步脚本默认源后复跑全绿；线上服务未改动）。
+- ✅ **模拟器版面复核**（1440×3200@600，分支 debug APK）：设置根页副标题显示「局域网 IP · 外网地址」；帮助 ⓘ 展开显示「外出使用：地址填服务器配置好的外网 https:// 地址（需先配置外网入口）」且完整不截断；服务器页在 `http://` 地址下方显示「公网访问请用 https:// 地址」；界面无 Tailscale 字样。
+- ⚠️ **未做（需资源／授权，非代码正确性问题）**：公网 HTTPS/VPS/遥测域名迁移实测、真机复核（可选，非发版前置）。
 ## 2026-12-14（v0.241.0 · 「可配置的告警阈值」收尾发版：两个提醒时长进可配置表 ＋ 批量写入（一次判定、一次落库）＋ 拒收文案说中文名 ＋ 冒烟补 `/charge_cost` 与 `/api/v1/thresholds` ＋ 修「空窗口简报」假红；App **186 / 0.178.0**）
 
 > 本轮是**阶段④的收口轮**，也是本项目转为「按需维护」前的最后一版：把 v0.239.0 段列的四条欠账做掉三条

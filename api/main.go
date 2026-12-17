@@ -264,7 +264,8 @@ func main() {
 	mux.HandleFunc("POST /api/v1/feedback/{id}/image", auth(handleUserFeedbackImageUpload))
 	mux.HandleFunc("GET /api/v1/feedback/{id}/image", auth(handleUserFeedbackImageGet))
 	mux.HandleFunc("GET /api/v1/app/staticmap", auth(handleStaticMap))
-	// APK 静态服务（不加 auth：DownloadManager 无法塞自定义 header；Tailscale 隧道已加密）
+	// APK 静态服务（不加 auth：DownloadManager 无法塞自定义 header；旧部署靠 Tailscale 隧道兜底加密，
+	// 公网化前必须先改成短时效签名 URL —— 方案见 docs/29-独立远程访问方案.md）
 	mux.Handle("/apk/", http.StripPrefix("/apk/", http.FileServer(http.Dir("/apk"))))
 
 	srv := &http.Server{

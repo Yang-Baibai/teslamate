@@ -52,8 +52,9 @@ App / Hermes(MCP) / Housekeeper
 
 在 <https://developer.tesla.cn> 建应用，记下 `client_id` / `client_secret`。
 
-⚠️ 后台的「**允许的源 URL**」要填**完整主机名**（如
-`https://<主机名>.<tailnet域>.ts.net`），**不是根域** ——
+⚠️ 后台的「**允许的源 URL**」要填**完整主机名**（现行如
+`https://<主机名>.<tailnet域>.ts.net`；去 Tailscale 后改为 `https://<主机名>.<域名>`，迁移见
+[docs/29](29-独立远程访问方案.md) §R2，需车主本人在后台改），**不是根域** ——
 后台表单会当场校验「该域名自己得有有效 TLS 证书」，根域没有证书会直接报红。
 
 ### 2.2 OAuth 授权（`scripts/tesla-authorize.ps1`）

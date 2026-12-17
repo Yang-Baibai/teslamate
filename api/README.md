@@ -1,7 +1,8 @@
 # TeslaMate 手机 API 服务
 
 Go 1.23 编写的只读 REST API，是 Android 客户端（`../app-android/`）的唯一后端。
-容器名 `teslamate-api-1`，端口 8090，接入 Tailscale 后手机在家/在外通用。
+容器名 `teslamate-api-1`，端口 8090。现行经 Tailscale 接入手机；去 Tailscale 的独立 HTTPS 方案见
+[`docs/29-独立远程访问方案.md`](../docs/29-独立远程访问方案.md)（`APP_APK_URL` 已支持相对路径，由反代转发头拼绝对地址）。
 
 ## 文件职责（8 个 .go 文件，共约 4400 行）
 

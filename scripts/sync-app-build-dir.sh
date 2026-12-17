@@ -37,9 +37,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# ⚠️ 仓库侧用 **junction 路径** `C:\tm-ws`（纯 ASCII）——
-#    直接用带中文的仓库路径，cmd.exe 的代码页会把路径解析坏。
-REPO_APP="${REPO_APP:-/c/tm-ws/app-android}"
+# ⚠️ v0.242.0：默认取**当前脚本所在仓库**的 app-android（不再硬编码 C:\tm-ws）——
+#    否则在 worktree 里跑 unit-tests.sh / smoke.sh 时会把**主仓库**源码同步进构建目录
+#    ⇒ 单测测的是旧代码（假绿）。本机已实测 cygpath -w + robocopy 能处理含中文的路径。
+REPO_APP="${REPO_APP:-$(pwd)/app-android}"
 DST="${APP_BUILD_DIR:-/c/tm-app/teslamate-app}"
 
 if [ ! -d "$REPO_APP" ]; then
@@ -106,7 +107,11 @@ unset MSYS_NO_PATHCONV
 #   所以**不能**用 `set -e` 直接跑（复制了文件时退出码是 1 ⇒ 会被当成失败）。
 # ⚠️ `/PURGE`：删掉构建目录里**仓库已经没有**的文件 ——
 #   否则被删掉的 .kt 仍留在副本里 ⇒ 编译出重复类（而且很难查）。
-cmd //c "robocopy C:\tm-ws\app-android $(cygpath -w "$DST" 2>/dev/null || echo "$DST") /E /PURGE /XD build .gradle .kotlin /NFL /NDL /NJH /NJS /NC /NS /NP /R:1 /W:1" >/dev/null 2>&1
+# ⚠️ v0.242.0：源目录用 $REPO_APP（不再硬编码 C:\tm-ws\app-android）——
+#    否则在 worktree 里跑单测会把**主仓库**的 App 同步进构建目录 ⇒ 测的是旧代码（假绿）。
+REPO_APP_WIN=$(cygpath -w "$REPO_APP" 2>/dev/null || echo "$REPO_APP")
+DST_WIN=$(cygpath -w "$DST" 2>/dev/null || echo "$DST")
+cmd //c "robocopy $REPO_APP_WIN $DST_WIN /E /PURGE /XD build .gradle .kotlin /NFL /NDL /NJH /NJS /NC /NS /NP /R:1 /W:1" >/dev/null 2>&1
 RC=$?
 if [ "$RC" -ge 8 ]; then
   echo "❌ 同步失败（robocopy 退出码 $RC）"
