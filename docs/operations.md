@@ -15,7 +15,7 @@ docker compose ps             # 查看状态；database 应显示 (healthy)
 ### 1.2 手机 App 连接信息
 | 项目 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；外出：现行 Tailscale 组网后 `http://<电脑Tailscale IP>:8090`；**目标（docs/29）**：统一 `https://<主机名>.<域名>`（迁移完成前仍按旧值） |
+| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；外出：现行 Tailscale 组网后 `http://<电脑Tailscale IP>:8090`；**迁移目标（docs/29，零成本 IPv6 直连）**：`https://<IPV6_HOST>`（仅支持 IPv6 的网络可达；迁移完成前仍按旧值） |
 | 令牌 | `.env` 文件中 `API_TOKEN=` 的值 |
 | 换令牌 | 改 `.env` → `docker compose up -d api` → App 设置页同步修改 |
 
@@ -98,7 +98,7 @@ cmd //c "C:\gradle\gradle-8.10.2\bin\gradle.bat assembleDebug"
 bash scripts/sync-app-build-dir.sh
 cd /c/tm-app/teslamate-app && cmd //c "C:\gradle\gradle-8.10.2\bin\gradle.bat assembleDebug"
 
-# 2. 部署到固定路径（API 通过 FileServer 暴露 ./apk/teslamate-app.apk）
+# 2. 部署到固定路径（API 通过受签名保护的 /apk/teslamate-app.apk 分发；v0.243.0 起下载地址必须由 /api/v1/app/latest 取得）
 cp /c/tm-app/teslamate-app/app/build/outputs/apk/debug/app-debug.apk \
    "<仓库路径>/apk/teslamate-app.apk"
 
@@ -117,13 +117,17 @@ cp /c/tm-app/teslamate-app/app/build/outputs/apk/debug/app-debug.apk \
 # 5. 让 API 容器加载新元数据
 docker compose up -d api
 
-# 6. 验证（两步都要过）
+# 6. 验证（签名 URL + 裸链拒绝 两步都要过）
 TOKEN=$(grep '^API_TOKEN=' .env | cut -d= -f2)
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/v1/app/latest
-#   应看到新的 version_code / version_name / release_notes
-curl -sI http://localhost:8090/apk/teslamate-app.apk | grep -iE "HTTP|content-type|content-length"
-#   应看到 HTTP 200、Content-Type: application/vnd.android.package-archive、Length ≈ 18 MB
+#   应看到新的 version_code / version_name / release_notes，且 apk_url 自带 ?exp=…&sig=…
+APK_URL=$(curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/v1/app/latest \
+  | python -c "import json,sys; print(json.load(sys.stdin).get('apk_url',''))" 2>/dev/null)
+curl -sI "http://localhost:8090$APK_URL" | grep -iE "HTTP|content-type|cache-control|content-length"
+#   应看到 HTTP 200、Content-Type: application/vnd.android.package-archive、Cache-Control: no-store、Length ≈ 18 MB
 #   ⚠️ Content-Type 若显示 application/zip，说明 .apk 的 MIME 没注册（v0.2.1 曾踩过）
+curl -sI http://localhost:8090/apk/teslamate-app.apk | head -n 1
+#   应看到 HTTP/1.1 403 Forbidden（v0.243.0 起无签名裸链被拒；签名约 15 分钟过期，过期也 403）
 
 # 7. 手机端：杀掉旧 App 重开（划掉最近任务，或 adb shell am force-stop）
 #    会弹「发现新版本 vX.Y.Z」→ 点「立即更新」→ 系统下载 → 跳安装
@@ -131,13 +135,14 @@ curl -sI http://localhost:8090/apk/teslamate-app.apk | grep -iE "HTTP|content-ty
 
 ⚠️ `APP_MANDATORY=1` 时对话框「稍后」按钮消失，必须升级才能用——只在 API 与旧 App 不兼容时启用。
 
-⚠️ **不要**手动把 APK 拷贝到外部分享路径发给别人——那份会过期。对方直接从 `http://<你的地址>:8090/apk/teslamate-app.apk` 拿最新的即可。
+⚠️ **不要**手动把 APK 拷贝到外部分享路径发给别人——那份会过期。v0.243.0 起 `/apk/` 需要短时效签名 URL（15 分钟），不要直接分享裸链；让对方打开 App 检查更新（走 `/api/v1/app/latest` 自动拿新签名 URL）。
 
 ### 3.6 常用配置速查（`.env`）
 
 | 变量 | 什么时候改 | 改完要做 |
 |---|---|---|
 | `API_TOKEN` | 怀疑泄漏，或想让 App 重新认证 | `docker compose up -d api` + App 设置页同步改令牌 |
+| `APK_SIGN_SECRET` | 可选：独立于 API_TOKEN 的 `/apk/` 下载签名密钥（不填则回退 API_TOKEN） | 改后 `docker compose up -d --force-recreate api`；旧签名 URL 立即失效（App 重新检查更新即可） |
 | `AMAP_KEY` | 高德配额用尽/被封，换新 Key | `docker compose up -d api`（App 端不用动） |
 | `NOMINAL_BATTERY_KWH` | **换车**，填新车铭牌电池容量（kWh） | `docker compose up -d api`（App 端不用动） |
 | `TZ_NAME` | 统计口径的本地时区 | `docker compose up -d api` |
@@ -182,7 +187,7 @@ curl -sI http://localhost:8090/apk/teslamate-app.apk | grep -iE "HTTP|content-ty
    > 该行的口令字面值已按用户要求保留原文，未做脱敏改写——这是刻意决定，不是疏漏。
 3. **Grafana 匿名 Admin**：`GF_AUTH_ANONYMOUS_ENABLED=true` 且角色 Admin。局域网便利性优先；若需收紧，置 false 并用 admin 账号登录。
 4. ~~**无自动备份**~~ ✅ **2026-10-16 已解决**：Windows 计划任务 `TeslaMate-WeeklyDBBackup`，每周日 03:00 自动执行 `scripts/backup-weekly.sh`（备份 + 轮转 + 写日志）。详见 §9。手动补备份仍用 §2.1 的 `backup-db.sh`。
-5. **API 明文 HTTP**：限定局域网 + 现行 Tailscale 隧道内使用；严禁将 8090/3000/4000 直接端口映射到公网。公网化按 [docs/29](29-独立远程访问方案.md) 只开放 443/8443，并先完成 `/apk/` 签名保护与安全项。
+5. **API 明文 HTTP**：限定局域网 + 现行 Tailscale 隧道内使用；严禁将 8090/3000/4000 直接端口映射到公网。公网化按 [docs/29](29-独立远程访问方案.md) 只开放 443/8443（IPv6 直连）；`/apk/` 短时效签名保护已在 v0.243.0 实现（无签名/过期 403），其余安全项（API_TOKEN 复核、路由器只放 443/8443）在开放前逐项核对。
 
 ## 6. 改密钥操作指南（如需）
 
@@ -223,8 +228,9 @@ docker compose up -d        # 让 teslamate/grafana/api 拿到新密码
 
 ## 8.5 远程访问（Tailscale）
 
-> ⚠️ **2026-12-18 新方向：本节是现行旧 Tailscale 方案的操作/排障记录。**
-> 去 Tailscale 的独立远程访问方案（自有域名 + VPS frp + 家侧 Caddy/ACME，公网仅 443/8443）见
+> ⚠️ **2026-12-18 新方向（同日续轮订正）：本节是现行旧 Tailscale 方案的操作/排障记录。**
+> 去 Tailscale 的方案已由车主选定为**零成本 IPv6 直连**（DuckDNS 免费 AAAA + lego DNS-01 + 家侧 Caddy 443 +
+> netsh portproxy 8443 → fleet-telemetry；初稿设想的 VPS frp 已否决），视公网仅 443/8443，见
 > [docs/29-独立远程访问方案.md](29-独立远程访问方案.md)。迁移完成前线上仍以本节为准；
 > 迁移完成后本节保留作历史，并把「Tailscale 是必要条件」就地标注订正。
 

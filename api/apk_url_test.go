@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
 // ⚠️ **v0.242.0（去 Tailscale）**：APP_APK_URL 支持写成站内相对路径。
 //
 // 旧部署的 APP_APK_URL 是「Tailscale 主机名」的绝对地址；去 Tailscale 后
-// 公网地址在 VPS 反向代理上终结 TLS，容器里的 Go 服务只看到明文 HTTP + 回环地址，
+// 公网地址在家侧反代（docs/29 IPv6 直连里的 Caddy 443）终结 TLS，容器里的 Go 服务只看到明文 HTTP + 回环地址，
 // 自己拼不出公网地址 ⇒ 相对路径 + 转发头（X-Forwarded-Proto / X-Forwarded-Host）。
 //
 // 这里逐分支钉住：
@@ -139,6 +140,8 @@ func TestResolveAppApkURL(t *testing.T) {
 
 // ⚠️ 接线测试：handleAppLatest 真的把相对路径解析进了响应体（不是只测纯函数）。
 func TestHandleAppLatestResolvesRelativeApkURL(t *testing.T) {
+	t.Setenv("API_TOKEN", "test-api-token")
+	t.Setenv("APK_SIGN_SECRET", "")
 	t.Setenv("APP_APK_URL", "/apk/teslamate-app.apk")
 	t.Setenv("APP_VERSION_CODE", "187")
 	t.Setenv("APP_VERSION_NAME", "0.179.0")
@@ -157,7 +160,9 @@ func TestHandleAppLatestResolvesRelativeApkURL(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("响应不是合法 JSON：%v", err)
 	}
-	if got.ApkURL != "https://api.example.com/apk/teslamate-app.apk" {
+	// ⚠️ v0.243.0：apk_url 现在带 exp + sig（短时效签名），基础地址仍须是公网 https 域名。
+	// 签名正确性由 apk_signed_test.go 的 TestHandleAppLatestSignsApkURL 钉住。
+	if !strings.HasPrefix(got.ApkURL, "https://api.example.com/apk/teslamate-app.apk?") {
 		t.Errorf("apk_url = %q", got.ApkURL)
 	}
 	if got.VersionCode != "187" || got.VersionName != "0.179.0" {

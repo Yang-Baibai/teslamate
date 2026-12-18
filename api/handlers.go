@@ -1295,7 +1295,7 @@ func sanitizeCharge(c *Charge) *Charge {
 //   - 绝对地址（http:// 或 https:// 开头）—— 原样返回（旧配置行为不变）；
 //   - 以 "/" 开头的站内路径（例 /apk/teslamate-app.apk）—— 按本次请求来源拼成绝对地址。
 //
-// 为什么需要相对形态：去 Tailscale 后的部署（docs/29）在 VPS 反向代理上终结 HTTPS，
+// 为什么需要相对形态：去 Tailscale 后的部署（docs/29）在家侧反代（Caddy 443）终结 HTTPS，
 // 容器里的 Go 服务只看到明文 HTTP + 127.0.0.1，自己拼不出公网地址。
 // ⇒ 优先读反代约定的 X-Forwarded-Proto / X-Forwarded-Host（只取第一个值；
 // 协议只认 http/https，防止伪造出 javascript: 之类的地址），没有再看 r.TLS / r.Host。
@@ -1337,10 +1337,13 @@ func firstForwardedValue(v string) string {
 // 缺省值刻意保守——版本号缺失时 version_code="0" 让客户端永不提示更新（避免误弹）。
 func handleAppLatest(w http.ResponseWriter, r *http.Request) {
 	mandatory := getenv("APP_MANDATORY", "0") == "1"
+	// ⚠️ v0.243.0：/apk/ 公网暴露后改为短时效签名 URL（exp + sig，15 分钟）。
+	// 旧版 App 直接用返回的 apk_url，不需要改客户端；绝对地址若以 /apk/ 结尾也会被签名。
+	apkURL := resolveAppApkURL(strings.TrimSpace(getenv("APP_APK_URL", "")), r)
 	writeJSON(w, &AppLatest{
 		VersionCode:  getenv("APP_VERSION_CODE", "0"),
 		VersionName:  getenv("APP_VERSION_NAME", "0.0.0"),
-		ApkURL:       resolveAppApkURL(strings.TrimSpace(getenv("APP_APK_URL", "")), r),
+		ApkURL:       signAppApkURL(apkURL, time.Now()),
 		Sha256:       getenv("APP_APK_SHA256", ""),
 		ReleaseNotes: getenv("APP_RELEASE_NOTES", ""),
 		Mandatory:    mandatory,

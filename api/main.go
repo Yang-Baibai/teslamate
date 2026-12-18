@@ -264,9 +264,9 @@ func main() {
 	mux.HandleFunc("POST /api/v1/feedback/{id}/image", auth(handleUserFeedbackImageUpload))
 	mux.HandleFunc("GET /api/v1/feedback/{id}/image", auth(handleUserFeedbackImageGet))
 	mux.HandleFunc("GET /api/v1/app/staticmap", auth(handleStaticMap))
-	// APK 静态服务（不加 auth：DownloadManager 无法塞自定义 header；旧部署靠 Tailscale 隧道兜底加密，
-	// 公网化前必须先改成短时效签名 URL —— 方案见 docs/29-独立远程访问方案.md）
-	mux.Handle("/apk/", http.StripPrefix("/apk/", http.FileServer(http.Dir("/apk"))))
+	// APK 下载（v0.243.0：短时效签名 URL —— exp + HMAC-SHA256 sig 由 /api/v1/app/latest 下发；
+	// 不走 Bearer auth 因为 Android DownloadManager 无法加自定义 header；无签名/过期一律 403）
+	mux.HandleFunc("/apk/", apkDownloadHandler("/apk"))
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.port,

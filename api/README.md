@@ -1,15 +1,16 @@
 # TeslaMate 手机 API 服务
 
 Go 1.23 编写的只读 REST API，是 Android 客户端（`../app-android/`）的唯一后端。
-容器名 `teslamate-api-1`，端口 8090。现行经 Tailscale 接入手机；去 Tailscale 的独立 HTTPS 方案见
-[`docs/29-独立远程访问方案.md`](../docs/29-独立远程访问方案.md)（`APP_APK_URL` 已支持相对路径，由反代转发头拼绝对地址）。
+容器名 `teslamate-api-1`，端口 8090。现行经 Tailscale 接入手机；车主已选定零成本 **IPv6 直连**方案（DuckDNS + Caddy 443 + 8443 透传），见
+[`docs/29-独立远程访问方案.md`](../docs/29-独立远程访问方案.md)（`APP_APK_URL` 支持相对路径并按转发头拼绝对地址；v0.243.0 起 `/apk/` 为短时效签名 URL）。
 
-## 文件职责（8 个 .go 文件，共约 4400 行）
+## 文件职责（含 v0.243.0 的 `apk_signed.go` 等）
 
 | 文件 | 职责 | 改动频率 |
 |---|---|---|
 | `main.go` | 配置读取、pgx 连接池、路由注册、Bearer 鉴权中间件、panic 恢复 | 低（加端点才动） |
 | `handlers.go` | 全部 HTTP 处理器 + 数据清洗（sanitizeCharge）+ 静态图代理 + LRU 缓存 | 高（加字段就动） |
+| `apk_signed.go` | `/apk/` 短时效签名 URL（exp+sig HMAC-SHA256）与下载校验（v0.243.0） | 低 |
 | `queries.go` | **全部 SQL 常量**。想改查询口径只看这一个文件 | 高 |
 | `models.go` | 全部响应结构体（json tag 即对 App 的契约） | 高 |
 | `tesla.go` | **Tesla Fleet API 只读客户端**（锁车状态）：换 token、拉车辆列表、拉 `lock_state`、refresh_token 轮换回写 `.env` | 低 |

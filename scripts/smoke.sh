@@ -267,8 +267,20 @@ R=$(curl -s -o /tmp/smoke_map.png -w "%{http_code}|%{content_type}|%{size_downlo
   && ok "staticmap PNG（$(echo $R | cut -d'|' -f3) B）" || fail "staticmap（$R）"
 
 # 9. APK 分发：Content-Type 必须是 Android 包（v0.2.1 教训）
-CT=$(curl -sI -m 5 $B/apk/teslamate-app.apk | grep -i content-type | tr -d '\r')
-[[ "$CT" == *"vnd.android.package-archive"* ]] && ok "APK Content-Type 正确" || fail "APK Content-Type（$CT）"
+# ⚠️ v0.243.0：/apk/ 改为短时效签名 URL —— 先从 latest 拿带 exp+sig 的 apk_url。
+APK_URL=$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$B/api/v1/app/latest" | python -c "import json,sys; print(json.load(sys.stdin).get('apk_url',''))" 2>/dev/null)
+case "$APK_URL" in http*) APK_FETCH="$APK_URL" ;; *) APK_FETCH="$B$APK_URL" ;; esac
+CT=$(curl -sI -m 5 "$APK_FETCH" | grep -i content-type | tr -d '\r')
+[[ "$CT" == *"vnd.android.package-archive"* ]] && ok "APK Content-Type 正确（签名 URL）" || fail "APK Content-Type（$CT）"
+# 无签名 / 过期签名必须被拒（403）
+UNSIGNED_CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$B/apk/teslamate-app.apk")
+[[ "$UNSIGNED_CODE" == "403" ]] && ok "APK 无签名被拒（403）" || fail "APK 无签名未被拒（HTTP $UNSIGNED_CODE）"
+EXPIRED_URL=$(python -c "import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); q=u.parse_qs(p.query); q['exp']=['1']; print(u.urlunparse(p._replace(query=u.urlencode({k:v[0] for k,v in q.items()}))) )" "$APK_URL" 2>/dev/null || true)
+if [ -n "$EXPIRED_URL" ]; then
+  case "$EXPIRED_URL" in http*) EXP_FETCH="$EXPIRED_URL" ;; *) EXP_FETCH="$B$EXPIRED_URL" ;; esac
+  EXP_CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$EXP_FETCH")
+  [[ "$EXP_CODE" == "403" ]] && ok "APK 过期签名被拒（403）" || fail "APK 过期签名未被拒（HTTP $EXP_CODE）"
+fi
 
 # 9b. v0.26.0~v0.29.0：新增端点全部要在线且字段齐全
 # ⚠️ 这些端点是 v0.26.0~v0.29.0 新加的 —— 冒烟是本项目唯一的回归闸门，

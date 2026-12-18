@@ -58,6 +58,8 @@ services:
       - APP_APK_URL=${APP_APK_URL}
       - APP_RELEASE_NOTES=${APP_RELEASE_NOTES}
       - APP_MANDATORY=${APP_MANDATORY}
+      # ⚠️ v0.243.0：/apk/ 短时效签名密钥（可选；留空则回退 API_TOKEN）
+      - APK_SIGN_SECRET=${APK_SIGN_SECRET:-}
       - AMAP_KEY=${AMAP_KEY}
       # 铭牌（出厂标称）电池容量 kWh —— 电池健康度的分母。
       # 本车 = 小鹏/特斯拉 Model 3 LR AWD Performance (P74D)，铭牌 76.8 kWh。
@@ -161,7 +163,7 @@ services:
   #
   # ⚠️ **v0.242.0 订正**：这里原来写「没有 tls 段、TLS 由 Tailscale Funnel 终止」——
   #    与实际不符：`fleet-telemetry/config.json` 已有 `tls` 段（`/certs/server.crt|key`），
-  #    TLS/mTLS 就在容器内终止；Tailscale Funnel（及 docs/29 的 VPS+frp 替代）只是
+  #    TLS/mTLS 就在容器内终止；Tailscale Funnel（及 docs/29 的 IPv6 直连 portproxy 替代）只是
   #    raw TCP 8443 → 127.0.0.1:4443 的**端到端透传**（不在中间剥掉车端证书）。
   #    端口只绑 **127.0.0.1**：对局域网不可见，公网入口只有约定好的那一条。
   fleet-telemetry:
@@ -180,7 +182,7 @@ services:
       # ⚠️ 必须是公网可信的：Tesla 直接看到这张证书（8443 raw TCP 透传，
       #    TLS 端到端终止在本容器）⇒ 自签会被 Tesla 拒。
       # 旧部署由 `tailscale cert` 签发（scripts/renew-telemetry-cert.ps1）；
-      # 去 Tailscale 后改用 ACME DNS-01 续期（docs/29-独立远程访问方案.md §R2）。
+      # 去 Tailscale 后改用 ACME DNS-01 续期（scripts/renew-ipv6-cert.ps1；docs/29）。
       # ⚠️ 这个目录在 OneDrive **外面**（证书不该被同步）。
       - ${CERTS_DIR}:/certs:ro
     ports:

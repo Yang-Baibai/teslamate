@@ -62,7 +62,7 @@ docker compose ps         # 看状态
                   | 3000 中文字幕|   | 静态图中转 / APK |  Key 只存服务端
                   +-----------+   +-------+----------+
                                           |
-                      HTTPS / Tailscale（见 docs/29）
+                      HTTPS（现行 Tailscale／目标 IPv6 直连，见 docs/29）
                                           |
                               +-----------v-----------+
                               | Android App（爱车车况） |
@@ -77,7 +77,7 @@ docker compose ps         # 看状态
   ⇒ 不会出现「App 说正常、飞书说异常」这种互相矛盾。
 - 高德地图 Key、访问令牌等敏感配置只在服务端 .env，**永不出服务端**。
 - 手机端支持**启动自动检查更新**（版本号比对 → 弹窗 → 系统下载 → 跳安装）。
-- **远程访问**：现行方案为 Tailscale 组网；去 Tailscale 的独立 HTTPS 方案（自有域名 + VPS frp + 家侧 Caddy/ACME，任意网络可用）见 [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md)（2026-12-18 本轮只落地方案与不依赖资源的代码准备，未动线上）。
+- **远程访问**：现行方案仍为 Tailscale 组网；车主已选定**零成本 IPv6 直连**（免费 DuckDNS AAAA + Let's Encrypt DNS-01 + 家侧 Caddy 443 + portproxy 8443，公网仅 443/8443；App 无需装 Tailscale，但仅限支持 IPv6 的网络；Tesla 遥测纯 IPv6 支持未核实）。方案与实装见 [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md)（v0.243.0 分支已落 /apk/ 签名与 DDNS/证书脚本，线上未切换；路由器/账号/管理员操作待车主执行）。
 
 ---
 
@@ -140,7 +140,7 @@ Gradle 在此构建会锁死。
 | AMAP_KEY | 高德 Web 服务 Key | 地图底图 | up -d api |
 | NOMINAL_BATTERY_KWH | 铭牌电池容量 | 健康度分母 | up -d api |
 | APP_VERSION_CODE / APP_VERSION_NAME | App 自更新比对依据 | 客户端闸门会校验 APK 与它一致 |
-| APP_APK_URL | 更新包地址（可写绝对地址；去 Tailscale 后建议写 `/apk/teslamate-app.apk`，由请求来源拼公网地址） | 改后重建 api 并回读 `/api/v1/app/latest` |
+| APP_APK_URL | 更新包地址（可写绝对地址；IPv6 直连方案写 `/apk/teslamate-app.apk`，由请求来源拼公网地址；v0.243.0 起 latest 会下发 15 分钟短时效签名 URL） | 改后重建 api 并回读 `/api/v1/app/latest`（含 exp+sig）；无签名 `/apk/` 应 403 |
 | TELEMETRY_HOST | 遥测接收端的对外域名 | 改后要换证书并重下发遥测配置 |
 | CERTS_DIR | 遥测证书目录（**别放在同步盘里**） | 每周续期脚本用它 |
 
@@ -161,7 +161,7 @@ Gradle 在此构建会锁死。
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | **开发约定**（改代码前必读） |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.153.0，每条含根因/回滚） |
 | [docs/手机客户端使用说明.md](docs/手机客户端使用说明.md) | 端用户手册（给家人看的） |
-| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | **去 Tailscale 的独立远程访问方案**（现状/对比/推荐架构/安全审查/分阶段迁移） |
+| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | **去 Tailscale 的独立远程访问方案（零成本 IPv6 直连）**（实测现状/DDNS+证书/遥测 IPv6 评估/安全/手动清单/验收与回滚/ VPS 对照） |
 | [docs/30-TeslaApp对标与迭代清单.md](docs/30-TeslaApp对标与迭代清单.md) | **对标 Tesla App 的差距清单与后续迭代计划** |
 
 ---
@@ -170,7 +170,7 @@ Gradle 在此构建会锁死。
 
 | 项 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：http://<主机名>:8090（现行 Tailscale 主机名）；目标统一为 https://<主机名>.<域名>（docs/29） |
+| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：http://<主机名>:8090（现行 Tailscale 主机名）；迁移目标：https://<IPV6_HOST>（IPv6 直连，仅支持 IPv6 的网络，见 docs/29） |
 | 访问令牌 | .env 里 API_TOKEN= 的值 |
 | 更新方式 | App 启动自动检查，有新版本弹窗点「立即更新」 |
 

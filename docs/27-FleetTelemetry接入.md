@@ -4,9 +4,10 @@
 > 这是拿到 `BMS_*` / `DI_*` / `VCFRONT_*` / `CP_*` 故障码的唯一途径
 > —— `vehicle_data` 端点里根本没有这些字段。
 >
-> ⚠️ **2026-12-18 注**：本文的 Tailscale Funnel / `tailscale cert` 链路是**现行旧方案**；去 Tailscale 后的入口迁移
-> （VPS frp 443/8443 → 家侧 Caddy/fleet-telemetry、ACME 证书、Tesla 后台与重下发）见
-> [docs/29-独立远程访问方案.md](29-独立远程访问方案.md) §R2。迁移前本文仍为操作依据。
+> ⚠️ **2026-12-18 注（同日续轮订正）**：本文的 Tailscale Funnel / `tailscale cert` 链路是**现行旧方案**；
+> 去 Tailscale 的方案已由车主选定为**零成本 IPv6 直连**（DuckDNS + lego DNS-01 + 家侧 Caddy 443 + netsh portproxy 8443 → fleet-telemetry；
+> 初稿设想的 VPS+frp 已否决），见 [docs/29-独立远程访问方案.md](29-独立远程访问方案.md) §4/§8。
+> ⚠️ **Tesla 云端/车端能否连接纯 IPv6（AAAA-only）主机官方未声明、尚未实测** ⇒ 迁移前保留旧 Funnel；若实测不支持，按 docs/29 §5 保留 Funnel 只跑遥测。
 
 ## 为什么值得做
 

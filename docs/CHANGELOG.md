@@ -10,6 +10,62 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-18（v0.243.0 · **开发分支未发版**：零成本 IPv6 直连落地——`/apk/` 短时效签名 ＋ DuckDNS/lego/Caddy/防火墙运维脚本 ＋ docs/29 实装重写；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`、未动路由器/防火墙/计划任务。
+> 线上仍是 App **186 / 0.178.0**、服务端 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：在**主仓库目录**跑 `scripts/feedback-triage.sh` 成功：6 条（#226 / #153 / #27 / #26 / #25 / #24）
+> 状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **`/apk/` 短时效签名保护（服务端，v0.243.0 新代码）**：
+   - 新增 `api/apk_signed.go`：HMAC-SHA256 签名（`path + "\n" + exp`）；`signAppApkURL` 对路径以 `/apk/` 开头的相对或绝对地址追加 `exp`（+15 分钟）与 `sig`（其它地址原样返回）；
+   - `apkDownloadHandler`：仅 `GET`/`HEAD`（其它 405 ＋ `Allow`）；只允许单段非隐藏文件名（目录/`..`/多段 404）；无签名密钥 ⇒ **503**（fail closed）；签名缺失/错误/过期/参数非数字/跨路径复用 ⇒ **403**；成功设 `Content-Type: application/vnd.android.package-archive`、`Cache-Control: no-store` 后 `http.ServeFile`；
+   - `api/handlers.go`：`handleAppLatest` 的 `apk_url` 经 `signAppApkURL` 下发；`api/main.go`：`/apk/` 路由由 `http.FileServer` 换成签名下载处理器；
+   - 密钥：优先 `APK_SIGN_SECRET`，未配置时回退 `API_TOKEN`（`compose.yaml` 透传可选 `APK_SIGN_SECRET`）；
+   - 新增 `api/apk_signed_test.go`（有效 GET/HEAD、缺签名/错签名/过期/篡改 exp/跨路径/非数字 exp、405、目录/隐藏/`..` 404、文件不存在 404、无密钥 503、`APK_SIGN_SECRET` 优先、`signAppApkURL` 三种地址、`handleAppLatest` 真下带签名 URL、旧绝对地址兼容）；`api/apk_url_test.go` 适配签名断言；
+   - `scripts/smoke.sh` 第 9 项：先从 `/api/v1/app/latest` 取 `apk_url` 再验 Content-Type，并新增「无签名裸链 → 403」「篡改 `exp=1` 过期签名 → 403」两条断言。
+2. **IPv6 直连运维脚本（PowerShell，零成本路线）**：
+   - `scripts/ipv6-lib.ps1`：读 env 文件；全局 IPv6 判定（排除 link-local/site-local/multicast/loopback/ULA）；`Select-StableGlobalIPv6` 过滤 `AddressState != Preferred`、`PrefixOrigin=WellKnown`、`SuffixOrigin=Random` 临时隐私地址并按 `PreferredLifetime` 选最长；日志脱敏 `Protect-SecretText`；
+   - `scripts/update-ddns.ps1`：读 `.env.ipv6` 的 `DUCKDNS_DOMAIN`/`DUCKDNS_TOKEN`，只传 `ipv6=`（不传 `ip=`）更新 DuckDNS AAAA；地址未变跳过（`-Force` 强制）；要求返回 `OK`；失败信息抹掉 token；`-ResolveOnly` 只打印选中的稳定 IPv6；
+   - `scripts/renew-ipv6-cert.ps1`：lego ＋ DuckDNS DNS-01（`--dns duckdns`，token 走进程环境变量 `DUCKDNS_TOKEN`）；剩余 ≤30 天才续期（`-Force`/`-CheckOnly`）；证书写入 `CERTS_DIR\server.crt|key`（443 Caddy 与 8443 fleet-telemetry 共用）；续期后重启 `teslamate-fleet-telemetry`、强制重下发遥测配置、`caddy reload`（失败回退重启 `TeslaMate-Caddy` 任务）；
+   - `scripts/setup-ipv6-stack.ps1`（需管理员）：校验 `.env.ipv6`/证书/公钥/`caddy.exe`/`lego.exe` → 生成 `C:\ProgramData\TeslaMate-IPv6\Caddyfile`（`<IPV6_HOST>:443`、HSTS、托管 `/.well-known/appspecific/com.tesla.3p.public-key.pem`、`/api/*` `/apk/*` `/healthz` 反代 `127.0.0.1:8090`、其余 404）并 `caddy validate`（失败不改系统）→ 防火墙规则 443/8443 → `netsh interface portproxy` `[::]:8443 → 127.0.0.1:4443`（raw TCP 透传 mTLS，保留 `iphlpsvc`）→ 注册三条隐藏窗口任务 `TeslaMate-IPv6-DDNS`（5 分钟）/`TeslaMate-IPv6-CertRenew`（每日 03:30）/`TeslaMate-Caddy`（登录启动）→ 启动 Caddy 并检查 443 监听；支持 `-SkipFirewall`/`-SkipPortProxy`/`-SkipTasks`/`-SkipStart`；
+   - 新增 `scripts/ipv6.env.example`：`IPV6_HOST`/`DUCKDNS_DOMAIN`/`DUCKDNS_TOKEN`/`ACME_EMAIL` 与可选 `DDNS_INTERFACE`/`PUBLIC_KEY_DIR`（运行时配置放仓库根 `.env.ipv6`，已被 `.gitignore` 忽略）。
+3. **文档：`docs/29-独立远程访问方案.md` 重写为 IPv6 直连实装文档**：
+   - 结论与边界（仅 IPv6 网络可达；Tesla 纯 IPv6 遥测**未核实**）；实测现状（两级路由、稳定/临时 IPv6、前缀寿命、UPnP 无 `WANIPv6FirewallControl`、外部探针不可靠）；目标架构；
+   - 两级路由器（小米 BE3600 Pro → 电信网关）放行 TCP 443/8443 的逐步指引与车主操作总表；Windows 防火墙/portproxy 由管理员脚本自动配置；
+   - DDNS＋证书对比（采用 DuckDNS ＋ lego DNS-01；dynv6 备选但 lego 无 provider；Cloudflare 需付费域名；HTTP-01/TLS-ALPN-01 不采用）与自动续期链路；
+   - Tesla Fleet Telemetry IPv6 可达性「已核实/未核实」、必须车主在 Tesla 侧做的操作、若不支持纯 IPv6 的降级（遥测单独留在现有 Tailscale Funnel，手机端仍不用 Tailscale；或退回轮询并失去故障码）；
+   - 安全与暴露面（公网只开 443/8443）、完整文件与 `.env` 改法、R1/R2/R3 迁移/验收/回滚、排障、风险；VPS＋frp 旧方案保留为 §11 对照（不采用）。
+   - 同步文档：`README.md`、`api/README.md`、`docs/27-FleetTelemetry接入.md`、`docs/30-TeslaApp对标与迭代清单.md`、`docs/INDEX.md`、`docs/ROADMAP.md`、`docs/api-spec.md`、`docs/architecture.md`、`docs/operations.md`（§3.5 第 6 步验证改为签名 URL＋裸链 403、§3.6 补 `APK_SIGN_SECRET`）、`docs/手机客户端使用说明.md`、`docs/adr.md`（#9 注记 ＋ 新增 **ADR #156**）；`compose.yaml` 注释同步 IPv6 直连。
+
+### 二、为什么
+
+- **车主已拍板零成本 IPv6 直连**（不买 VPS、不买域名）：docs/29 初稿推荐的 VPS＋frp 路线只有对照价值，本轮把能自动落地的部分全部落到代码/脚本/文档。
+- **公网 443 一开，`/apk/` 不能再免鉴权**：以前靠 Tailscale 隧道隔离，直连后任何人可下载 APK；改为 15 分钟 HMAC 签名 URL，旧版 App 直接使用 latest 返回的 `apk_url` ⇒ 保持兼容。
+- **稳定 IPv6 不能随便取**：本机同时存在 `SuffixOrigin=Random` 临时隐私地址（1–2 小时轮换）与 RA 稳定地址（前缀寿命约 2 天）⇒ 必须只把稳定地址写进 DuckDNS，否则 AAAA 频繁漂移。
+- **证书续期要同时覆盖两个入口**：443（Caddy）与 8443（fleet-telemetry）共用 `CERTS_DIR` 证书；续期后不重启 fleet-telemetry ＋ 不重下发遥测配置则车端仍用旧证书链 ⇒ 脚本把这三步串起来。
+- **Tesla 遥测是未核实假设**：Tesla 官方中英文 Fleet Telemetry 文档只说明服务器须公开互联网运行与公钥 `.well-known` 需支持 `Range: bytes=0-200`，未声明是否接受纯 IPv6 主机 ⇒ 不承诺，先保留现有 Tailscale Funnel 作回滚/降级。
+- **两级路由器/管理员/DuckDNS 凭据无法自动化也不该猜**：小米 UPnP IGD 无 `WANIPv6FirewallControl:1`、上游无 SSDP；管理员防火墙/portproxy/任务需提权；账号/token/邮箱属车主 ⇒ 只给脚本与逐步指引。
+
+### 三、影响
+
+- **线上**：零改动；未提交、未推送、未合并；App 线上仍 **186 / 0.178.0**。
+- **服务端行为（分支上）**：`/api/v1/app/latest` 对路径以 `/apk/` 开头的 `apk_url`（含旧绝对 ts.net 地址）追加 `exp`+`sig`；`/apk/...` 无有效签名一律 403、无可用密钥 503；配置 `APP_APK_URL=/apk/teslamate-app.apk` 并 `docker compose build api` ＋ `docker compose up -d --force-recreate api` 后生效。
+- **脚本未在真实环境执行**：未安装 caddy/lego、未写 `C:\ProgramData\TeslaMate-IPv6`、未改防火墙/portproxy/计划任务、未创建 `.env.ipv6`；均待车主凭据/管理员执行。
+- **待车主本人事项**：两级路由器 IPv6 入站放行 443/8443；准备 DuckDNS 子域名与 token、ACME 邮箱写入 `.env.ipv6`；下载 caddy.exe/lego.exe 到 `C:\ProgramData\TeslaMate-IPv6\bin\`；先跑 `renew-ipv6-cert.ps1` 取证书，再管理员跑 `setup-ipv6-stack.ps1`；按 docs/29 §7.2 改 `.env` 并重建 api；R2 阶段改 Tesla 后台/partner 域名并重下发遥测（详见 docs/29 §3.5 总表）。
+
+### 四、验证（实测 / 未做）
+
+- ✅ **反馈分诊**：主仓库跑 `scripts/feedback-triage.sh` —— 6 条全部 `done`，无待评估项。
+- ✅ **Go**（`golang:1.23-alpine` 容器）：`gofmt -l .` 无输出；`go vet ./...` 与 `go test ./...` 通过（含新增 `apk_signed_test.go` 全部用例）。
+- ✅ **PowerShell 脚本语法**：`ipv6-lib.ps1` / `update-ddns.ps1` / `renew-ipv6-cert.ps1` / `setup-ipv6-stack.ps1` 经 `Parser::ParseFile` 解析 0 错误。
+- ✅ **稳定 IPv6 选择**：本机 `update-ddns.ps1 -ResolveOnly` 返回 RA 稳定地址（非 Random 临时地址）；合成地址验证排除 link-local/ULA/Random、token 日志脱敏。
+- ✅ **端口绑定可行性探针**：Go 1.23 Windows 实测「先绑具体地址 `127.0.0.1` 再绑通配 `0.0.0.0` 同端口」两绑定并存成功（仅说明默认行为，不等同 Caddy 与 Tailscale 在 443 上已验证共存）。
+- ✅ **闸门**：服务端 10 过 / 0 败、客户端 60 过 / 0 败、Hermes 30 过 / 0 败（临时复制主仓库 `.env` 进 worktree 供真实检查，测后删除、未提交）。
+- ⚠️ **未做（需要车主凭据/资源/授权，非代码正确性问题）**：两级路由器放行与外部可达性实测（当前 443/22 从外部超时、免费 IPv6 探针不可靠）；DuckDNS 真实更新、lego 签发/续期、Caddy validate/运行、防火墙/portproxy/计划任务安装（caddy 下载超时、lego 未下载，脚本未实跑）；Tesla 遥测纯 IPv6 支持未核实；App 经 https 公网访问未实测。
 ## 2026-12-18（v0.242.0 · **开发分支未发版**：去 Tailscale 独立远程访问方案 docs/29 ＋ Tesla App 对标清单 docs/30 ＋ 本轮可落地代码/文案准备；分支 `feat/auto-20261218-72e93b92`）
 
 > ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`。
