@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.AlertDialog
@@ -30,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
@@ -157,9 +161,18 @@ fun VehicleControlPanel(
      * ⇒ 结果改走屏幕底部的 Snackbar：**无论滚到哪儿都看得见**。
      */
     snackbarHostState: SnackbarHostState? = null,
+    /**
+     * 阶段⑦-A：本地「常用动作」置顶顺序（动作 id，按车隔离）。
+     * 只改展示顺序；确认与风险分级仍全走服务端下发的 VehicleCommand。
+     */
+    pinnedActions: List<String> = emptyList(),
+    onPinnedActionsChange: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var catalog by remember { mutableStateOf<CommandCatalog?>(null) }
+    var showPinnedEditor by remember { mutableStateOf(false) }
+    var pinnedLocal by remember(carId) { mutableStateOf(pinnedActions) }
+    LaunchedEffect(carId, pinnedActions) { pinnedLocal = pinnedActions }
     var loadFailed by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<VehicleCommand?>(null) }
     var running by remember { mutableStateOf(false) }
@@ -326,12 +339,57 @@ fun VehicleControlPanel(
                     Spacer(Modifier.height(14.dp))
                 }
 
-                // ── 功能分区（用户想的是「我要开空调」，不是「这动作算哪一档」）──
+                // ── 常用动作：置顶区 + 编辑（长按任一动作也可置顶/取消）──
                 val rest = c.actions.filter {
                     it.action != "door_lock" && it.action != "door_unlock" && it.risk != "high"
                 }
+                val pinnedCmds = pinnedCommandsInOrder(rest, pinnedLocal)
+                val pinnedIds = pinnedCmds.map { it.action }.toSet()
+                fun togglePin(cmd: VehicleCommand) {
+                    val next = togglePinnedAction(c.actions, pinnedLocal, cmd.action)
+                    pinnedLocal = next
+                    onPinnedActionsChange(next)
+                    val label = commandButtonLabel(cmd)
+                    if (cmd.action in next) announce("已置顶「$label」", false)
+                    else announce("已取消置顶「$label」", false)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "常用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = { showPinnedEditor = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("编辑", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (pinnedCmds.isEmpty()) {
+                    Text(
+                        "长按动作可置顶到这里",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                    ActionGrid(
+                        pinnedCmds,
+                        running,
+                        pending?.action,
+                        false,
+                        ::request,
+                        onLongPick = { togglePin(it) },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+
+                // ── 其余功能分区（已置顶的动作只在「常用」区出现一次）──
+                val remaining = rest.filterNot { it.action in pinnedIds }
                 fun groupOf(name: String, actions: List<String>): List<VehicleCommand> =
-                    rest.filter { it.action in actions }
+                    remaining.filter { it.action in actions }
                         .sortedBy { actions.indexOf(it.action) }
 
                 // ⚠️ **v0.87.0**：座椅加热 / 方向盘加热归「空调与温度」——
@@ -345,19 +403,19 @@ fun VehicleControlPanel(
                 // ⚠️ 车窗单独一组 —— 「开窗」和「开空调」在用户脑子里是两件事。
                 val windows = groupOf("车窗", listOf("window_vent", "window_close"))
                 val known = climate + charging + windows
-                val others = rest.filter { it !in known }
+                val others = remaining.filter { it !in known }
 
                 if (climate.isNotEmpty()) {
-                    ActionSection("空调与温度", climate, running, pending?.action, ::request)
+                    ActionSection("空调与温度", climate, running, pending?.action, ::request, onLongPick = { togglePin(it) })
                 }
                 if (charging.isNotEmpty()) {
-                    ActionSection("充电", charging, running, pending?.action, ::request)
+                    ActionSection("充电", charging, running, pending?.action, ::request, onLongPick = { togglePin(it) })
                 }
                 if (windows.isNotEmpty()) {
-                    ActionSection("车窗", windows, running, pending?.action, ::request)
+                    ActionSection("车窗", windows, running, pending?.action, ::request, onLongPick = { togglePin(it) })
                 }
                 if (others.isNotEmpty()) {
-                    ActionSection("其他", others, running, pending?.action, ::request)
+                    ActionSection("其他", others, running, pending?.action, ::request, onLongPick = { togglePin(it) })
                 }
 
                 // ── 高危动作：单独一区，安全底线不因为「简洁」而让步 ──
@@ -402,6 +460,25 @@ fun VehicleControlPanel(
             running = running,
             onDismiss = { if (!running) pending = null },
             onConfirm = { params -> execute(cmd, params) },
+        )
+    }
+
+    if (showPinnedEditor) {
+        val actions = catalog?.actions.orEmpty()
+        PinnedCommandsDialog(
+            actions = actions,
+            pinned = pinnedLocal,
+            onToggle = { action ->
+                val next = togglePinnedAction(actions, pinnedLocal, action)
+                pinnedLocal = next
+                onPinnedActionsChange(next)
+            },
+            onMove = { action, delta ->
+                val next = movePinnedAction(sanitizePinnedActions(pinnedLocal, actions), action, delta)
+                pinnedLocal = next
+                onPinnedActionsChange(next)
+            },
+            onDismiss = { showPinnedEditor = false },
         )
     }
 }
@@ -478,6 +555,7 @@ private fun ActionSection(
     runningAction: String?,
     onPick: (VehicleCommand) -> Unit,
     danger: Boolean = false,
+    onLongPick: ((VehicleCommand) -> Unit)? = null,
 ) {
     Text(
         title,
@@ -486,7 +564,7 @@ private fun ActionSection(
         else MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(6.dp))
-    ActionGrid(actions, running, runningAction, danger, onPick)
+    ActionGrid(actions, running, runningAction, danger, onPick, onLongPick)
     Spacer(Modifier.height(12.dp))
 }
 
@@ -708,6 +786,7 @@ private fun ActionGrid(
     runningAction: String?,
     danger: Boolean = false,
     onPick: (VehicleCommand) -> Unit,
+    onLongPick: ((VehicleCommand) -> Unit)? = null,
 ) {
     // ⚠️ **v0.109.0**：字号倍率决定列数（1 = 单列满宽，2 = 两列）。
     val columns = actionGridColumns(LocalDensity.current.fontScale)
@@ -735,6 +814,7 @@ private fun ActionGrid(
                         primary = false,
                         danger = danger,
                         busy = running && runningAction == cmd.action,
+                        onLongClick = onLongPick?.let { pick -> { pick(cmd) } },
                         modifier = if (columns == 1) {
                             // 单列：按钮**满宽** ⇒ 文字区 308dp ⇒ 一行放得下。
                             Modifier.fillMaxWidth()
@@ -759,6 +839,7 @@ private fun ActionButton(
     modifier: Modifier = Modifier,
     danger: Boolean = false,
     busy: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val accents = LocalAccentColors.current
     val container = if (primary) MaterialTheme.colorScheme.primary
@@ -771,7 +852,7 @@ private fun ActionButton(
         modifier = modifier
             .heightIn(min = 48.dp)
             .semantics { contentDescription = label }
-            .pressable(onClick = onClick, enabled = enabled, scaleDown = 0.96f),
+            .pressable(onClick = onClick, enabled = enabled, scaleDown = 0.96f, onLongClick = onLongClick),
     ) {
         Box(
             Modifier
@@ -804,6 +885,82 @@ private fun ActionButton(
             }
         }
     }
+}
+
+/**
+ * 「常用动作」编辑弹窗：勾选置顶 + 上下箭头调序（只改本地偏好）。
+ *
+ * ⚠️ 列表只含可置顶动作（不含锁车主块与高危动作）；动作名一律取服务端短标签，
+ * 点击动作本身仍走 [request] 的确认规则（高危/参数/后果说明照旧）。
+ */
+@Composable
+private fun PinnedCommandsDialog(
+    actions: List<VehicleCommand>,
+    pinned: List<String>,
+    onToggle: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ordered = editorCommandOrder(actions, pinned)
+    val valid = sanitizePinnedActions(pinned, actions)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("常用动作") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    "勾选置顶，箭头调序",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ordered.forEach { cmd ->
+                    val idx = valid.indexOf(cmd.action)
+                    val isPinned = idx >= 0
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            commandButtonLabel(cmd),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        )
+                        if (isPinned) {
+                            IconButton(
+                                onClick = { onMove(cmd.action, -1) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = "上移" + commandButtonLabel(cmd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMove(cmd.action, 1) },
+                                enabled = idx < valid.lastIndex,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "下移" + commandButtonLabel(cmd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = isPinned,
+                            onCheckedChange = { onToggle(cmd.action) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("完成") }
+        },
+    )
 }
 
 /**

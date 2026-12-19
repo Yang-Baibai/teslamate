@@ -16,7 +16,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -475,6 +477,7 @@ fun ListSkeleton(items: Int = 6, modifier: Modifier = Modifier) {
  * `pressed` 恒为 false → **全 App 的按压反馈从来没生效过**（死代码）。
  * 现在内部自建 source 并同时提供 `clickable`，保证视觉与触感同步。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.pressable(
     onClick: () -> Unit,
@@ -496,6 +499,11 @@ fun Modifier.pressable(
      * 现在可以按动作类型选：`Selection` 用于开关/单选，`Tick` 用于展开/收起。
      */
     haptic: HapticKind = HapticKind.Tick,
+    /**
+     * 长按回调（默认 null = 仍是原来的纯 clickable，按压行为零变化）。
+     * 车控「常用动作」长按置顶用；触感与点击一致。
+     */
+    onLongClick: (() -> Unit)? = null,
 ): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -518,13 +526,35 @@ fun Modifier.pressable(
         animationSpec = if (pressed) Motion.PressIn else Motion.PressOut,
         label = "pressAlpha",
     )
-    return this
+    val haptics = {
+        // ⚠️ **v0.47.0（第 28 轮 HIG 评审 P0-3）**：按**动作类型**给触感。
+        when (haptic) {
+            HapticKind.Tick -> Haptics.tick(ctx)
+            HapticKind.Selection -> Haptics.selection(ctx)
+        }
+    }
+    val base = this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
             alpha = fade
         }
-        .clickable(
+    val clicks = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = {
+                haptics()
+                onClick()
+            },
+            onLongClick = {
+                haptics()
+                onLongClick()
+            },
+        )
+    } else {
+        Modifier.clickable(
             interactionSource = interaction,
             // ⚠️ v0.9.2：**禁用 Material ripple**。
             // AppRoot 早就把 M3 的选中胶囊去掉了（"纯 Material 味"），
@@ -533,14 +563,12 @@ fun Modifier.pressable(
             indication = null,
             enabled = enabled,
             onClick = {
-                // ⚠️ **v0.47.0（第 28 轮 HIG 评审 P0-3）**：按**动作类型**给触感。
-                when (haptic) {
-                    HapticKind.Tick -> Haptics.tick(ctx)
-                    HapticKind.Selection -> Haptics.selection(ctx)
-                }
+                haptics()
                 onClick()
             },
         )
+    }
+    return base.then(clicks)
 }
 
 /**

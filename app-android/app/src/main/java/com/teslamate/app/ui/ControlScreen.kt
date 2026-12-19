@@ -40,6 +40,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.teslamate.app.AppSettings
 import com.teslamate.app.Haptics
 import com.teslamate.app.UserFacingException
+import com.teslamate.app.savePinnedCommands
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -249,6 +250,10 @@ fun ControlScreen(
                     // 否则磁贴会跟用户互相打脸最长两分钟。
                     onCommandFinished = { scope.launch { loadStatus() } },
                     snackbarHostState = snackbarHostState,
+                    pinnedActions = settings.pinnedCommandsFor(settings.carId),
+                    onPinnedActionsChange = { next ->
+                        scope.launch { ctx.savePinnedCommands(settings.carId, next) }
+                    },
                 )
             }
         }

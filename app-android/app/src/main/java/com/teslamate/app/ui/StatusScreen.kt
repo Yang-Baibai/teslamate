@@ -51,7 +51,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -130,6 +132,8 @@ fun StatusScreen(
     onCarChange: (Int) -> Unit = {},
     // ⚠️ **v0.156.0**：原来这个页面带一个 `snackbarHostState`（v0.76.0：车控命令的结果
     // 要落在屏幕底部）—— 车控独立成页后，那个宿主跟着车控走（见 ControlScreen.kt）。
+    // 阶段⑦-A：位置卡的复制/外跳反馈也走同一个全局宿主（未传时退回卡片内提示）。
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     val api = remember(settings) { settings.api() }
     val scope = rememberCoroutineScope()
@@ -470,13 +474,14 @@ fun StatusScreen(
                             // ⚠️ 它不是紧急情况 ⇒ **不上红**（红色留给哨兵警报触发）。
                             //   但它是一件「可做的事」⇒ 用正文次级色，不用灰到看不见。
                             //
-                            // ⚠️ 只有 `update_pending` 为真才显示 —— 服务端的判据是
-                            //   「两个版本号都拿到且不相等」，不会因为字段存在就误报。
-                            if (st.update_pending && st.software_update_version.isNotBlank()) {
-                                Text(
-                                    "有 ${st.software_update_version} 待安装",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            // ⚠️ 只有 `update_pending` 为真且拿得到待装版本才显示 —— 服务端判据是
+                            //   「两个版本号都拿到且不相等」；缺版本号就不显示，不自己编。
+                            //   口径与「怎么安装」折进 ⓘ（本 App 暂不能远程安排安装）。
+                            updatePendingHeadline(st.update_pending, st.software_update_version)?.let { line ->
+                                TextWithNote(
+                                    text = line,
+                                    note = updatePendingNote(st.car_version, st.software_update_version),
+                                    a11yLabel = "软件更新怎么安装",
                                 )
                             }
                         }
@@ -824,7 +829,7 @@ fun StatusScreen(
                         // 现在把「位置」「空调 / 车内温度」提到电量环之后，
                         // 能量条与状态卡（充电中 / 行驶中）留在它们之后 ——
                         // **信息一点没删，只是把高频答案提前了**。
-                        LocationCard(st, settings, showMap) { showMap = !showMap }
+                        LocationCard(st, settings, showMap, snackbarHostState) { showMap = !showMap }
 
                         // ⚠️ **v0.115.0**：这两格原来**并排写死**（两个 `weight(1f)`）
                         // ⇒ 200% 下「31.5°C」要 **138.38dp**，而每格文字区只有 **130dp**
@@ -1660,11 +1665,13 @@ private fun openPhrase(names: List<String>, unit: String, noun: String): String 
  * v0.8.1 从 StatusScreen 里抽出来 —— 首屏重排时它被提到电量环之后，
  * 内联在页面里会让那个 Composable 长到 500 行，读不动。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocationCard(
     st: CarStatus,
     settings: AppSettings,
     showMap: Boolean,
+    snackbarHostState: SnackbarHostState? = null,
     onToggle: () -> Unit,
 ) {
     val lat = st.map_lat ?: st.lat
@@ -1690,6 +1697,59 @@ private fun LocationCard(
             )
         }
         return
+    }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var inlineMsg by remember { mutableStateOf<String?>(null) }
+    var inlineBad by remember { mutableStateOf(false) }
+    fun announce(text: String, bad: Boolean = false, retry: (() -> Unit)? = null) {
+        val host = snackbarHostState
+        if (host == null) {
+            inlineMsg = text
+            inlineBad = bad
+            return
+        }
+        inlineMsg = null
+        scope.launch {
+            val r = host.showSnackbar(
+                message = text,
+                actionLabel = if (bad && retry != null) "重试" else null,
+                duration = if (bad) SnackbarDuration.Indefinite else SnackbarDuration.Short,
+            )
+            if (r == SnackbarResult.ActionPerformed && retry != null) retry()
+        }
+    }
+    // 地点名是完整邮编地址（"龙山九路, 西区街道, 惠州大亚湾…, 516083, 中国"），
+    // 占两行且没有信息增量 —— 主标题只取**第一段**。
+    //
+    // ⚠️ v0.14.0（新手车主 P2-2）：副行也**不再写整条地址** ——
+    // 原来写「新湖路, 永丰社区, 西乡街道, 宝安区, 深圳市, 广东省, 518100, 中国」，
+    // 一整行都是废话。现在只留行政区层级「宝安区 深圳市」。
+    val fullPlace = st.location_name ?: "未命名地点"
+    val shortPlace = fullPlace
+        .substringBefore('，')
+        .substringBefore(',')
+        .trim()
+        .ifBlank { fullPlace }
+    val districtLine = fullPlace.districtCity()
+    val coordText = coordinateTextToCopy(st.lat, st.lng, st.map_lat, st.map_lng)
+    val placeText = placeTextToCopy(st.location_name)
+    val amapTarget = amapPoint(st.lat, st.lng, st.map_lat, st.map_lng)
+    val geoTarget = geoPoint(st.lat, st.lng, st.map_lat, st.map_lng)
+    val amapUri = amapTarget?.let { amapNavigationUri(it, shortPlace) }
+    val geoUri = geoTarget?.let(::geoNavigationUri)
+    fun startNavigation() {
+        if (amapUri == null || geoUri == null) return
+        if (!launchCarNavigation(ctx, amapUri, geoUri)) {
+            announce("没有可用的地图应用", true) { startNavigation() }
+        }
+    }
+    fun copyText(label: String, text: String, okMsg: String, failMsg: String) {
+        if (copyLocationText(ctx, label, text)) {
+            announce(okMsg)
+        } else {
+            announce(failMsg, true) { copyText(label, text, okMsg, failMsg) }
+        }
     }
     val accents = LocalAccentColors.current
     Surface(
@@ -1717,19 +1777,6 @@ private fun LocationCard(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            // 地点名是完整邮编地址（"龙山九路, 西区街道, 惠州大亚湾…, 516083, 中国"），
-            // 占两行且没有信息增量 —— 主标题只取**第一段**。
-            //
-            // ⚠️ v0.14.0（新手车主 P2-2）：副行也**不再写整条地址** ——
-            // 原来写「新湖路, 永丰社区, 西乡街道, 宝安区, 深圳市, 广东省, 518100, 中国」，
-            // 一整行都是废话。现在只留行政区层级「宝安区 深圳市」。
-            val fullPlace = st.location_name ?: "未命名地点"
-            val shortPlace = fullPlace
-                .substringBefore('，')
-                .substringBefore(',')
-                .trim()
-                .ifBlank { fullPlace }
-            val districtLine = fullPlace.districtCity()
             Text(
                 shortPlace,
                 style = MaterialTheme.typography.bodyMedium,
@@ -1744,6 +1791,43 @@ private fun LocationCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            // 位置来自服务端最新一条定位（updated_at）；过期与否看这行时间，不假装实时。
+            Text(
+                locationReadingLine(st.updated_at.relTime()),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (amapUri != null && geoUri != null) {
+                    LocationActionChip("导航到车", primary = true, onClick = { startNavigation() })
+                }
+                if (coordText != null) {
+                    LocationActionChip("复制坐标", onClick = {
+                        copyText("车辆坐标", coordText, "已复制坐标", "复制坐标失败")
+                    })
+                }
+                if (placeText != null) {
+                    LocationActionChip("复制地点", onClick = {
+                        copyText("车辆地点", placeText, "已复制地点", "复制地点失败")
+                    })
+                }
+            }
+            if (snackbarHostState == null) {
+                inlineMsg?.let { msg ->
+                    Text(
+                        msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (inlineBad) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             AnimatedVisibility(
                 visible = showMap,
@@ -1767,6 +1851,33 @@ private fun LocationCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LocationActionChip(
+    label: String,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+) {
+    val container = if (primary) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val content = if (primary) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.onSurface
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = container,
+        modifier = Modifier
+            .height(44.dp)
+            .semantics { contentDescription = label }
+            .pressable(onClick = onClick, scaleDown = 0.96f),
+    ) {
+        Box(
+            Modifier.padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = content, maxLines = 1)
         }
     }
 }

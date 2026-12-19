@@ -10,6 +10,56 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-19（v0.244.0 · **开发分支未发版**：阶段⑦-A 低风险体验补齐——位置卡外跳导航/复制坐标/复制地点 ＋ 车控常用动作置顶排序 ＋ 软件更新待装提示打磨；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改主仓库 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`。
+> 线上仍是 App **186 / 0.178.0**、服务端按上一段记录为 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：6 条（#226 / #153 / #27 / #26 / #25 / #24）状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **位置卡外跳导航 / 复制坐标 / 复制地点（阶段⑦-A）**：
+   - 新增 `app-android/app/src/main/java/com/teslamate/app/ui/LocationActions.kt`：坐标选择（优先服务端 `map_lat/map_lng` GCJ-02，缺省回退 `lat/lng` WGS-84）、`formatCoordinatePair`（`Locale.US` 6 位小数）、`coordinateTextToCopy`、`placeTextToCopy`、`amapNavigationUri`、`geoNavigationUri`、`locationReadingLine`、`launchCarNavigation`、`copyLocationText`；
+   - 高德 URI 按高德开放平台 Android 路径规划 URI 文档：`amapuri://route/plan/?sourceApplication=TeslaMate&dlat=...&dlon=...&dname=...&dev=0|1&t=0`（省略起点 ⇒ 自动当前位置；`dev=0` 给 GCJ-02、`dev=1` 给 WGS-84）；先显式包名 `com.autonavi.minimap` 唤起高德，失败再回退系统地图 `geo:lat,lng?q=lat,lng`；两者都起不来提示「没有可用的地图应用」＋「重试」；
+   - `ui/StatusScreen.kt` 位置卡：新增读数时刻行「位置来自服务端读数 · <相对时间>」（时间取服务端 `updated_at`，即最新一条定位 `lp.date`；为空时只写「位置来自服务端读数」），并新增 44dp 高胶囊按钮「导航到车」「复制坐标」「复制地点」（无坐标不显示前两者、无地点名不显示复制地点）；
+   - 复制成功/失败反馈走全局 Snackbar（成功 Short；失败 Indefinite ＋「重试」；`StatusScreen` 新增可选 `snackbarHostState`，未传时退回卡片内联提示；`ui/AppRoot.kt` 传入全局宿主）；
+   - `app-android/app/src/main/AndroidManifest.xml` `<queries>` 增加高德包名与 `amapuri` / `androidamap` / `geo` VIEW intent（Android 11+ 包可见性）。
+2. **车控常用动作置顶 / 排序（阶段⑦-A）**：
+   - 新增 `ui/PinnedCommands.kt` 纯逻辑：`isPinnable`（排除 `risk == "high"` 与 `door_lock` / `door_unlock`）、`sanitizePinnedActions`、`pinnedCommandsInOrder`、`togglePinnedAction`、`movePinnedAction`、`editorCommandOrder`；
+   - `ui/VehicleControlCard.kt`：「常用」区（长按任一可置顶动作切换置顶，Snackbar 提示「已置顶「…」」/「已取消置顶「…」」；空态「长按动作可置顶到这里」）＋「编辑」弹窗（开关勾选、上下箭头调序、可滚动）；已置顶动作从其余分区移除避免重复；高危区与锁车主块固定不可置顶；确认逻辑、风险分级、参数校验完全沿用服务端下发的 `VehicleCommand`；
+   - `ui/Widgets.kt` `pressable` 增加可选 `onLongClick`（`combinedClickable`；未传时保持原 `clickable`）；
+   - `SettingsStore.kt`：按车隔离的本地偏好 `pinnedCommands`（新 DataStore 键 `pinned_commands`，JSON：车 id → 动作 id 数组）与 `savePinnedCommands(carId, actions)`（同一 transaction 内只读写该键，不覆盖服务器/令牌/电价等其它设置）；未知/已下线动作 id 读取时自动丢弃；
+   - `ui/ControlScreen.kt` 接线：传入 `pinnedActions` 与 `onPinnedActionsChange`。
+3. **软件更新待装提示打磨（阶段⑦-A）**：
+   - 新增 `ui/UpdatePendingCopy.kt`：`updatePendingHeadline`（仅 `update_pending=true` 且待装版本非空才返回「软件更新 X 待安装」，否则整条不显示）与 `updatePendingNote`（有当前版本且与待装不同时第一行「当前 X，待安装 Y。」，第二行「安装需在车机屏幕或 Tesla App 里安排；本 App 暂不能触发。」；逐行受 `NOTE_LINE_LIMIT` 约束）；
+   - `ui/StatusScreen.kt` 改为 `TextWithNote`（ⓘ 收起态只露标题；不声称能远程安排安装，真正的安装安排留待 ⑦-B 核对官方 `schedule_software_update` 参数）。
+4. **JVM 单测新增 3 个文件 21 条**：`LocationActionsTest.kt`（8 条）、`PinnedCommandsTest.kt`（8 条）、`UpdatePendingCopyTest.kt`（5 条），覆盖坐标优先级/回退/格式、高德与 geo URI、置顶清洗/切换/移动/排序、按车偏好、更新提示显示条件与行宽。
+5. **文档同步**：`docs/30-TeslaApp对标与迭代清单.md` §3.1 四行标「本轮（v0.244.0 分支）已完成」、§5 阶段⑦-A 更新交付状态；本段。
+
+### 二、为什么
+
+- **在⑥外部资源未到位时先推进不阻塞的低风险项**：docs/30 §5 已明确 ⑦-A 不依赖新 Tesla 参数语义、纯客户端即可落地；IPv6/R1 仍需车主路由器/DuckDNS/证书等外部条件。
+- **位置卡原来只有静态图**：找车/上车要手动切地图 App 并输入坐标；外跳导航把「去车上」缩成一次点击，同时把定位时间摊在卡面（过期与否看时间，不假装实时）。
+- **车控 21 个动作平铺分组**：高频动作每次都要找；本地置顶只改展示顺序，安全底线（高危区固定、锁车主块固定、确认与风险分级只在服务端）完全不动。
+- **待装提示原来只有一句「有 X 待安装」**：容易误以为 App 能操作；改为标题＋可折叠说明，明确安装需在车机或 Tesla App 安排。
+- **坐标系不能猜**：服务端 `map_lat/map_lng` 为国内 GCJ-02/国外原值，`lat/lng` 为 WGS-84；高德 URI 的 `dev=0/1` 语义按官方文档，不在客户端自行换算。
+
+### 三、影响
+
+- **线上**：零改动；未提交 master、未推送远端、未重建线上容器、未改主仓库 `.env`；App 线上仍 186 / 0.178.0。
+- **客户端（分支上）**：位置卡新增三按钮与读数时刻行；`StatusScreen` 新增可选 `snackbarHostState` 参数；车控新增「常用」区与「编辑」弹窗；设置新增本地键 `pinned_commands`（无迁移，旧设置不受影响）；更新提示改由 `updatePendingHeadline` / `updatePendingNote` 渲染。
+- **服务端**：零 Go / SQL 改动，无新接口、无新字段、无新判定。
+
+### 四、验证（实测 / 未做）
+
+- ✅ **反馈分诊**：6 条全部 `done`，无待评估项。
+- ✅ **客户端 JVM 单测**：`bash scripts/unit-tests.sh` 通过（`BUILD SUCCESSFUL`；全量 61 个测试类 427 条，0 失败；新增 3 类 21 条：8 + 8 + 5）。
+- ✅ **客户端闸门**：`bash scripts/client-gates.sh` **60 过 / 0 败**（临时复制主仓库 `.env` 进 worktree 跑真实版本对齐：App 186 / 0.178.0 与通告一致；测后已删除、未提交）。
+- ✅ **服务端闸门**：`bash scripts/server-gates.sh` **10 过 / 0 败**（含 CHANGELOG 版本段顺序、`.env` 格式；Go 为容器内 gofmt/go build/vet）。
+- ✅ **Hermes 链路闸门**：`bash scripts/hermes-gates.sh` **30 过 / 0 败**。
+- ⚠️ **冒烟**：`bash scripts/smoke.sh` 为 **59 过 / 2 败** —— 失败两条为 `APK 无签名未被拒（HTTP 200）` 与 `APK 过期签名未被拒（HTTP 200）`：这两条是 v0.243.0 分支在 `scripts/smoke.sh` 新增的 `/apk/` 签名断言，而线上容器按本轮约束**未重建**（仍跑旧代码）⇒ 仍返回 200，属预期差异；合入发布重建 api 后须复跑冒烟至全绿。
+- ⚠️ **未做**：模拟器（1440×3200@600）版面复核未跑；高德/系统地图真机外跳未实测（URI 构造有单测，Intent 解析与真实包名需真机确认）；⑦-B 的软件更新安排安装、⑦-C 的桌面小组件/双地址回退/交互式地图不在本轮范围。
 ## 2026-12-18（v0.243.0 · **开发分支未发版**：零成本 IPv6 直连落地——`/apk/` 短时效签名 ＋ DuckDNS/lego/Caddy/防火墙运维脚本 ＋ docs/29 实装重写；分支 `feat/auto-20261218-72e93b92`）
 
 > ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`、未动路由器/防火墙/计划任务。

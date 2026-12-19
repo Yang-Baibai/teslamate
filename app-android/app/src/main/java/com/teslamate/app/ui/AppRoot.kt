@@ -566,6 +566,7 @@ private fun MainScaffold(
                         settings = settings,
                         modifier = Modifier.fillMaxSize(),
                         store = statusStore,
+                        snackbarHostState = snackbarHostState,
                         // 令牌失效时给用户一个直达设置的出口（见 ApiErrorKind.AUTH）
                         // ⚠️ v0.20.0：直接落到「服务器」二级页 —— 401 的原因就是地址/令牌，
                         // 落点与原因一致，不用让用户自己找。
