@@ -649,7 +649,7 @@ private fun SettingsRootPage(
                 SectionCard("帮助与反馈", Modifier.animateItem()) {
                     SettingRow(
                         title = "怎么找到地址和令牌？",
-                        subtitle = "局域网 IP · Tailscale",
+                        subtitle = "局域网 IP · 外网地址",
                     ) { onOpen(SettingsRoute.Help) }
                     RowDivider()
                     // ⚠️ **v0.100.0：用户反馈入口** ——
@@ -763,6 +763,13 @@ private fun SettingsServerPage(
                         onValueChange = onUrlChange,
                         placeholder = "http://192.168.1.100:8090",
                     )
+                    if (url.trim().startsWith("http://")) {
+                        Text(
+                            "公网访问请用 https:// 地址",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IosField(
                         label = "访问令牌 (API_TOKEN)",
                         value = token,
@@ -1138,7 +1145,7 @@ private fun SettingsHelpPage(onBack: () -> Unit, modifier: Modifier = Modifier) 
                     InfoNote(
                         text = listOf(
                             "家里 WiFi：地址填 http://<电脑局域网IP>:8090（电脑上 ipconfig 可查 IP）",
-                            "外出使用：电脑和手机都装 Tailscale 并登录同一账号后，地址改填 http://<电脑的Tailscale名称或IP>:8090",
+                            "外出使用：地址填服务器配置好的外网 https:// 地址（需先配置外网入口）",
                             "令牌在电脑项目目录的 .env 文件中 API_TOKEN= 一行",
                         ).joinToString("\n"),
                         label = "怎么填地址？",
@@ -1216,7 +1223,7 @@ private fun SettingsServerStatusPage(
                                 color = MaterialTheme.colorScheme.error,
                             )
                             Text(
-                                "请确认家里那台电脑开着、服务器在跑，以及手机上的 Tailscale 已连接。",
+                                "请检查服务器地址、运行状态和手机网络。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

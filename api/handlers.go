@@ -1289,15 +1289,61 @@ func sanitizeCharge(c *Charge) *Charge {
 	return c
 }
 
+// resolveAppApkURL 把 APP_APK_URL 解析成客户端可下载的绝对地址。
+//
+// 配置可以写两种形态：
+//   - 绝对地址（http:// 或 https:// 开头）—— 原样返回（旧配置行为不变）；
+//   - 以 "/" 开头的站内路径（例 /apk/teslamate-app.apk）—— 按本次请求来源拼成绝对地址。
+//
+// 为什么需要相对形态：去 Tailscale 后的部署（docs/29）在家侧反代（Caddy 443）终结 HTTPS，
+// 容器里的 Go 服务只看到明文 HTTP + 127.0.0.1，自己拼不出公网地址。
+// ⇒ 优先读反代约定的 X-Forwarded-Proto / X-Forwarded-Host（只取第一个值；
+// 协议只认 http/https，防止伪造出 javascript: 之类的地址），没有再看 r.TLS / r.Host。
+//
+// 其余形态（空串、//host/path 这种协议相对地址、不带前导 / 的相对路径）一律原样返回
+// —— 不在这里猜配置，也不把未知输入改写成别的东西。
+func resolveAppApkURL(raw string, r *http.Request) string {
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return raw
+	}
+	host := firstForwardedValue(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" {
+		return raw
+	}
+	scheme := strings.ToLower(firstForwardedValue(r.Header.Get("X-Forwarded-Proto")))
+	if scheme != "https" && scheme != "http" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + host + raw
+}
+
+// firstForwardedValue 取逗号分隔转发头的第一个值（反代链里最靠近客户端的那段）。
+func firstForwardedValue(v string) string {
+	if i := strings.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
 // handleAppLatest 返回 App 内更新检查用的元数据。
 // 配置来源：compose env（APP_VERSION_CODE / APP_VERSION_NAME / APP_APK_URL / APP_RELEASE_NOTES / APP_MANDATORY）。
 // 缺省值刻意保守——版本号缺失时 version_code="0" 让客户端永不提示更新（避免误弹）。
-func handleAppLatest(w http.ResponseWriter, _ *http.Request) {
+func handleAppLatest(w http.ResponseWriter, r *http.Request) {
 	mandatory := getenv("APP_MANDATORY", "0") == "1"
+	// ⚠️ v0.243.0：/apk/ 公网暴露后改为短时效签名 URL（exp + sig，15 分钟）。
+	// 旧版 App 直接用返回的 apk_url，不需要改客户端；绝对地址若以 /apk/ 结尾也会被签名。
+	apkURL := resolveAppApkURL(strings.TrimSpace(getenv("APP_APK_URL", "")), r)
 	writeJSON(w, &AppLatest{
 		VersionCode:  getenv("APP_VERSION_CODE", "0"),
 		VersionName:  getenv("APP_VERSION_NAME", "0.0.0"),
-		ApkURL:       getenv("APP_APK_URL", ""),
+		ApkURL:       signAppApkURL(apkURL, time.Now()),
 		Sha256:       getenv("APP_APK_SHA256", ""),
 		ReleaseNotes: getenv("APP_RELEASE_NOTES", ""),
 		Mandatory:    mandatory,
@@ -2189,7 +2235,7 @@ func clampLimit(raw string, def int) int {
 	// 而每条线路仍然只有 1 次 —— 把窗口放到 500 条后，
 	// 「张掖 - 孟连」这类常跑线路才有 2 次以上可比的样本。
 	//
-	// 代价：500 条行程约 420 KB JSON（局域网/Tailscale 上可忽略）。
+	// 代价：500 条行程约 420 KB JSON（局域网/外网上可忽略）。
 	if n > 500 {
 		return 500
 	}

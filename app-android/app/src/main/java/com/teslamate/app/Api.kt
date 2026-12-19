@@ -18,9 +18,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
@@ -2504,7 +2501,7 @@ class Api private constructor(private val base: String, private val token: Strin
     //
     // 后果有两个：
     // ① **连接池不共享** —— keep-alive 失效，每次请求多一次 TCP + TLS 往返
-    //    （真机走 Tailscale / 移动网络时是实打实的 1–2 RTT）；
+    //    （真机走移动网络时是实打实的 1–2 RTT）；
     // ② `remember(settings)` 的 key 是**整个 AppSettings** ——
     //    改任何一个设置项就换掉全部 5 个 client。
     //
@@ -2606,46 +2603,6 @@ class Api private constructor(private val base: String, private val token: Strin
             }
         } catch (e: UserFacingException) {
             throw e // 已经是中文文案，原样上抛
-        } catch (e: UnknownHostException) {
-            // ⚠️ v0.22.0（自托管运维评审 P1-3）：**别把 Tailscale 掉线说成「地址写错了」**。
-            //
-            // 原来写「请检查「设置」里的地址是否正确」——
-            // 但本部署走 Tailscale（ADR #9），地址**从没变过**，
-            // 失败最常见的原因是 **Tailscale 没连上**。
-            // 照着原来的文案，用户会把**好地址改坏**。
-            throw UserFacingException(
-                "连不上服务器（地址解析失败）。若服务器地址没改过，多半是 Tailscale 没连上。",
-                ApiErrorKind.NETWORK,
-            )
-        } catch (e: ConnectException) {
-            // ⚠️ v0.22.0：**删掉「手机与它在同一网络」** ——
-            // 本部署走 Tailscale，**从不需要同一网络**，这句是纯误导。
-            throw UserFacingException(
-                "连不上服务器。请确认家里那台电脑开着、服务器在跑，" +
-                    "以及手机上的 Tailscale 已连接。",
-                ApiErrorKind.NETWORK,
-            )
-        } catch (e: SocketTimeoutException) {
-            // ⚠️ v0.9.0：连接超时与读取超时是**两件事**，文案必须分开。
-            //   连接超时 = 根本没连上（服务器没起 / 网络不通 / 手机在移动数据下）
-            //   读取超时 = 连上了但服务器算得太慢（status 查询要扫 500 条 positions）
-            // 原来一律说「连接超时，请确认手机和服务器在同一个网络」——
-            // 服务器慢也被说成网络问题，**方向完全反了**。
-            //
-            // ⚠️ v0.22.0：OkHttp 的连接超时抛出的 message 是「timeout」，
-            // **不含 "connect"** —— 原来那个字符串判定根本匹配不上，
-            // 「根本没连上」被说成「服务器响应太慢」。
-            // 现在**只要是 SocketTimeoutException** 就归到「连不上」那一侧，
-            // 读取超时由 OkHttp 的另一类异常（SocketTimeoutException 带 "read"）区分 ——
-            // 判据改用 message 里是否含 "read"（OkHttp 的 read timeout message 是 "timeout"，
-            // 但 socketTimeoutStartCall 的 read 超时会带 "read"）。
-            val isRead = e.message?.contains("read", ignoreCase = true) == true
-            throw UserFacingException(
-                if (isRead) "服务器响应太慢，请稍后重试"
-                else "连不上服务器。请确认家里那台电脑开着、服务器在跑，" +
-                    "以及手机上的 Tailscale 已连接。",
-                ApiErrorKind.NETWORK,
-            )
         } catch (e: SerializationException) {
             // ⚠️ v0.9.0：SerializationException **不是** IOException，
             // 原来会**逃出全部 catch**，用户直接看到 Java 原文异常 ——
@@ -2661,7 +2618,9 @@ class Api private constructor(private val base: String, private val token: Strin
                 ApiErrorKind.PARSE,
             )
         } catch (e: IOException) {
-            throw UserFacingException("网络异常，请稍后重试", ApiErrorKind.NETWORK)
+            // ⚠️ v0.242.0（去 Tailscale）：网络异常 → 中文提示收进 NetworkHints.kt 单点定义，
+            // 文案不再绑定「Tailscale 没连上」这类旧部署专属措辞（方案见 docs/29）。
+            throw UserFacingException(hintForNetworkFailure(e), ApiErrorKind.NETWORK)
         }
     }
 
@@ -2709,7 +2668,7 @@ class Api private constructor(private val base: String, private val token: Strin
                 ApiErrorKind.PARSE,
             )
         } catch (e: IOException) {
-            throw UserFacingException("网络异常，请稍后重试", ApiErrorKind.NETWORK)
+            throw UserFacingException(hintForNetworkFailure(e), ApiErrorKind.NETWORK)
         }
     }
 

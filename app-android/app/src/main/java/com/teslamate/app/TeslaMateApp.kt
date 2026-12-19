@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * 自定义 Application：集中初始化 Coil 的 ImageLoader。
  *
  * 关键点：Coil 默认会用自己的网络栈加载图片，但我们的服务器端是 Bearer Token 鉴权
- * （Tailscale 隧道 + 静态图端点都在 auth() 里要求 token）。
+ * （静态图端点等 /api/v1 接口都在 auth() 里要求 token）。
  * 通过共用 OkHttp 客户端 + Token 拦截器，所有 Coil 图片请求自动带 Authorization 头。
  *
  * Token 不持久化在拦截器里（应用启动时 DataStore 还没准备好），

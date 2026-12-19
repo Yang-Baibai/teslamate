@@ -10,6 +10,203 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-19（v0.244.0 · **开发分支未发版**：阶段⑦-A 低风险体验补齐——位置卡外跳导航/复制坐标/复制地点 ＋ 车控常用动作置顶排序 ＋ 软件更新待装提示打磨；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改主仓库 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`。
+> 线上仍是 App **186 / 0.178.0**、服务端按上一段记录为 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：6 条（#226 / #153 / #27 / #26 / #25 / #24）状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **位置卡外跳导航 / 复制坐标 / 复制地点（阶段⑦-A）**：
+   - 新增 `app-android/app/src/main/java/com/teslamate/app/ui/LocationActions.kt`：坐标选择（优先服务端 `map_lat/map_lng` GCJ-02，缺省回退 `lat/lng` WGS-84）、`formatCoordinatePair`（`Locale.US` 6 位小数）、`coordinateTextToCopy`、`placeTextToCopy`、`amapNavigationUri`、`geoNavigationUri`、`locationReadingLine`、`launchCarNavigation`、`copyLocationText`；
+   - 高德 URI 按高德开放平台 Android 路径规划 URI 文档：`amapuri://route/plan/?sourceApplication=TeslaMate&dlat=...&dlon=...&dname=...&dev=0|1&t=0`（省略起点 ⇒ 自动当前位置；`dev=0` 给 GCJ-02、`dev=1` 给 WGS-84）；先显式包名 `com.autonavi.minimap` 唤起高德，失败再回退系统地图 `geo:lat,lng?q=lat,lng`；两者都起不来提示「没有可用的地图应用」＋「重试」；
+   - `ui/StatusScreen.kt` 位置卡：新增读数时刻行「位置来自服务端读数 · <相对时间>」（时间取服务端 `updated_at`，即最新一条定位 `lp.date`；为空时只写「位置来自服务端读数」），并新增 44dp 高胶囊按钮「导航到车」「复制坐标」「复制地点」（无坐标不显示前两者、无地点名不显示复制地点）；
+   - 复制成功/失败反馈走全局 Snackbar（成功 Short；失败 Indefinite ＋「重试」；`StatusScreen` 新增可选 `snackbarHostState`，未传时退回卡片内联提示；`ui/AppRoot.kt` 传入全局宿主）；
+   - `app-android/app/src/main/AndroidManifest.xml` `<queries>` 增加高德包名与 `amapuri` / `androidamap` / `geo` VIEW intent（Android 11+ 包可见性）。
+2. **车控常用动作置顶 / 排序（阶段⑦-A）**：
+   - 新增 `ui/PinnedCommands.kt` 纯逻辑：`isPinnable`（排除 `risk == "high"` 与 `door_lock` / `door_unlock`）、`sanitizePinnedActions`、`pinnedCommandsInOrder`、`togglePinnedAction`、`movePinnedAction`、`editorCommandOrder`；
+   - `ui/VehicleControlCard.kt`：「常用」区（长按任一可置顶动作切换置顶，Snackbar 提示「已置顶「…」」/「已取消置顶「…」」；空态「长按动作可置顶到这里」）＋「编辑」弹窗（开关勾选、上下箭头调序、可滚动）；已置顶动作从其余分区移除避免重复；高危区与锁车主块固定不可置顶；确认逻辑、风险分级、参数校验完全沿用服务端下发的 `VehicleCommand`；
+   - `ui/Widgets.kt` `pressable` 增加可选 `onLongClick`（`combinedClickable`；未传时保持原 `clickable`）；
+   - `SettingsStore.kt`：按车隔离的本地偏好 `pinnedCommands`（新 DataStore 键 `pinned_commands`，JSON：车 id → 动作 id 数组）与 `savePinnedCommands(carId, actions)`（同一 transaction 内只读写该键，不覆盖服务器/令牌/电价等其它设置）；未知/已下线动作 id 读取时自动丢弃；
+   - `ui/ControlScreen.kt` 接线：传入 `pinnedActions` 与 `onPinnedActionsChange`。
+3. **软件更新待装提示打磨（阶段⑦-A）**：
+   - 新增 `ui/UpdatePendingCopy.kt`：`updatePendingHeadline`（仅 `update_pending=true` 且待装版本非空才返回「软件更新 X 待安装」，否则整条不显示）与 `updatePendingNote`（有当前版本且与待装不同时第一行「当前 X，待安装 Y。」，第二行「安装需在车机屏幕或 Tesla App 里安排；本 App 暂不能触发。」；逐行受 `NOTE_LINE_LIMIT` 约束）；
+   - `ui/StatusScreen.kt` 改为 `TextWithNote`（ⓘ 收起态只露标题；不声称能远程安排安装，真正的安装安排留待 ⑦-B 核对官方 `schedule_software_update` 参数）。
+4. **JVM 单测新增 3 个文件 21 条**：`LocationActionsTest.kt`（8 条）、`PinnedCommandsTest.kt`（8 条）、`UpdatePendingCopyTest.kt`（5 条），覆盖坐标优先级/回退/格式、高德与 geo URI、置顶清洗/切换/移动/排序、按车偏好、更新提示显示条件与行宽。
+5. **文档同步**：`docs/30-TeslaApp对标与迭代清单.md` §3.1 四行标「本轮（v0.244.0 分支）已完成」、§5 阶段⑦-A 更新交付状态；本段。
+
+### 二、为什么
+
+- **在⑥外部资源未到位时先推进不阻塞的低风险项**：docs/30 §5 已明确 ⑦-A 不依赖新 Tesla 参数语义、纯客户端即可落地；IPv6/R1 仍需车主路由器/DuckDNS/证书等外部条件。
+- **位置卡原来只有静态图**：找车/上车要手动切地图 App 并输入坐标；外跳导航把「去车上」缩成一次点击，同时把定位时间摊在卡面（过期与否看时间，不假装实时）。
+- **车控 21 个动作平铺分组**：高频动作每次都要找；本地置顶只改展示顺序，安全底线（高危区固定、锁车主块固定、确认与风险分级只在服务端）完全不动。
+- **待装提示原来只有一句「有 X 待安装」**：容易误以为 App 能操作；改为标题＋可折叠说明，明确安装需在车机或 Tesla App 安排。
+- **坐标系不能猜**：服务端 `map_lat/map_lng` 为国内 GCJ-02/国外原值，`lat/lng` 为 WGS-84；高德 URI 的 `dev=0/1` 语义按官方文档，不在客户端自行换算。
+
+### 三、影响
+
+- **线上**：零改动；未提交 master、未推送远端、未重建线上容器、未改主仓库 `.env`；App 线上仍 186 / 0.178.0。
+- **客户端（分支上）**：位置卡新增三按钮与读数时刻行；`StatusScreen` 新增可选 `snackbarHostState` 参数；车控新增「常用」区与「编辑」弹窗；设置新增本地键 `pinned_commands`（无迁移，旧设置不受影响）；更新提示改由 `updatePendingHeadline` / `updatePendingNote` 渲染。
+- **服务端**：零 Go / SQL 改动，无新接口、无新字段、无新判定。
+
+### 四、验证（实测 / 未做）
+
+- ✅ **反馈分诊**：6 条全部 `done`，无待评估项。
+- ✅ **客户端 JVM 单测**：`bash scripts/unit-tests.sh` 通过（`BUILD SUCCESSFUL`；全量 61 个测试类 427 条，0 失败；新增 3 类 21 条：8 + 8 + 5）。
+- ✅ **客户端闸门**：`bash scripts/client-gates.sh` **60 过 / 0 败**（临时复制主仓库 `.env` 进 worktree 跑真实版本对齐：App 186 / 0.178.0 与通告一致；测后已删除、未提交）。
+- ✅ **服务端闸门**：`bash scripts/server-gates.sh` **10 过 / 0 败**（含 CHANGELOG 版本段顺序、`.env` 格式；Go 为容器内 gofmt/go build/vet）。
+- ✅ **Hermes 链路闸门**：`bash scripts/hermes-gates.sh` **30 过 / 0 败**。
+- ⚠️ **冒烟**：`bash scripts/smoke.sh` 为 **59 过 / 2 败** —— 失败两条为 `APK 无签名未被拒（HTTP 200）` 与 `APK 过期签名未被拒（HTTP 200）`：这两条是 v0.243.0 分支在 `scripts/smoke.sh` 新增的 `/apk/` 签名断言，而线上容器按本轮约束**未重建**（仍跑旧代码）⇒ 仍返回 200，属预期差异；合入发布重建 api 后须复跑冒烟至全绿。
+- ⚠️ **未做**：模拟器（1440×3200@600）版面复核未跑；高德/系统地图真机外跳未实测（URI 构造有单测，Intent 解析与真实包名需真机确认）；⑦-B 的软件更新安排安装、⑦-C 的桌面小组件/双地址回退/交互式地图不在本轮范围。
+## 2026-12-18（v0.243.0 · **开发分支未发版**：零成本 IPv6 直连落地——`/apk/` 短时效签名 ＋ DuckDNS/lego/Caddy/防火墙运维脚本 ＋ docs/29 实装重写；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`、未动路由器/防火墙/计划任务。
+> 线上仍是 App **186 / 0.178.0**、服务端 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：在**主仓库目录**跑 `scripts/feedback-triage.sh` 成功：6 条（#226 / #153 / #27 / #26 / #25 / #24）
+> 状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **`/apk/` 短时效签名保护（服务端，v0.243.0 新代码）**：
+   - 新增 `api/apk_signed.go`：HMAC-SHA256 签名（`path + "\n" + exp`）；`signAppApkURL` 对路径以 `/apk/` 开头的相对或绝对地址追加 `exp`（+15 分钟）与 `sig`（其它地址原样返回）；
+   - `apkDownloadHandler`：仅 `GET`/`HEAD`（其它 405 ＋ `Allow`）；只允许单段非隐藏文件名（目录/`..`/多段 404）；无签名密钥 ⇒ **503**（fail closed）；签名缺失/错误/过期/参数非数字/跨路径复用 ⇒ **403**；成功设 `Content-Type: application/vnd.android.package-archive`、`Cache-Control: no-store` 后 `http.ServeFile`；
+   - `api/handlers.go`：`handleAppLatest` 的 `apk_url` 经 `signAppApkURL` 下发；`api/main.go`：`/apk/` 路由由 `http.FileServer` 换成签名下载处理器；
+   - 密钥：优先 `APK_SIGN_SECRET`，未配置时回退 `API_TOKEN`（`compose.yaml` 透传可选 `APK_SIGN_SECRET`）；
+   - 新增 `api/apk_signed_test.go`（有效 GET/HEAD、缺签名/错签名/过期/篡改 exp/跨路径/非数字 exp、405、目录/隐藏/`..` 404、文件不存在 404、无密钥 503、`APK_SIGN_SECRET` 优先、`signAppApkURL` 三种地址、`handleAppLatest` 真下带签名 URL、旧绝对地址兼容）；`api/apk_url_test.go` 适配签名断言；
+   - `scripts/smoke.sh` 第 9 项：先从 `/api/v1/app/latest` 取 `apk_url` 再验 Content-Type，并新增「无签名裸链 → 403」「篡改 `exp=1` 过期签名 → 403」两条断言。
+2. **IPv6 直连运维脚本（PowerShell，零成本路线）**：
+   - `scripts/ipv6-lib.ps1`：读 env 文件；全局 IPv6 判定（排除 link-local/site-local/multicast/loopback/ULA）；`Select-StableGlobalIPv6` 过滤 `AddressState != Preferred`、`PrefixOrigin=WellKnown`、`SuffixOrigin=Random` 临时隐私地址并按 `PreferredLifetime` 选最长；日志脱敏 `Protect-SecretText`；
+   - `scripts/update-ddns.ps1`：读 `.env.ipv6` 的 `DUCKDNS_DOMAIN`/`DUCKDNS_TOKEN`，只传 `ipv6=`（不传 `ip=`）更新 DuckDNS AAAA；地址未变跳过（`-Force` 强制）；要求返回 `OK`；失败信息抹掉 token；`-ResolveOnly` 只打印选中的稳定 IPv6；
+   - `scripts/renew-ipv6-cert.ps1`：lego ＋ DuckDNS DNS-01（`--dns duckdns`，token 走进程环境变量 `DUCKDNS_TOKEN`）；剩余 ≤30 天才续期（`-Force`/`-CheckOnly`）；证书写入 `CERTS_DIR\server.crt|key`（443 Caddy 与 8443 fleet-telemetry 共用）；续期后重启 `teslamate-fleet-telemetry`、强制重下发遥测配置、`caddy reload`（失败回退重启 `TeslaMate-Caddy` 任务）；
+   - `scripts/setup-ipv6-stack.ps1`（需管理员）：校验 `.env.ipv6`/证书/公钥/`caddy.exe`/`lego.exe` → 生成 `C:\ProgramData\TeslaMate-IPv6\Caddyfile`（`<IPV6_HOST>:443`、HSTS、托管 `/.well-known/appspecific/com.tesla.3p.public-key.pem`、`/api/*` `/apk/*` `/healthz` 反代 `127.0.0.1:8090`、其余 404）并 `caddy validate`（失败不改系统）→ 防火墙规则 443/8443 → `netsh interface portproxy` `[::]:8443 → 127.0.0.1:4443`（raw TCP 透传 mTLS，保留 `iphlpsvc`）→ 注册三条隐藏窗口任务 `TeslaMate-IPv6-DDNS`（5 分钟）/`TeslaMate-IPv6-CertRenew`（每日 03:30）/`TeslaMate-Caddy`（登录启动）→ 启动 Caddy 并检查 443 监听；支持 `-SkipFirewall`/`-SkipPortProxy`/`-SkipTasks`/`-SkipStart`；
+   - 新增 `scripts/ipv6.env.example`：`IPV6_HOST`/`DUCKDNS_DOMAIN`/`DUCKDNS_TOKEN`/`ACME_EMAIL` 与可选 `DDNS_INTERFACE`/`PUBLIC_KEY_DIR`（运行时配置放仓库根 `.env.ipv6`，已被 `.gitignore` 忽略）。
+3. **文档：`docs/29-独立远程访问方案.md` 重写为 IPv6 直连实装文档**：
+   - 结论与边界（仅 IPv6 网络可达；Tesla 纯 IPv6 遥测**未核实**）；实测现状（两级路由、稳定/临时 IPv6、前缀寿命、UPnP 无 `WANIPv6FirewallControl`、外部探针不可靠）；目标架构；
+   - 两级路由器（小米 BE3600 Pro → 电信网关）放行 TCP 443/8443 的逐步指引与车主操作总表；Windows 防火墙/portproxy 由管理员脚本自动配置；
+   - DDNS＋证书对比（采用 DuckDNS ＋ lego DNS-01；dynv6 备选但 lego 无 provider；Cloudflare 需付费域名；HTTP-01/TLS-ALPN-01 不采用）与自动续期链路；
+   - Tesla Fleet Telemetry IPv6 可达性「已核实/未核实」、必须车主在 Tesla 侧做的操作、若不支持纯 IPv6 的降级（遥测单独留在现有 Tailscale Funnel，手机端仍不用 Tailscale；或退回轮询并失去故障码）；
+   - 安全与暴露面（公网只开 443/8443）、完整文件与 `.env` 改法、R1/R2/R3 迁移/验收/回滚、排障、风险；VPS＋frp 旧方案保留为 §11 对照（不采用）。
+   - 同步文档：`README.md`、`api/README.md`、`docs/27-FleetTelemetry接入.md`、`docs/30-TeslaApp对标与迭代清单.md`、`docs/INDEX.md`、`docs/ROADMAP.md`、`docs/api-spec.md`、`docs/architecture.md`、`docs/operations.md`（§3.5 第 6 步验证改为签名 URL＋裸链 403、§3.6 补 `APK_SIGN_SECRET`）、`docs/手机客户端使用说明.md`、`docs/adr.md`（#9 注记 ＋ 新增 **ADR #156**）；`compose.yaml` 注释同步 IPv6 直连。
+
+### 二、为什么
+
+- **车主已拍板零成本 IPv6 直连**（不买 VPS、不买域名）：docs/29 初稿推荐的 VPS＋frp 路线只有对照价值，本轮把能自动落地的部分全部落到代码/脚本/文档。
+- **公网 443 一开，`/apk/` 不能再免鉴权**：以前靠 Tailscale 隧道隔离，直连后任何人可下载 APK；改为 15 分钟 HMAC 签名 URL，旧版 App 直接使用 latest 返回的 `apk_url` ⇒ 保持兼容。
+- **稳定 IPv6 不能随便取**：本机同时存在 `SuffixOrigin=Random` 临时隐私地址（1–2 小时轮换）与 RA 稳定地址（前缀寿命约 2 天）⇒ 必须只把稳定地址写进 DuckDNS，否则 AAAA 频繁漂移。
+- **证书续期要同时覆盖两个入口**：443（Caddy）与 8443（fleet-telemetry）共用 `CERTS_DIR` 证书；续期后不重启 fleet-telemetry ＋ 不重下发遥测配置则车端仍用旧证书链 ⇒ 脚本把这三步串起来。
+- **Tesla 遥测是未核实假设**：Tesla 官方中英文 Fleet Telemetry 文档只说明服务器须公开互联网运行与公钥 `.well-known` 需支持 `Range: bytes=0-200`，未声明是否接受纯 IPv6 主机 ⇒ 不承诺，先保留现有 Tailscale Funnel 作回滚/降级。
+- **两级路由器/管理员/DuckDNS 凭据无法自动化也不该猜**：小米 UPnP IGD 无 `WANIPv6FirewallControl:1`、上游无 SSDP；管理员防火墙/portproxy/任务需提权；账号/token/邮箱属车主 ⇒ 只给脚本与逐步指引。
+
+### 三、影响
+
+- **线上**：零改动；未提交、未推送、未合并；App 线上仍 **186 / 0.178.0**。
+- **服务端行为（分支上）**：`/api/v1/app/latest` 对路径以 `/apk/` 开头的 `apk_url`（含旧绝对 ts.net 地址）追加 `exp`+`sig`；`/apk/...` 无有效签名一律 403、无可用密钥 503；配置 `APP_APK_URL=/apk/teslamate-app.apk` 并 `docker compose build api` ＋ `docker compose up -d --force-recreate api` 后生效。
+- **脚本未在真实环境执行**：未安装 caddy/lego、未写 `C:\ProgramData\TeslaMate-IPv6`、未改防火墙/portproxy/计划任务、未创建 `.env.ipv6`；均待车主凭据/管理员执行。
+- **待车主本人事项**：两级路由器 IPv6 入站放行 443/8443；准备 DuckDNS 子域名与 token、ACME 邮箱写入 `.env.ipv6`；下载 caddy.exe/lego.exe 到 `C:\ProgramData\TeslaMate-IPv6\bin\`；先跑 `renew-ipv6-cert.ps1` 取证书，再管理员跑 `setup-ipv6-stack.ps1`；按 docs/29 §7.2 改 `.env` 并重建 api；R2 阶段改 Tesla 后台/partner 域名并重下发遥测（详见 docs/29 §3.5 总表）。
+
+### 四、验证（实测 / 未做）
+
+- ✅ **反馈分诊**：主仓库跑 `scripts/feedback-triage.sh` —— 6 条全部 `done`，无待评估项。
+- ✅ **Go**（`golang:1.23-alpine` 容器）：`gofmt -l .` 无输出；`go vet ./...` 与 `go test ./...` 通过（含新增 `apk_signed_test.go` 全部用例）。
+- ✅ **PowerShell 脚本语法**：`ipv6-lib.ps1` / `update-ddns.ps1` / `renew-ipv6-cert.ps1` / `setup-ipv6-stack.ps1` 经 `Parser::ParseFile` 解析 0 错误。
+- ✅ **稳定 IPv6 选择**：本机 `update-ddns.ps1 -ResolveOnly` 返回 RA 稳定地址（非 Random 临时地址）；合成地址验证排除 link-local/ULA/Random、token 日志脱敏。
+- ✅ **端口绑定可行性探针**：Go 1.23 Windows 实测「先绑具体地址 `127.0.0.1` 再绑通配 `0.0.0.0` 同端口」两绑定并存成功（仅说明默认行为，不等同 Caddy 与 Tailscale 在 443 上已验证共存）。
+- ✅ **闸门**：服务端 10 过 / 0 败、客户端 60 过 / 0 败、Hermes 30 过 / 0 败（临时复制主仓库 `.env` 进 worktree 供真实检查，测后删除、未提交）。
+- ⚠️ **未做（需要车主凭据/资源/授权，非代码正确性问题）**：两级路由器放行与外部可达性实测（当前 443/22 从外部超时、免费 IPv6 探针不可靠）；DuckDNS 真实更新、lego 签发/续期、Caddy validate/运行、防火墙/portproxy/计划任务安装（caddy 下载超时、lego 未下载，脚本未实跑）；Tesla 遥测纯 IPv6 支持未核实；App 经 https 公网访问未实测。
+## 2026-12-18（v0.242.0 · **开发分支未发版**：去 Tailscale 独立远程访问方案 docs/29 ＋ Tesla App 对标清单 docs/30 ＋ 本轮可落地代码/文案准备；分支 `feat/auto-20261218-72e93b92`）
+
+> ⚠️ **本轮不改线上**：未改 `.env`、未重建线上容器、未合并 master、未推送远端、未跑 `release.sh`。
+> 线上仍是 App **186 / 0.178.0**、服务端 **v0.241.0**；本段为开发分支候选记录，分支轮**不改 gradle 版本号**
+> （App 下一个发版边界仍为 **187 / 0.179.0**，未占用）。
+> ⚠️ 反馈分诊（第一件事）：worktree 内没有 `.env`，在**主仓库目录**跑 `scripts/feedback-triage.sh` 成功：
+> 6 条（#226 / #153 / #27 / #26 / #25 / #24）状态全部为 `done`，无 `new` / `doing` 需评估，本轮无需写结论。
+
+### 一、做了什么
+
+1. **方案文档：`docs/29-独立远程访问方案.md`**（新方向核心交付）：
+   - 梳理 App→API / 静态图 / 更新包 / Fleet Telemetry 入站 / 证书续期 / Tesla 域名登记 / 车控 / 推送的现状链路与全部 Tailscale 依赖点；
+   - 对比 6 个候选方案（VPS+frp、家庭 IPv6+DDNS、Cloudflare Tunnel、国内穿透 SaaS、自建 VPN、整体上云），
+     **推荐「自有域名 ＋ VPS 只跑 frps ＋ 家侧 frpc 出站 ＋ 家侧 Caddy 终结 HTTPS ＋ ACME DNS-01 证书」**：
+     公网只开 443（HTTPS）与 8443（遥测 raw TCP **端到端 mTLS**，中间不剥客户端证书），
+     家用网络零入站映射，证书私钥只在家侧；附占位符示例配置、安全审查（`/apk/` 免鉴权改造推荐短时效签名 URL、
+     API_TOKEN 复核/轮换、只开 443/8443、SSH/frp 控制口）、R0→R1→R2→R3 分阶段迁移、验收与回滚、资源清单。
+   - 涉及 VPS/域名/DNS API 令牌、Tesla 开发者后台/partner account 域名迁移等**需车主资源或认证授权**的事项
+     一律只写方案与推荐，**未实施**。
+2. **对标文档：`docs/30-TeslaApp对标与迭代清单.md`**（新交付）：
+   - 我方现状基线（21 个车控动作、4 个底栏 Tab、数据洞察/飞书推送/反馈闭环/MCP）；
+   - 与 Tesla 官方 App 的能力域差距表与逐项处置（官方功能随地区/车型/固件变化，未核实处标「待核对」）；
+   - 分级迭代计划：**阶段⑥** 独立远程访问（先决）→ **⑦-A** 低风险体验项（外跳高德导航到车/复制坐标、
+     车控常用排序、更新提示打磨）→ **⑦-B** 需先核对官方 proxy 参数语义再接入（充电口盖、定时充电/预约出发、
+     Keep/Pet/Camp、除霜、座椅通风、过热保护、软件更新安排、发送目的地）→ **⑦-C** 待车主拍板
+     （桌面小组件、双地址回退、交互式地图、本地通知是否突破 ADR #20、安全类控制）；明确不做项也逐条写清。
+3. **服务端：`APP_APK_URL` 支持站内相对路径**（`api/handlers.go`）：
+   - 新增纯函数 `resolveAppApkURL` + `firstForwardedValue`：仅当配置以单个 `/` 开头时，
+     用 `X-Forwarded-Proto` / `X-Forwarded-Host`（逗号分隔取第一个；协议只认 http/https，防注入）否则 `r.TLS`/`r.Host`
+     拼成绝对地址；绝对 http(s) 地址与其余形态**原样返回**（线上旧配置行为不变）。
+   - 新增 `api/apk_url_test.go`：表驱动覆盖相对路径+反代头/多值头/非法协议头/TLS/直连/绝对地址/协议相对/
+     无前导斜杠/空串/无 Host，另加一条 handler 接线测试断言响应体 `apk_url` 真的被解析。
+4. **App：网络错误提示去 Tailscale 化 + 设置页文案**（`NetworkHints.kt` 新文件、`Api.kt`、`ui/SettingsScreen.kt`）：
+   - `hintForNetworkFailure(e: IOException)` 纯函数按异常类型给中性中文提示（域名解析失败/连不上/读超时区分/
+     连接超时/HTTPS 证书/其它）；`Api.kt` 的 `getRaw` 与 `executeJson` 统一走它，删除三个旧 `catch` 分支与 Tailscale 文案；
+   - 设置页：「局域网 IP · Tailscale」→「局域网 IP · 外网地址」；帮助 ⓘ 改为「外出填配置好的外网 https:// 地址」；
+     服务器状态错误句改短（<44 视觉宽度）；地址输入为 `http://` 时显示「公网访问请用 https:// 地址」；
+   - 同步删除 `scripts/verbose-baseline.txt` 中旧的 Tailscale 长句条目（已不再需要常驻）。
+   - 新增 JVM 单测 `NetworkHintsTest.kt`（7 条：分类分支 + 全量不含 Tailscale）。
+5. **残留注释/脚本中性化**：
+   - `TrackMap.kt`、`TeslaMateApp.kt`、`api/fleet_telemetry.go`（默认占位符改 `telemetry.<example.com>`）、
+     `api/main.go`（`/apk/` 公网化前置说明）、`api/handlers.go` 注释、`scripts/watch-car.ps1` 失败告警与注释、
+     `scripts/renew-telemetry-cert.ps1`（头部标「旧 Tailscale 专用，迁移见 docs/29」）、
+     `scripts/tesla-partner.ps1` 注释、`compose.yaml` 注释（**就地订正**旧「没有 tls 段」说法：
+     实际 `fleet-telemetry/config.json` 已有 `tls` 段、mTLS 在容器内终止，Funnel/VPS frp 只是 raw TCP 透传）。
+6. **工具链修复：`scripts/sync-app-build-dir.sh`**：默认源目录改为**当前脚本所在仓库**的 `app-android`
+   （可用 `REPO_APP` 覆盖），robocopy 源目录改用其 Windows 路径（不再硬编码 `C:\tm-ws\app-android`）⇒
+   在 worktree 里跑 `unit-tests.sh` / `smoke.sh` 实测的是**当前分支源码**而非主仓库（避免假绿）；本机实测含中文路径可用。
+7. **仓库文档同步**：`docs/INDEX.md`、`docs/ROADMAP.md`（顶部新增阶段⑥/⑦与新方向声明；文末「按需维护」旧声明**就地订正并保留原文**）、
+   `docs/adr.md`（#9 行加迁移注记，**不新增 ADR**，待车主拍板后补）、`docs/architecture.md`（拓扑图注记/安全模型/旧 Tailscale 实测标注）、
+   `docs/operations.md`（§1.2/§4/§5/§8.5 注记/§10 文案）、`docs/27-FleetTelemetry接入.md`、
+   `docs/Tesla车控接入路径.md`、`docs/手机客户端使用说明.md`、`docs/28-真机复核清单.md`、
+   `docs/api-spec.md`、`README.md`、`api/README.md`。所有真实主机名/域名/密钥仍用占位符。
+
+### 二、为什么
+
+- **去 Tailscale 不是「换个工具」而是解决根因**：App 单一地址依赖隧道，手机网络切换后 Tailscale 卡死、
+  系统省电冻结 VPN 都是既有痛点（operations §8.5）；方案把「任意网络独立可用」变成默认能力，且手机不用装 VPN。
+- **公网化不能顺手把内网端口全推出去**：Grafana 匿名 Admin、API 明文 8090、`/apk/` 免鉴权都是当前靠隧道兜底的边界；
+  方案先写清暴露面与改造项（`/apk/` 签名 URL、令牌复核、只开 443/8443），等车主拍板再实施。
+- **相对 `APP_APK_URL` 是公网化的必要拼图**：容器里的 API 只看到明文 HTTP + 回环地址，不可能自己知道公网域名；
+  让配置写相对路径、由反代转发头拼地址，切换域名时不用再手改绝对地址（且旧绝对地址保持兼容）。
+- **错误文案是用户唯一能读到的诊断**：旧文案把所有连不上都归因「Tailscale 没连上」，去 Tailscale 后既错误又误导；
+  按异常类型中性化并把超时区分保留，同时不丢失原有诊断价值。
+- **对标清单先分清「能做的」和「要先查官方参数的」**：车控白名单端点存在 ≠ 参数语义已知，未核对就接等于猜；
+  文档把低风险体验项、待核对项与明确不做项分开，避免下一轮凭想象开工。
+- **worktree 单测假绿是流程级坑**：同步脚本硬编码主仓库路径会让分支单测永远测到旧代码，必须先修工具。
+
+### 三、影响
+
+- **线上**：零改动（`.env`、容器、APP_VERSION_*、数据库、定时任务、Hermes 网关均未动）；App 线上仍 186 / 0.178.0。
+- **分支行为**：
+  - `/api/v1/app/latest` 仅在 `APP_APK_URL` 以单个 `/` 开头时走新的转发头解析；绝对地址/空/其它形态结果不变。
+  - App 下一个版本（187 / 0.179.0）起：网络错误文案改为中性短句；设置页帮助/状态/副标题不再提 Tailscale；
+    地址为 http 时多一行 https 提示。旧版 App 无影响。
+- **文档**：ADR/ROADMAP 等旧 Tailscale 描述均保留原文并标注新方向或就地订正，未删除历史痕迹。
+- **待车主资源/认证决策**（不阻塞本轮）：详见 docs/29 §6 —— ①是否采用推荐方案及 VPS/域名/DNS API/备案资源；
+  ②只开 443/8443 的暴露面确认；③`/apk/` 签名 URL 改造批准；④API_TOKEN 强度复核与是否暴露前轮换；
+  ⑤Tesla 开发者后台「允许的源」与 partner account 域名迁移授权（需车主本人操作/配合）；⑥证书自动化与 Tailscale 下线时机。
+
+### 四、验证（实测）
+
+- ✅ **反馈分诊**：主仓库目录跑 `scripts/feedback-triage.sh` —— 6 条反馈全部 `done`，无待评估项。
+- ✅ **Go `gofmt -l .` 零输出；`go test ./...` 通过**（`golang:1.23-alpine` 容器，含新增 `apk_url_test.go`）。
+- ✅ **服务端闸门 10 过 / 0 败**（临时复制主仓库 `.env` 进 worktree 使密钥扫描／`.env` 格式／版本对齐真实执行；测后删除该副本、未提交）。
+- ✅ **客户端闸门 60 过 / 0 败**（含版本对齐；首次红过一次「啰嗦棘轮」：新状态句视觉宽度 = 44 触发阈值，已缩成 19 字／38 宽后通过）。
+- ✅ **Hermes 闸门 30 过 / 0 败**；`watch-car-selftest.ps1` **133 过 / 0 败**。
+- ✅ **JVM 单测**（同步脚本默认指向当前 worktree → `testDebugUnitTest --offline`）：BUILD SUCCESSFUL；含新增 `NetworkHintsTest`。
+- ✅ **冒烟 59 过 / 0 败**（首跑因构建目录残留 worktree 新文件触发同步防呆报 58/1，修好同步脚本默认源后复跑全绿；线上服务未改动）。
+- ✅ **模拟器版面复核**（1440×3200@600，分支 debug APK）：设置根页副标题显示「局域网 IP · 外网地址」；帮助 ⓘ 展开显示「外出使用：地址填服务器配置好的外网 https:// 地址（需先配置外网入口）」且完整不截断；服务器页在 `http://` 地址下方显示「公网访问请用 https:// 地址」；界面无 Tailscale 字样。
+- ⚠️ **未做（需资源／授权，非代码正确性问题）**：公网 HTTPS/VPS/遥测域名迁移实测、真机复核（可选，非发版前置）。
 ## 2026-12-14（v0.241.0 · 「可配置的告警阈值」收尾发版：两个提醒时长进可配置表 ＋ 批量写入（一次判定、一次落库）＋ 拒收文案说中文名 ＋ 冒烟补 `/charge_cost` 与 `/api/v1/thresholds` ＋ 修「空窗口简报」假红；App **186 / 0.178.0**）
 
 > 本轮是**阶段④的收口轮**，也是本项目转为「按需维护」前的最后一版：把 v0.239.0 段列的四条欠账做掉三条

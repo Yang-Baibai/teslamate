@@ -172,6 +172,11 @@ data class AppSettings(
      * 没有迁移需求（电价是新功能，没有旧字段）。
      */
     val ratePerCar: Map<Int, ChargeRates> = emptyMap(),
+    /**
+     * 阶段⑦-A：按车隔离的**常用动作**（动作 id，按用户置顶顺序）。
+     * 纯本地偏好 —— 不改变服务端下发的动作清单、风险分级与确认规则。
+     */
+    val pinnedCommands: Map<Int, List<String>> = emptyMap(),
 ) {
     val configured: Boolean get() = serverUrl.isNotBlank() && token.isNotBlank()
     fun api(): Api? = Api.create(serverUrl, token)
@@ -229,6 +234,9 @@ data class AppSettings(
 
     /** 当前车的电价 */
     val currentRates: ChargeRates get() = ratesFor(carId)
+
+    /** 某台车的置顶动作 id（按顺序）；没配过就是空。 */
+    fun pinnedCommandsFor(id: Int): List<String> = pinnedCommands[id].orEmpty()
 }
 
 private object Keys {
@@ -243,11 +251,17 @@ private object Keys {
     val PER_CAR = stringPreferencesKey("per_car_baselines")
     /** ⚠️ v0.25.0：按车隔离的电价表（JSON 字符串）。 */
     val RATE_PER_CAR = stringPreferencesKey("rate_per_car")
+    /** 阶段⑦-A：按车隔离的常用动作（JSON 字符串）。 */
+    val PINNED_COMMANDS = stringPreferencesKey("pinned_commands")
 }
 
 /** 按车 id 存的电价表。 */
 @Serializable
 private data class PerCarRates(val cars: Map<Int, ChargeRates> = emptyMap())
+
+/** 按车 id 存的常用动作表。 */
+@Serializable
+private data class PerCarPinnedCommands(val cars: Map<Int, List<String>> = emptyMap())
 
 private val settingsJson = Json { ignoreUnknownKeys = true }
 
@@ -269,6 +283,14 @@ fun Context.settingsFlow(): Flow<AppSettings> =
             }
             ?.cars
             ?: emptyMap()
+        val pinnedCommands = p[Keys.PINNED_COMMANDS]
+            ?.let {
+                runCatching {
+                    settingsJson.decodeFromString(PerCarPinnedCommands.serializer(), it)
+                }.getOrNull()
+            }
+            ?.cars
+            ?: emptyMap()
         AppSettings(
             serverUrl = p[Keys.SERVER] ?: "",
             token = p[Keys.TOKEN] ?: "",
@@ -279,6 +301,7 @@ fun Context.settingsFlow(): Flow<AppSettings> =
             tireIntervalKm = p[Keys.TIRE_INTERVAL] ?: 40000,
             perCar = perCar,
             ratePerCar = ratePerCar,
+            pinnedCommands = pinnedCommands,
         )
     }
 
@@ -320,5 +343,33 @@ suspend fun Context.saveSettings(s: AppSettings) {
             PerCarRates.serializer(),
             PerCarRates(ratesNext),
         )
+    }
+}
+
+/**
+ * 只更新某台车的常用动作（不碰服务器/令牌/电价等其它键）。
+ * 读-改-写都在同一个 DataStore transaction 里 ⇒ 不会覆盖别台车的偏好。
+ */
+suspend fun Context.savePinnedCommands(carId: Int, actions: List<String>) {
+    val clean = actions.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    settingsStore.edit { p ->
+        val cur = p[Keys.PINNED_COMMANDS]
+            ?.let {
+                runCatching {
+                    settingsJson.decodeFromString(PerCarPinnedCommands.serializer(), it)
+                }.getOrNull()
+            }
+            ?.cars
+            ?: emptyMap()
+        val next = cur.toMutableMap()
+        if (clean.isEmpty()) next.remove(carId) else next[carId] = clean
+        if (next.isEmpty()) {
+            p.remove(Keys.PINNED_COMMANDS)
+        } else {
+            p[Keys.PINNED_COMMANDS] = settingsJson.encodeToString(
+                PerCarPinnedCommands.serializer(),
+                PerCarPinnedCommands(next),
+            )
+        }
     }
 }

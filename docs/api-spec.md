@@ -1,7 +1,7 @@
 # 手机 API 接口文档（api 服务 · 端口 8090）
 
 - Base URL：`http://<主机>:8090`
-- 鉴权：除 `/healthz` 外全部要求 `Authorization: Bearer <API_TOKEN>`（令牌在项目根 `.env` 的 `API_TOKEN=`）
+- 鉴权：除 `/healthz` 与带短时效签名的 `/apk/<文件>?exp=&sig=` 外全部要求 `Authorization: Bearer <API_TOKEN>`（令牌在项目根 `.env` 的 `API_TOKEN=`；/apk 签名密钥可用 `APK_SIGN_SECRET`，缺省回退 API_TOKEN）
 - 数据格式：JSON，UTF-8；**时间全部为 UTC（ISO-8601，Z 结尾），客户端自行转本地时区**
 - 源码：`api/main.go`（路由/鉴权）、`api/handlers.go`（处理器）、`api/queries.go`（全部 SQL）、`api/models.go`（数据模型）
 
@@ -34,7 +34,8 @@
 | GET | /api/v1/cars/{id}/vehicle_snapshot | teslamate 归一化后的车辆快照 |
 | POST | /api/v1/cars/{id}/commands/{action}?dry_run=1 | 只校验参数、不下发 |
 | POST | /api/v1/cars/{id}/commands/{action} | 下发一条车控命令（body: `{"params":{…}}`） |
-| GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明） |
+| GET | /api/v1/app/latest | App 自更新用的版本元数据（版本号 / APK 地址 / 更新说明）。`apk_url` 支持绝对地址，或 `APP_APK_URL` 配成站内相对路径（如 `/apk/teslamate-app.apk`）时由服务端按 `X-Forwarded-Proto`/`X-Forwarded-Host`（否则 `r.TLS`/`r.Host`）拼成绝对地址；⚠️ v0.243.0 起对 `/apk/` 地址自动追加短时效 `exp`+`sig`（15 分钟 HMAC-SHA256；旧版 App 直接使用仍兼容） |
+| GET | /apk/{filename}?exp=&sig= | **短时效签名**下载 APK（免 Bearer；DownloadManager 不能加 header）。签名由 `/api/v1/app/latest` 的 `apk_url` 给出；缺签名/错签名/过期 403，非 GET/HEAD 405，目录/隐藏文件 404，无密钥 503 |
 | GET | /api/v1/thresholds | **告警阈值**（生效值 ＋ 默认值 ＋ 逐项元信息：中文名 / 单位 / 允许范围 / 是否被覆盖）。⚠️ v0.234.0：阈值**可配置**，但**判定仍在服务端** |
 | PUT | /api/v1/thresholds/{key} | 写一个阈值（body: `{"value":2.8}`）⇒ 越界 / 非整数 / 组合不成立 **400**（带中文原因）；**立刻生效**（不用重启） |
 | PUT | /api/v1/thresholds | **一次写多项**（body: `{"values":{"tpms_min_bar":2.6,"tpms_max_bar":3.4}}`）⇒ **一次判定、一次落库**；任一项不合法 ⇒ **400 且一项都不写**（⚠️ v0.241.0 · ADR #155） |

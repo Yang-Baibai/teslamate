@@ -15,13 +15,19 @@
                         │   49个中文仪表盘           Bearer Token REST                     │
                         └──────────┬───────────────────┬──────────────────────────────────┘
                                    │                   │
-                          局域网浏览器 │                   │ HTTP(明文)
+                          局域网浏览器 │                   │ HTTPS（目标）／HTTP+Tunnel（现行）
                                    │        ┌──────────┴──────────┐
-                                   │        │ Tailscale WireGuard │ ← 手机在外时走这条加密隧道
+                                   │        │ 公网入口（见 docs/29）│ ← 现行：Tailscale；目标：IPv6 直连 → Caddy/portproxy
                                    │        └──────────┬──────────┘
                                    │                   │
                               家里 WiFi ◀──────────── Android App（爱车车况）
 ```
+
+> ⚠️ **2026-12-18 新方向（同日续轮订正）**：上图「公网入口」现行为 Tailscale；去 Tailscale 初稿曾设想
+> 「自有域名 ＋ VPS frp ＋ 家侧 Caddy/ACME」，**车主已否决（要求零成本）** ⇒ 现方案为**家庭 IPv6 直连**：
+> 免费 DuckDNS AAAA ＋ Let's Encrypt DNS-01（lego）＋ 家侧 Caddy 443 ＋ netsh portproxy 8443 → fleet-telemetry，
+> 公网仅 443/8443；App 仅支持 IPv6 的网络可达；Tesla 遥测纯 IPv6 支持未核实（降级见 docs/29 §5），见
+> [docs/29-独立远程访问方案.md](29-独立远程访问方案.md)。迁移完成前，手机链路以本节 ＋ operations §8.5 为准。
 
 ## 2. 设计决策与理由
 
@@ -79,7 +85,7 @@
 Grafana 用的 `ghcr.io/wjsall/teslamate-chinese-dashboards`，以及 postgres / mosquitto / teslamate
 三个核心镜像都拉不下来，等于**再也无法升级整套栈**。
 
-**但关 Clash 也解决不了 Tailscale 外出断连**——实测清空代理环境变量后
+**但关 Clash 也解决不了 Tailscale 外出断连**（旧 Tailscale 方案时期的实测，留作历史；新方向见 [docs/29](29-独立远程访问方案.md)）——实测清空代理环境变量后
 `tailscale netcheck` 的 DERP 结果一模一样（详见 operations.md §8.5）。
 Tailscale 的 DERP 探测走直连 UDP（Clash 未开 TUN 抓不到），高延迟是宽带到 DERP 的真实网络状况。
 
@@ -130,6 +136,6 @@ Tailscale 的 DERP 探测走直连 UDP（Clash 未开 TUN 抓不到），高延�
 ## 4. 安全模型与遗留风险
 - API：Bearer Token（constant-time 比对）、错误信息不带堆栈、数据库只读账号权限（复用 teslamate 账号，未来可收紧为只读角色）。
 - 高德 Key / API Token / 铭牌容量等敏感配置只在 `.env`，永不出服务端；已加 `.gitignore` + 提交前密钥扫描。
-- 明文 HTTP 的边界：局域网（家庭 WiFi，可接受）+ Tailscale 隧道（WireGuard 加密，可接受）。**不要**把 8090/3000/4000 端口直接映射到公网。
-- APK 下载端点 `/apk/` 免鉴权（DownloadManager 无法加 header），依赖 Tailscale 隧道隔离；若将来暴露公网需改为带签名 URL。
+- 明文 HTTP 的边界：局域网（家庭 WiFi，可接受）+ 现行 Tailscale 隧道（WireGuard 加密，可接受）。**不要**把 8090/3000/4000 端口直接映射到公网。去 Tailscale 后（docs/29 IPv6 直连）公网只开放 443（HTTPS）与 8443（遥测 raw TCP mTLS，portproxy 透传），其余端口仍只在局域网/回环；仅支持 IPv6 的网络可达。
+- APK 下载端点 `/apk/`：**v0.243.0 起已改为短时效签名 URL**（此前免鉴权靠 Tailscale 隧道隔离，已订正）——`/api/v1/app/latest` 下发 `exp`+`sig`（15 分钟 HMAC-SHA256，密钥 `APK_SIGN_SECRET` 或回退 `API_TOKEN`），无签名/过期 403；见 [docs/29 §6.2](29-独立远程访问方案.md)。
 - 遗留（见 operations.md §5）：`.env` 中 ChangeMe 弱密码×2、Grafana 匿名 Admin、`database/` 在 OneDrive 目录内、模拟器 headless 启动不稳。

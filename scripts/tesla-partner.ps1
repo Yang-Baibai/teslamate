@@ -13,7 +13,7 @@
     ⚠️ **本项目里为什么需要这个脚本**：
     v0.66.0 把车控整体下沉到本项目后，密钥卷 `teslamate_command_keys`、
     command-proxy sidecar、partner account 都归本项目管。
-    但**换域名**（比如 Tailscale 的机器名变了）或**轮换密钥**时，
+    但**换域名**（例如从旧 Tailscale 域名迁到自有域名，见 docs/29 §R2）或**轮换密钥**时，
     必须重新注册公钥 —— 没有这一步，sidecar 签出来的命令 Tesla 验不过。
 
     ⚠️ **partner account 是「原地更新」，不是「注册即锁死」**（2026-10-26 实测）：
