@@ -70,7 +70,13 @@ $query = 'domains=' + [uri]::EscapeDataString($domain) +
 $uri = 'https://www.duckdns.org/update?' + $query
 try {
     $resp = Invoke-WebRequest -Uri $uri -Method Get -TimeoutSec 25 -UseBasicParsing
-    $text = [string]$resp.Content
+    # PowerShell 7：响应缺少 Content-Type 时 Content 是 byte[]，直接 [string] 会得到
+    # "79 75 10 ..." 这样的字节数字串 ⇒ ^OK 判定失败（而 DuckDNS 其实已更新）⇒ 必须按 UTF-8 解码。
+    if ($resp.Content -is [byte[]]) {
+        $text = [System.Text.Encoding]::UTF8.GetString($resp.Content)
+    } else {
+        $text = [string]$resp.Content
+    }
 } catch {
     $msg = Protect-SecretText ([string]$_.Exception.Message) $token
     Write-Host "DuckDNS 请求失败：$msg"
