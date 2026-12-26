@@ -10,9 +10,51 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-27（v0.248.0 · **收口发版**：三条分支合入 master——遥测扩面 16 字段 + `tm_telemetry_series` 时序落盘 + `/telemetry_history` ／ App 弱网离线快照 P0 + 记录页并行去重 ／ Funnel 公网入口运维记录 · App **190 / 0.182.0**）
+
+> 本轮是**收口发版轮**：`feat/funnel-public-entry-20261226`、`feat/app-offline-snapshot-20261226`（工作树内未提交改动已先核对并提交为 `2b27c09`）、`feat/auto-20261227-098a469e` 三条分支合入 master，全量闸门/单测/构建通过后一次发版上线，并按 `docs/34` §7 做收口轮实车验真能做的部分。
+> ⚠️ **反馈分诊（第一件事）**：`scripts/feedback-triage.sh` 6 条全部「已修好」，待评估 0 条 ⇒ `release-feedback-gate.sh` 放行。
+> ⚠️ **数据库唯一变更**：`CREATE TABLE IF NOT EXISTS tm_telemetry_series`（服务启动幂等建表，不动既有表）；上线前已给旧 api 镜像打回滚标签。
+> ⚠️ **脱敏**：docs/31/32/33 与 CHANGELOG 里误入的本机用户名 / Tailscale 内网 IP / 路由器与 VPN 内网 IP 已改成占位符。
+
+### 一、做了什么
+
+1. **分支合入**（三个 `--no-ff` merge commit）：funnel（公网入口运维文档 + `scripts/funnel-public-entry.ps1`）、auto-20261227（遥测扩面）、app-offline-snapshot（弱网离线快照）；冲突仅 `docs/CHANGELOG.md` 与 `docs/手机客户端使用说明.md` 两处，已按「保留改名后的 App 名 + 合并两边的地址指引」解决。
+2. **遥测扩面 + 时序落盘**（`docs/34`）：`api/fleet_telemetry.go` 订阅字段 34→50（新增 16 个电池字段，编号已进官方名单单测）；新表 `tm_telemetry_series`（retained 拦截 / 在线闸门 / 精确值变化去重 / 90 天清理）；新端点 `GET /api/v1/cars/{id}/telemetry_history`；`/telemetry_state` 新字段带中文标签与 `unit: null`。
+3. **App 弱网/离线快照 P0 + 记录页优化**：`StatusCache` schema 2→3（归属键为地址+令牌的 SHA-256，不落明文令牌）；首帧快照 + 「上次读到 · X 前 / 正在刷新 / 离线 · 显示上次数据」+「重试」；记录页 6 个 GET 并行 + 同车单飞 + 切车代次守卫；用量页 3 个 GET 并行；`runCatchingCancellable` 不吞协程取消；车况页辅助数据（行程样本/能耗模型）按车只拉一次，靠服务端 `moving_now` 补拉；`tpms_alert/update_pending/data_stale/data_warn` 改可空（null=不知道）；Android 备份排除缓存与令牌文件。
+4. **公网入口运维记录**（`docs/29` §13、ADR #157、`scripts/funnel-public-entry.ps1`）：Tailscale Funnel 路径挂载 `/api` `/apk` `/healthz` 的现行方案与回滚；IPv6 入站放行尝试与网关「端口过滤」白名单导致断网的事故与回滚记录。
+5. **文档对齐**：`docs/32`、`docs/33` 入库；`docs/INDEX.md` 文档列表补 31–34；`docs/34` 顶部状态与开发分支 CHANGELOG 段就地订正（「未发版」→ 已在 v0.248.0 发布）。
+6. **版本号**：`app-android/app/build.gradle.kts` `versionCode 189→190`、`versionName 0.181.0→0.182.0`；`scripts/release.sh` 同步 `.env`；服务端 v0.248.0。
+
+### 二、为什么
+
+- 三条分支按路线分阶段开发完毕，按约定收口轮才合 master 并统一发版。
+- 遥测扩面（`docs/32` 新方向第一块）先把数据底座上线：配置 → 采集 → 干净落盘 → 可查可验；App 电池详情页与 `/battery.live_pack` 按 Gemini 裁决等实车验真后再做。
+
+### 三、影响
+
+- 服务端：新增 16 个遥测订阅字段（共 50）、新表 `tm_telemetry_series`、新端点 `/telemetry_history`；既有表与端点行为不变。
+- App：版本 190 / 0.182.0（包名、签名不变，可覆盖安装）；缓存 schema 3（升级后首次启动清旧缓存重拉）；离线只展示 `/status` 与同批续航快照。
+- 运维：只入库 `scripts/funnel-public-entry.ps1` 与文档，未改网关/路由器/隧道配置。
+
+### 四、验证与发版回读
+
+（发版后回填）
+
+### 五、回滚
+
+- 代码/镜像：`git revert` 本次合并提交（或 `git reset --hard 4af2d8b`）→ `docker compose build api && docker compose up -d --force-recreate api`；发版前旧镜像已打 `teslamate-api:rollback-pre-v0.248.0` 标签可直接 `docker tag` 回滚。
+- 数据库：`DROP TABLE IF EXISTS tm_telemetry_series;`（只删本轮新表；不影响 TeslaMate 主库与既有 `tm_*` 表；保留不删也向后兼容）。
+- 遥测配置：重新下发去掉 16 个新字段的旧清单（`POST /api/v1/cars/{id}/fleet_telemetry`）。
+- App：不能降 versionCode（只认 remote > local）⇒ 如需回退只能发更高版本号。
+
+### 六、版本号边界
+
+- **App 号**：**190 / 0.182.0** 已用 ⇒ 下一个动 App 的版本从 **191 / 0.183.0** 起。
 ## 2026-12-26（开发分支 feat/app-offline-snapshot-20261226 · 弱网/离线快照 P0 · 未发版）
 
 > ⚠️ **状态**：开发分支工作树，基线 `4af2d8b`（v0.247.0 / App 189 / 0.181.0），**未合并 master、未发版、未改 `.env`**；线上服务、容器、数据库、网络均未改动。
+> 🔴 **2026-12-27 收口轮就地订正**：本段所述「未合并 master、未发版」已在 v0.248.0 收口轮合入 master 并发布（App **190 / 0.182.0**，见顶部 v0.248.0 段）；下面「未发版 / 下一发版边界 190」等表述是提交当时的状态，现已不成立。
 > ⚠️ **反馈分诊（第一件事）**：`feedback-triage.sh` 待评估 0 条（6 条均已修好）。
 > ⚠️ **Gemini 评审**：按 `docs/32` 结论做过两轮独立评审（任务模式 + Neon），采纳「最小必要改动」版：只缓存 `/status` 原始 JSON + 同批 `serverRange`；缓存归属键不落明文令牌；不新增客户端过期阈值；不改造 ViewModel/Application 级 StatusStore。
 
@@ -74,7 +116,7 @@
 - 仅验证模拟器，真实机型 ROM/系统弹窗/弱网差异未覆盖；真机验证按项目规矩降级为「有空时补」。
 - 离线时不缓存慢变量（保养/电池健康）与行程列表；今日行程离线显示「今天行程未知」，恢复后需下一次进入页面/重启才会重新拉取行程（**2026-12-27 订正**：手动刷新现在也会强制重拉行程样本与能耗模型；停车后/后台产生新里程会自动补拉一次，见下面「七、2026-12-27 补充」；「手动重试只刷新车况/续航/保养」已不成立）。
 - 服务端 `data_warn/data_stale` 仍按服务端结论展示；离线时手机离线与车端久未上报分开说明。
-- 版本边界：未占用下一版号；下一发版边界仍为 App 190 / 0.182.0（未确认、未改 `.env`）。
+- 版本边界：未占用下一版号；下一发版边界仍为 App 190 / 0.182.0（未确认、未改 `.env`）。（**2026-12-27 订正**：已在 v0.248.0 收口轮占用并发布为 App 190 / 0.182.0。）
 
 ### 七、2026-12-27 补充（记录页 loading 文案 + App 端零成本优化 · 仍未发版）
 
