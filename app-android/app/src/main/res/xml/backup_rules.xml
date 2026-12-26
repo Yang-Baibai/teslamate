@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 车况缓存含位置等敏感信息，不进备份 -->
+    <exclude domain="sharedpref" path="tm_status_cache.xml" />
+    <!-- 令牌存 DataStore（settings.preferences_pb），不进备份 -->
+    <exclude domain="file" path="datastore/settings.preferences_pb" />
+</full-backup-content>

@@ -5057,12 +5057,13 @@ import pathlib, re, sys
 UI = pathlib.Path('app-android/app/src/main/java/com/teslamate/app')
 KT_API = UI / 'Api.kt'
 KT_SCREEN = UI / 'ui/StatusScreen.kt'
+KT_STORE = UI / 'ui/StatusStore.kt'
 GO = pathlib.Path('api/consumption_model.go')
 GO_MAIN = pathlib.Path('api/main.go')
 GO_TEST = pathlib.Path('api/consumption_model_test.go')
 
 problems = []
-for p in (KT_API, KT_SCREEN, GO, GO_MAIN, GO_TEST):
+for p in (KT_API, KT_SCREEN, KT_STORE, GO, GO_MAIN, GO_TEST):
     if not p.exists():
         problems.append('找不到 %s —— 这道闸门要跟着改' % p)
 
@@ -5075,6 +5076,7 @@ def strip_kt(src):
 if not problems:
     api = strip_kt(KT_API.read_text(encoding='utf-8', errors='replace'))
     screen = strip_kt(KT_SCREEN.read_text(encoding='utf-8', errors='replace'))
+    store = strip_kt(KT_STORE.read_text(encoding='utf-8', errors='replace'))
     go = GO.read_text(encoding='utf-8', errors='replace')
     go_main = GO_MAIN.read_text(encoding='utf-8', errors='replace')
     go_test = GO_TEST.read_text(encoding='utf-8', errors='replace')
@@ -5104,8 +5106,10 @@ if not problems:
         problems.append('Api.kt 里没有 consumptionModel( ⇒ 客户端没有读服务端那份能耗模型')
     if '/consumption_model' not in api:
         problems.append('Api.kt 里没有 /consumption_model 端点 ⇒ 客户端拿不到服务端那份能耗模型')
-    if 'api.consumptionModel(' not in screen:
-        problems.append('StatusScreen.kt 没有调用 api.consumptionModel( ⇒ 界面还在用旧来源')
+    if 'store.loadAux(' not in screen:
+        problems.append('StatusScreen.kt 没有调用 store.loadAux( ⇒ 状态页没接辅助数据加载')
+    if 'api.consumptionModel(' not in store:
+        problems.append('StatusStore.kt 没有调用 api.consumptionModel( ⇒ 界面还在用旧来源')
 
     # ④ 服务端必须真的有那份判定（护栏不许是空壳）。
     if '/consumption_model' not in go_main:

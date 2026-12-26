@@ -10,6 +10,102 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-26（开发分支 feat/app-offline-snapshot-20261226 · 弱网/离线快照 P0 · 未发版）
+
+> ⚠️ **状态**：开发分支工作树，基线 `4af2d8b`（v0.247.0 / App 189 / 0.181.0），**未合并 master、未发版、未改 `.env`**；线上服务、容器、数据库、网络均未改动。
+> ⚠️ **反馈分诊（第一件事）**：`feedback-triage.sh` 待评估 0 条（6 条均已修好）。
+> ⚠️ **Gemini 评审**：按 `docs/32` 结论做过两轮独立评审（任务模式 + Neon），采纳「最小必要改动」版：只缓存 `/status` 原始 JSON + 同批 `serverRange`；缓存归属键不落明文令牌；不新增客户端过期阈值；不改造 ViewModel/Application 级 StatusStore。
+
+### 一、做了什么
+
+1. **缓存 v3（`StatusCache.kt`）**：
+   - `CACHE_SCHEMA` 2→3；旧缓存不迁移，结构/归属不符时 `load()` 清空并返回 null。
+   - 归属键 `SHA-256("maodou-cache-v3|" + 规范化服务器地址 + "|" + 令牌)`；不落明文令牌。
+   - 同批保存 `/status` 原始 JSON 与 `serverRange`；新 `/status` 到达时先丢弃旧缓存续航（`rangeAfterStatusRefresh`），避免新旧混拼。
+   - `prewarm()` 在 `TeslaMateApp.onCreate()` 预热 SharedPreferences；缓存仅存 App 私有 `MODE_PRIVATE`。
+2. **状态与首帧（`StatusStore.kt` / `StatusSnapshot.kt` / `StatusScreen.kt` / `AppRoot.kt`）**：
+   - 新增 `lastSuccessAt`、`loading`（计数）、`serverRangeFromCache`、`generation`、`bindOwner()`、`beginLoad()/endLoad()`、`isCurrent()`；换车/换服务器/清缓存 `generation++`，迟到响应丢弃。
+   - `StatusSnapshot.kt` 纯函数状态机：`LOADING / EMPTY / FRESH / CACHED_REFRESHING / CACHED_OFFLINE / CACHED_PENDING / MEMORY_OFFLINE`；加载中不再误报「服务器连不上」。
+   - 冷启动首帧同步 `bindOwner + hydrate`，有缓存立刻显示快照并标「上次读到 · X 前」；刷新中显示「上次数据（…）· 正在刷新…」；失败显示「离线 · 显示上次数据（…）」+ 错误横幅 +「重试」；无缓存失败显示骨架 → 错误横幅 +「当前没有本地缓存；连上服务器后会自动加载。」+「重试」。
+   - `/status` 失败后立即结束本轮加载（不再串行等待 range/保养超时），离线态与「重试」立刻可用。
+   - 顶栏与横幅共用同一份 `relTime()` 文本，避免跨分钟边界出现两个时间。
+   - `StatusScreen`/`ControlScreen` 的 `load()` 加单飞与 generation/carId 守卫。
+3. **归属清理与备份排除**：
+   - `SettingsScreen.saveServer()` 在服务器地址/令牌变化时立即 `clearAll()`；`AppRoot` 归属键变化时 `bindOwner` 清内存与磁盘。
+   - `AndroidManifest.xml` 设 `allowBackup="false"` + `fullBackupContent` / `dataExtractionRules`；新增 `res/xml/backup_rules.xml`、`data_extraction_rules.xml` 排除 `tm_status_cache.xml` 与含令牌的 `datastore/settings.preferences_pb`。
+4. **null 诚实**：
+   - `Api.kt`：`tpms_alert` / `update_pending` / `data_stale` / `data_warn` 由非空默认 false 改为 `Boolean? = null`；界面只在 `== true` 时显示对应提醒。
+   - `Widgets.kt`：`SocRing` null 显示「—」；`EnergyBar` null 语义「电量 未知」。
+   - `TodayWeekRow.kt` / `StatusStore.kt`：新增 `drivesLoaded`；行程未成功加载时显示「今天行程未知」，不再把空列表说成「今天还没开车」。
+5. **测试**：新增 `StatusCacheV3Test.kt`（5 项）、`StatusSnapshotTest.kt`（10 项），`TodayWeekRowTest.kt` 补 1 项（行程未知）。
+
+### 二、为什么
+
+- `docs/32` 移动网络体验 P0：弱网/无网冷启动时 App 原先只有骨架屏或旧缓存但缺少明确离线标识；旧数据容易冒充当前值，null 字段容易显示成 0/false。
+- 本轮只补 App 侧「上次成功快照 + 时间/刷新/离线状态 + 重试」，不改服务端判定、不改超时配置、不新增依赖。
+
+### 三、影响
+
+- 仅 App 侧；包名 `com.teslamate.app`、签名、versionCode 189 / 0.181.0 保持不变（未发版）。
+- 缓存结构升级到 3：升级后首次启动会清空旧缓存并重新拉取；离线时只展示 `/status` 与同批续航快照，慢变量卡片（保养/电池健康）与今日行程不落盘（离线显示「今天行程未知」）。
+- 更换服务器/令牌会清空旧缓存；Android 系统备份不再包含车况缓存与设置文件（含令牌）。
+
+### 四、验证
+
+- ✅ JVM 单测：`gradle testDebugUnitTest` 64 个测试类 / 445 项全绿（含新增 16 项）；客户端闸门 60/60；服务端闸门 10/10。
+- ✅ 模拟器（`tm_pixel`，1440×3200@600，debug APK 覆盖安装）：
+  - 在线冷启动：清掉旧 schema 2 缓存后成功拉取并写入 schema 3（`cache_owner_key` 为 SHA-256 摘要，无明文令牌）。
+  - 弱网挂起（模拟器内 `iptables DROP 8090`）：1.2 秒抓取到缓存快照 +「上次读到 · 刚刚」+「上次数据（刚刚）· 正在刷新…」，**无**「连不上服务器」误报。
+  - 弱网超时（约 30 秒）：转为「离线 · 显示上次数据（…）」+「连接服务器超时…」+「重试」；「今天行程未知」。
+  - 恢复网络后点「重试」：离线标识清除，数据刷新成功。
+  - 飞行模式离线冷启动：立即显示缓存快照 +「上次读到 · 3 分钟前」+「离线 · 显示上次数据（3 分钟前）」+ 错误横幅/重试。
+  - 无缓存冷启动（删除 `tm_status_cache.xml` + 挂起网络）：先骨架屏，超时后错误横幅 +「当前没有本地缓存；连上服务器后会自动加载。」+「重试」；恢复后重试成功并重建 schema 3 缓存。
+  - 证据截图与 UI dump 存于任务 artifacts（不入库）。
+- ⚠️ **未做**：真机/真实蜂窝网络实测；未发版、未合 master、未改线上。
+
+### 五、回滚
+
+- 代码：切回分支基线 `4af2d8b` 即可（未合并 master、未发版、未改 `.env`）。
+- 缓存：新 schema 3 与旧 schema 2 不兼容；回滚后旧版会把 schema 3 视为不匹配并清空重建，不会读到半截数据。
+- 备份规则：删除 `res/xml/backup_rules.xml`、`data_extraction_rules.xml` 并移除 Manifest 的 `allowBackup/fullBackupContent/dataExtractionRules` 即可恢复系统默认备份。
+
+### 六、剩余风险
+
+- 仅验证模拟器，真实机型 ROM/系统弹窗/弱网差异未覆盖；真机验证按项目规矩降级为「有空时补」。
+- 离线时不缓存慢变量（保养/电池健康）与行程列表；今日行程离线显示「今天行程未知」，恢复后需下一次进入页面/重启才会重新拉取行程（**2026-12-27 订正**：手动刷新现在也会强制重拉行程样本与能耗模型；停车后/后台产生新里程会自动补拉一次，见下面「七、2026-12-27 补充」；「手动重试只刷新车况/续航/保养」已不成立）。
+- 服务端 `data_warn/data_stale` 仍按服务端结论展示；离线时手机离线与车端久未上报分开说明。
+- 版本边界：未占用下一版号；下一发版边界仍为 App 190 / 0.182.0（未确认、未改 `.env`）。
+
+### 七、2026-12-27 补充（记录页 loading 文案 + App 端零成本优化 · 仍未发版）
+
+> ⚠️ **反馈分诊（第一件事）**：`feedback-triage.sh` 待评估 0 条（6 条均已修好）。
+> ⚠️ **Gemini 多身份评审**（任务模式 + Neon，会话 https://gemini.google.com/app/a11a7c5fd8958e56；回答存任务 artifacts）：本轮只做 App 侧低风险改动；服务端 gzip 记入收口轮；`/records` 聚合端点、Api 层 GET 去重、连接预热、调 `maxRequestsPerHost` 均不做（同步 `execute()` 不受该上限约束，且 sharedClient 单例已共享连接池）。
+> ⚠️ **就地订正评审意见**：Gemini 建议用 `state == "driving"` 判「行驶中」，但服务端 `api/models.go` 的 `state` 只有 `online / asleep / offline`（**没有 driving**）⇒ 改用服务端已有的 `moving_now`（true 在动 / false 停着 / null 不知道，v0.218.0）。
+
+1. **记录页首次加载文案**（`RecordsScreen.kt`）：`loading` 分支（drives 为空）在 `ListSkeleton(items = 7)` 上方显示「正在加载记录…」（7 字短文案）；下拉刷新继续用 `PullToRefreshBox`；与错误横幅 / 空态互斥。
+2. **记录页 6 个请求并行 + 同车单飞 + 切车代次守卫**（`RecordsStore.kt`）：
+   - `drives / charges / charge_stats / full_charge_range / route_plans / station_stats` 用 `coroutineScope + async(Dispatchers.IO)` 并行（原来串行；本机回环实测串行合计约 7.7 s，并行瓶颈 ≈ 最慢一项 ≈ 2.6 s）；`routeTemplates` 仍在 `charges` 落地后再映射。
+   - 同一 `(carId, baseUrl)` 已有一轮在加载 ⇒ 直接复用，不叠加请求（下拉刷新 `force=true` 也不再叠加）。
+   - `load()` 发起新一轮时 `generation++`、`clear()` 也 `generation++` ⇒ 切车/换服务器/迟到的旧结果整个丢弃（不写进下一台车，也不提前复位 `loading/refreshing`）。
+3. **用量页 3 个请求并行 + 切段快照守卫**（`StatsScreen.kt`）：`stats / battery / cost_summary` 并行；`periodAtLoad != periodIndex` 时丢弃旧段迟到结果；`loadedPeriod` 写入加载开始时的快照值（不再读当前 `periodIndex`）。
+4. **取消传播**（新增 `ui/RunCatchingCancellable.kt`）：`RecordsStore` / `StatsScreen` 改用 `runCatchingCancellable`，`CancellationException` 原样上抛，不再把协程取消当网络错误写进 `error`。
+5. **车况页辅助数据不再切 Tab 重拉**（`StatusStore.loadAux` + `StatusScreen` + `Api.CarStatus.moving_now`）：
+   - 原来 `StatusScreen` 的 `LaunchedEffect(api, carId)` 每次切回「车况」都重拉 `drives(500)`（本机实测约 440 KB）+ `consumption_model`；现在按 `(carId, baseUrl)` 只拉一次。
+   - 自动补拉一次（全部读服务端字段、无时间阈值）：手动刷新 `force=true`；`moving_now` 从「在动」变「停着」；停车态下 `odometer` 与上次拉取时不同。`moving_now == null`（不知道）不触发任何自动刷新；行驶中里程每 15 秒递增也不重拉。
+   - `Api.CarStatus` 新增可空字段 `moving_now`（服务端 v0.218.0 已有；按 ADR #73 只加可空字段，不 bump 缓存结构版本）。
+   - 切车 / 换服务器 / 清缓存调用 `resetAux()` 作废去重状态。
+6. **测试**：新增 `RecordsStoreTest`（5 项：并行闸门 / 同车单飞 / `clear()` 丢弃旧结果 / 单端点 500 错误隔离 / 取消不写 error）与 `StatusStoreAuxTest`（5 项：同车只拉一次 / 行驶中不重拉停车后补一次 / 停车里程变化补一次 / `moving_now=null` 不触发 / `force` 与 `clearCache` 生效）。测试用本机 `ServerSocket` 假服务端，零第三方依赖。
+
+**影响**：仅 App 侧（无服务端改动、无新依赖、不改超时；versionCode 189 / 0.181.0 不变、未改 `.env`）。车况页在停车且里程未变时不再重复下载约 440 KB 行程数据；记录页首屏 6 串行改 6 并发；用量页 3 并发。
+
+**验证**：
+- ✅ JVM 单测：`gradle testDebugUnitTest` 66 个测试类 / 455 项全绿（含本轮新增 10 项）；客户端闸门 60/60；服务端闸门 10/10。
+- ✅ 已重新 `assembleDebug` 构建 debug APK（见任务 artifacts / report）。
+- ⚠️ **未做**：真机复核（小米 14 停在安全锁屏，车主未解锁；该机仅 Wi‑Fi，蜂窝场景未测）；本轮未重跑模拟器版面；未合 master、未发版。
+
+**收口轮待办**：服务端 Go `compress/gzip` 中间件（本机实测 drives 440,033→69,127 B、route_plans 158,363→33,037 B、charges 100,642→15,939 B，约降 79%–84%）；注意仅当 `Accept-Encoding` 含 gzip 才压、跳过已压缩/小响应/204/304、写 `Content-Encoding` + `Vary`、删 `Content-Length`、`sync.Pool` 复用 writer 并 `Close()`；App 侧无需改动（OkHttp 自动透明解压）。
+
+
 ## 2026-12-26（v0.247.0 · 公网入口移动网络超时修复：连接超时 6→15 秒 / 读取 20→30 秒 / GET 自动重试一次 · App **189 / 0.181.0**）
 
 > 车主反馈：手机蜂窝网络下公网入口 `https://<TS_HOST>` 多次测试时好时坏，失败时「长时间转圈后提示超时」。

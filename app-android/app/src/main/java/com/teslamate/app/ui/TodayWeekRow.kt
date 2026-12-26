@@ -156,6 +156,10 @@ fun driveDaysInWindow(
     }.distinct().size
 }
 
+/** 今天这一行的文案：行程没成功加载过 ⇒ 说「未知」，不能把空列表说成「还没开车」。 */
+fun todayLineFor(summary: UsageSummary, known: Boolean): UsageLine =
+    if (known) usageTodayLine(summary) else UsageLine("今天行程未知", listOf("今天行程未知"))
+
 /**
  * ⚠️ **v0.47.0（第 28 轮通勤车主评审 P0-1）**：车况页的「今天开没开」一行。
  *
@@ -183,7 +187,7 @@ fun driveDaysInWindow(
  * - 零行驶：`今天还没开车`
  */
 @Composable
-fun TodayRow(summary: UsageSummary, modifier: Modifier = Modifier) {
+fun TodayRow(summary: UsageSummary, modifier: Modifier = Modifier, known: Boolean = true) {
     // ⚠️ 判定要用**生效**的字号（15sp × 字体倍率）⇒ 宽度预算才是真的。
     val fontSizeSp = USAGE_BODY_MEDIUM_SP * LocalDensity.current.fontScale
     Column(
@@ -191,7 +195,7 @@ fun TodayRow(summary: UsageSummary, modifier: Modifier = Modifier) {
         // ⚠️ 2dp：段内拆行时用同一个间距 ⇒ 拆出来的几行仍读作一组。
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        UsageSummaryText(usageTodayLine(summary), fontSizeSp, emphasis = true)
+        UsageSummaryText(todayLineFor(summary, known), fontSizeSp, emphasis = true)
     }
 }
 

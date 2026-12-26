@@ -145,32 +145,24 @@ fun StatusScreen(
     // store 内部用 mutableStateOf 持有，所以在 @Composable 里直接读就会订阅变化。
     val status = store.status
     val error = store.error
+    val loading = store.loading
+    val snapshotState = snapshotUiState(
+        hasStatus = status != null,
+        fromCache = store.cachedAt != null,
+        loading = loading,
+        hasError = error != null,
+    )
     var refreshing by remember { mutableStateOf(false) }
     var showMap by remember { mutableStateOf(false) }
     // ⚠️ **v0.156.0**：原来这里有个 `controlRefresh`（车控清单的刷新信号，v0.74.0 加的）——
     // 车控搬去自己的页之后，清单的刷新归「车控」页管（见 ControlScreen.kt）⇒ 这里删掉。
 
     LaunchedEffect(api, settings.carId) {
-        if (api != null) {
-            // ⚠️ v0.24.0（性能评审 P1-2）：**能耗模型在后台线程建** ——
-            // 原来它在主线程（`onSuccess` 已切回 Main），
-            // 而这正好落在「数据落地那一帧」（实测已是全 App 最卡的一帧）。
-            runCatching {
-                withContext(Dispatchers.IO) { api.drives(settings.carId, 500) }
-            }.onSuccess { list ->
-                // ⚠️ **v0.183.0**：能耗模型改读**服务端**（客户端不再自己拟合）。
-                // ⚠️ 两个请求**分开**：模型取不到时**不许**把行程也一起丢掉。
-                runCatching {
-                    withContext(Dispatchers.IO) { api.consumptionModel(settings.carId)?.toConsumptionModel() }
-                }.onSuccess { model ->
-                    store.updateDrives(list, settings.carId, model)
-                }.onFailure {
-                    // 模型取不到 ⇒ 保留原来那份（可能是落盘的）⇒ 续航口径不变。
-                    store.updateDrives(list, settings.carId, null)
-                }
-            }
-        }
+        // ⚠️ 2026-12-27：按 (车, 服务器) 只拉一次（原来每次切回本页都重拉 drives(500) ≈ 440 KB）。
+        // 停车后 / 后台跑完一段会自动补拉一次（判定在 StatusStore.loadAux，读服务端 moving_now）。
+        store.loadAux(api, settings.carId, store.status)
     }
+
     // ⚠️ **v0.27.0：驾驶画像**（官方 Tesla App 没有的能力）。
     //
     // 服务端要从 `positions` 的 162 万个采样点算（实测 30 趟几百毫秒），
@@ -216,6 +208,7 @@ fun StatusScreen(
         //    ⚠️ 失败时**不写** loadedFor ⇒ 下次进页面会重试（可重试）。
     }
     val drives = store.drives
+    val drivesLoaded = store.drivesLoaded
     // ⚠️ v0.9.0：能耗模型改从 store 取（App 级 + **已落盘**），
     // 不用页面里的 `remember(drives) { ConsumptionModel.from(drives) }` ——
     // 那样服务器挂掉时模型为 null，续航会退化成「官方标称」（乐观 50%）。
@@ -230,9 +223,15 @@ fun StatusScreen(
     // ⚠️ 修正：地图展开时按返回键原本会直接退出 App（没有 BackHandler）。
     BackHandler(enabled = showMap) { showMap = false }
 
-    suspend fun load() {
+    suspend fun load(auxForce: Boolean = false) {
+        // 单飞：自动 15 秒循环与手动刷新不叠加发重复请求（弱网下超时可能较长）。
+        if (store.loading) return
+        val gen = store.generation
+        val carId = settings.carId
+        store.beginLoad()
+        try {
         if (api == null) {
-            store.fail(
+            if (store.isCurrent(gen, carId)) store.fail(
                 if (settings.configured) "服务器地址或令牌无效，请到「设置」页检查"
                 else "尚未配置服务器，请到「设置」页填写地址与令牌"
             )
@@ -240,9 +239,17 @@ fun StatusScreen(
         }
         // ⚠️ **v0.158.0**：用 `statusWithRaw` ⇒ **原始 JSON** 一路带到落盘
         //（否则服务端给了、客户端还没声明的字段在写盘时就丢了）。
-        runCatching { withContext(Dispatchers.IO) { api.statusWithRaw(settings.carId) } }
-            .onSuccess { store.update(it.value, it.raw) }
+        val statusResult = runCatching { withContext(Dispatchers.IO) { api.statusWithRaw(carId) } }
+        statusResult
+            .onSuccess {
+                if (store.isCurrent(gen, carId)) {
+                    store.update(it.value, it.raw)
+                    // ⚠️ 2026-12-27：新 /status 到手后按需补拉辅助数据（行驶中不重拉，停车后才补一次）
+                    scope.launch { store.loadAux(api, carId, it.value, force = auxForce) }
+                }
+            }
             .onFailure { e ->
+                if (!store.isCurrent(gen, carId)) return@onFailure
                 // ⚠️ v0.9.0：保留**分级**，界面才能给出不同的反应
                 // （令牌问题 → 跳设置；网络问题 → 重试）。
                 // 注意这里**不清空** store.status —— 服务器挂掉时用户还能看到上次已知。
@@ -251,14 +258,18 @@ fun StatusScreen(
                         ?: com.teslamate.app.UserFacingException(e.message ?: "出错了")
                 )
             }
+        // /status 都失败了 ⇒ 后续 range / 保养打的是同一个不可达服务器。
+        // 立刻结束本轮（而不是继续串行等超时）：离线态要马上成立、「重试」要可用。
+        if (statusResult.isFailure) return
 
         // ⚠️ **v0.119.0**：服务端算的「真实可达续航」结论。
         //
         // ⚠️ 与 status **一起**刷：结论依赖**当次**的电量 / 标定续航 / 车外温度 / 车速
         // ⇒ 必须跟着 15 秒刷新走，否则行驶中换档（市区 ↔ 高速）时主角数字不跟着变。
         // 服务端把「模型」缓存住（5 分钟）⇒ 这条请求很便宜。
-        runCatching { withContext(Dispatchers.IO) { api.rangeEstimate(settings.carId) } }
-            .onSuccess { store.updateServerRange(it) }
+        if (!store.isCurrent(gen, carId)) return
+        runCatching { withContext(Dispatchers.IO) { api.rangeEstimate(carId) } }
+            .onSuccess { if (store.isCurrent(gen, carId)) store.updateServerRange(it) }
             // ⚠️ 取不到**不报错**：界面要退回本地模型兜底，
             //    而不是弹一条「续航算不出来」（服务器挂掉时那不是车的问题）。
             .onFailure { /* 保留旧值 / 用本地模型兜底 */ }
@@ -278,9 +289,9 @@ fun StatusScreen(
         // ⇒ 服务端**还没配置**、而本机**有**基准 ⇒ 把本机那份推上去。
         //    推成功之后服务端 configured=true ⇒ **不会重复推**（幂等）。
         val mreport = runCatching {
-            withContext(Dispatchers.IO) { api.maintenance(settings.carId) }
+            withContext(Dispatchers.IO) { api.maintenance(carId) }
         }.getOrNull()
-        if (mreport != null) {
+        if (mreport != null && store.isCurrent(gen, carId)) {
             store.updateServerMaintenance(mreport)
             if (!mreport.configured) {
                 val b = settings.currentBaselines
@@ -288,7 +299,7 @@ fun StatusScreen(
                     val synced = runCatching {
                         withContext(Dispatchers.IO) {
                             api.saveMaintenanceBaseline(
-                                carId = settings.carId,
+                                carId = carId,
                                 serviceOdoKm = b.serviceOdoKm,
                                 serviceIntervalKm = b.serviceIntervalKm,
                                 tireOdoKm = b.tireOdoKm,
@@ -296,19 +307,22 @@ fun StatusScreen(
                             )
                         }
                     }.getOrNull()
-                    if (synced != null) store.updateServerMaintenance(synced)
+                    if (synced != null && store.isCurrent(gen, carId)) store.updateServerMaintenance(synced)
                     // ⚠️ 推失败**不报错**：本机那份还在（App 照旧用本地兜底显示），
                     // 下次刷新会再试 ⇒ 静默失败不该变成一条红条。
                 }
             }
         }
         // ⚠️ 取不到**不报错**：退回本地兜底（服务器挂掉时保养提醒不该整块消失）。
+        } finally {
+            store.endLoad()
+        }
     }
 
     fun refresh() {
         scope.launch {
             refreshing = true
-            load()
+            load(auxForce = true)
             refreshing = false
             // ⚠️ **v0.156.0**：原来这里还有 `controlRefresh++`（v0.74.0：车况页刷新要刷新
             // 屏幕上的一切，包括车控清单）—— 车控独立成页后，那件事归「车控」页管了。
@@ -442,13 +456,18 @@ fun StatusScreen(
 
                 val st = status
                 when {
-                    st == null && error == null -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SkeletonBox(Modifier.fillMaxWidth().height(180.dp))
-                        SkeletonBox(Modifier.fillMaxWidth().height(96.dp))
-                        SkeletonBox(Modifier.fillMaxWidth().height(96.dp))
+                    st == null && showSnapshotSkeleton(snapshotState) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SkeletonBox(Modifier.fillMaxWidth().height(180.dp))
+                            SkeletonBox(Modifier.fillMaxWidth().height(96.dp))
+                            SkeletonBox(Modifier.fillMaxWidth().height(96.dp))
+                        }
+
+                    st == null -> hintEmptySnapshot(error?.kind)?.let { hint ->
+                        NoticeBanner(hint)
                     }
 
-                    st != null -> {
+                    else -> {
                         // ⚠️ **v0.92.0**：页首状态区**收敛成一行**。
                         //
                         // 「锁没锁」「窗关没关」「门关没关」「哨兵开着没」是**同一个问题簇** ——
@@ -465,8 +484,10 @@ fun StatusScreen(
                         // ⇒ 同一个「11 小时前」出现**三次**，
                         //    而 ② 报的三项**全是「没事」**（全关 / 未开启）。
                         // 现在：**一行**、**一个**时间戳、**只报值得报的事**。
+                        val snapshotAt = store.cachedAt ?: if (error != null) store.lastSuccessAt else null
+                        val snapshotAgo = snapshotAt?.relTime()
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TopStatusLine(st, store.cachedAt)
+                            TopStatusLine(st, snapshotAgo)
                             // ⚠️ **v0.84.0**：有可安装的新固件时**多一行**。
                             //
                             // 「装饰宁删勿留」⇒ **没有更新就不出现这一行**。
@@ -477,7 +498,7 @@ fun StatusScreen(
                             // ⚠️ 只有 `update_pending` 为真且拿得到待装版本才显示 —— 服务端判据是
                             //   「两个版本号都拿到且不相等」；缺版本号就不显示，不自己编。
                             //   口径与「怎么安装」折进 ⓘ（本 App 暂不能远程安排安装）。
-                            updatePendingHeadline(st.update_pending, st.software_update_version)?.let { line ->
+                            updatePendingHeadline(st.update_pending == true, st.software_update_version)?.let { line ->
                                 TextWithNote(
                                     text = line,
                                     note = updatePendingNote(st.car_version, st.software_update_version),
@@ -575,12 +596,11 @@ fun StatusScreen(
                         // 现在：缓存态（`cachedAt != null`，说明这次没连上）
                         // 改说「这是上次读到的数据，服务器现在连不上」，
                         // **不再断言车没动**。
-                        if (store.cachedAt != null) {
-                            NoticeBanner(
-                                "这是上次读到的数据（${store.cachedAt!!.relTime()}）—— " +
-                                    "服务器现在连不上，无法确认车况是否已更新。",
-                            )
-                        } else if (st.data_stale) {
+                        noteSnapshotBanner(snapshotState, snapshotAgo ?: "—")?.let { text ->
+                            NoticeBanner(text)
+                        }
+                        // 车端「久未上报」是服务端结论，缓存态也不隐藏（与手机离线是两件事）。
+                        if (st.data_stale == true) {
                             val days = staleHours / 24
                             NoticeBanner(
                                 if (days >= 1) {
@@ -590,7 +610,7 @@ fun StatusScreen(
                                     "车已经 $staleHours 小时没上报数据了 —— 停着不动时属正常。"
                                 }
                             )
-                        } else if (st.data_warn) {
+                        } else if (st.data_warn == true) {
                             NoticeBanner("车 $staleHours 小时没上报数据了 —— 停着不动时属正常。")
                         }
 
@@ -817,7 +837,7 @@ fun StatusScreen(
                         //   原来还有一行「近 7 天 N 公里 · N 天有行程」⇒ 那是**回顾型**数据，
                         //   而回顾型结论**归记录页**（能耗排行 ＋ 「这段时间开得费不费电」）
                         //   ⇒ 同一件事不许在两页各说一半（ADR #146）。
-                        TodayRow(usageSummary)
+                        TodayRow(usageSummary, known = drivesLoaded)
 
                         // ═══ 首屏重排 ═══
                         // ⚠️ v0.8.1：原来顺序是「电量 → 能量条 → 充电卡 → 位置 → 6 个信息块」，
@@ -1440,7 +1460,7 @@ private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: 
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun TopStatusLine(st: CarStatus, cachedAt: Instant?) {
+private fun TopStatusLine(st: CarStatus, cachedAgo: String?) {
     // ⚠️ **时间诚实**：这行上**最旧**的那份数据有多旧？
     //
     // 只取 `locked_at`（锁车结论的时刻）与 `vehicle_safety_at`
@@ -1464,7 +1484,7 @@ private fun TopStatusLine(st: CarStatus, cachedAt: Instant?) {
     // ⚠️ **v0.9.0**：显示的这份数据如果是**落盘缓存**里的，必须说清楚
     // 「这是上次读到的」—— 一个会撒谎的缓存比没有缓存更糟。
     val timeText = when {
-        cachedAt != null -> "上次读到 · ${cachedAt.relTime()}"
+        cachedAgo != null -> "上次读到 · $cachedAgo"
         lineAge != null -> "车况 · ${lineAge.relTime()}"
         else -> null
     }

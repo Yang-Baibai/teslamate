@@ -2,6 +2,8 @@ package com.teslamate.app
 
 import android.content.Context
 import kotlinx.serialization.json.Json
+import java.net.URI
+import java.security.MessageDigest
 import java.time.Instant
 
 /**
@@ -37,7 +39,7 @@ import java.time.Instant
 class StatusCache(context: Context) {
 
     private val prefs = context.applicationContext
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -63,19 +65,24 @@ class StatusCache(context: Context) {
      * 读不出来（没缓存 / JSON 损坏 / 时间戳非法）一律返回 null ——
      * 宁可没有，也不要半截数据。
      */
-    fun load(carId: Int): CachedStatus? {
-        // ⚠️ **v0.146.0：结构版本对不上 ⇒ 整份作废。**
-        // 本轮给 CarStatus 补了 outside_temp_last / outside_temp_at
-        // ⇒ 旧缓存里**没有**这两个字段 ⇒ 界面会拿到一份「缺字段的半截数据」
-        // ⇒ 与本文件开头那条「宁可没有，也不要半截数据」相悖 ⇒ 宁可显示空状态。
-        if (prefs.getInt(schemaKey, 0) != cacheSchema) return null
+    fun load(carId: Int, ownerKey: String): CachedStatus? {
+        // ⚠️ v3（弱网首屏）：结构版本或归属键对不上 ⇒ 整份作废并清空。
+        // 归属键 = SHA-256(规范化服务器地址 + 令牌)，不落明文令牌。
+        if (prefs.all.isEmpty()) return null
+        if (!StatusCacheCodec.accepts(prefs.getInt(schemaKey, 0), prefs.getString(ownerKeyKey, null), ownerKey)) {
+            clearAll()
+            return null
+        }
         val raw = prefs.getString(statusKey(carId), null) ?: return null
         val savedAt = runCatching { Instant.parse(prefs.getString(savedAtKey(carId), null) ?: return null) }
             .getOrNull() ?: return null
         val status = StatusCacheCodec.parse(raw) ?: return null
         // 兜底：缓存里的车必须是这台车。
         if (status.car_id != carId) return null
-        return CachedStatus(status, savedAt)
+        val range = prefs.getString(rangeEstimateKey(carId), null)?.let { text ->
+            runCatching { json.decodeFromString(RangeEstimate.serializer(), text) }.getOrNull()
+        }
+        return CachedStatus(status, savedAt, range)
     }
 
     /**
@@ -99,13 +106,28 @@ class StatusCache(context: Context) {
      *
      * 失败**静默** —— 缓存写不进去不该影响主流程（用户还是能正常看实时数据）。
      */
-    fun save(status: CarStatus, raw: String? = null) {
+    fun save(status: CarStatus, raw: String? = null, ownerKey: String) {
         val carId = status.car_id
         runCatching {
-            prefs.edit()
-                .putInt(schemaKey, cacheSchema)
+            val sameOwner = prefs.getString(ownerKeyKey, null) == ownerKey
+            val edit = prefs.edit()
+            if (!sameOwner) edit.clear()
+            edit.putInt(schemaKey, StatusCacheCodec.CACHE_SCHEMA)
+                .putString(ownerKeyKey, ownerKey)
                 .putString(statusKey(carId), StatusCacheCodec.payload(status, raw))
                 .putString(savedAtKey(carId), Instant.now().toString())
+                // 新快照作废旧续航结论：/range_estimate 失败时不许新旧混拼。
+                .remove(rangeEstimateKey(carId))
+                .apply()
+        }
+    }
+
+    /** 存服务端续航结论；与同一份快照同属一个归属键。 */
+    fun saveServerRange(carId: Int, ownerKey: String, range: RangeEstimate) {
+        if (prefs.getString(ownerKeyKey, null) != ownerKey) return
+        runCatching {
+            prefs.edit()
+                .putString(rangeEstimateKey(carId), json.encodeToString(RangeEstimate.serializer(), range))
                 .apply()
         }
     }
@@ -147,8 +169,13 @@ class StatusCache(context: Context) {
         }
     }
 
-    private companion object {
-        const val PREFS = "tm_status_cache"
+    companion object {
+        const val PREFS_NAME = "tm_status_cache"
+
+        /** 冷启动预热：让 SharedPreferences 在后台先把 XML 读好。 */
+        fun prewarm(context: Context) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
         /**
          * ⚠️ **v0.146.0：缓存的结构版本**（model 变了就 +1 ⇒ 旧缓存整份作废）。
          *
@@ -169,12 +196,13 @@ class StatusCache(context: Context) {
          *   在 App 升级后**仍然留着** —— 而缓存存在的理由正是
          *   「服务器整个挂掉时还能交出上次已知」。
          */
-        const val cacheSchema = 2
         const val schemaKey = "cache_schema"
+        const val ownerKeyKey = "cache_owner_key"
         // ⚠️ v0.22.0：键名带 carId —— 缓存**按车分区**（见 load 的说明）。
         fun statusKey(carId: Int) = "last_status_car_$carId"
         fun savedAtKey(carId: Int) = "last_saved_at_car_$carId"
         fun rangeKey(carId: Int) = "last_range_ctx_car_$carId"
+        fun rangeEstimateKey(carId: Int) = "last_range_estimate_car_$carId"
     }
 }
 
@@ -186,6 +214,38 @@ class StatusCache(context: Context) {
  * 才钉得住。
  */
 object StatusCacheCodec {
+    const val CACHE_SCHEMA = 3
+
+    /** 缓存归属校验（纯函数）：结构版本与归属键都对得上才可用。 */
+    fun accepts(schema: Int, storedOwner: String?, expectedOwner: String): Boolean =
+        schema == CACHE_SCHEMA && storedOwner != null && expectedOwner.isNotEmpty() && storedOwner == expectedOwner
+
+    /**
+     * 缓存归属键：SHA-256("maodou-cache-v3|" + 规范化服务器地址 + "|" + 令牌)。
+     * 不落明文令牌；换服务器或换令牌都会得到不同的键 ⇒ 旧缓存作废。
+     */
+    fun ownerKey(serverUrl: String, token: String): String {
+        val raw = "maodou-cache-v3|${normalizeServerUrl(serverUrl)}|${token.trim()}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    }
+
+    /** 规范化服务器地址：去空白与末尾斜杠，scheme/host 小写。 */
+    fun normalizeServerUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        return runCatching {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (scheme == null || host == null) return@runCatching trimmed
+            val port = if (uri.port == -1) "" else ":${uri.port}"
+            val path = uri.path.orEmpty().trimEnd('/')
+            val query = uri.query?.let { "?$it" }.orEmpty()
+            "$scheme://$host$port$path$query"
+        }.getOrDefault(trimmed)
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -216,6 +276,8 @@ object StatusCacheCodec {
 data class CachedStatus(
     val status: CarStatus,
     val savedAt: Instant,
+    /** 与这份快照同批的服务端续航结论；null = 没有。 */
+    val serverRange: RangeEstimate? = null,
 )
 
 /**

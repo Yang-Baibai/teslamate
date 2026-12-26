@@ -48,6 +48,8 @@ import com.teslamate.app.fmtDate
 import kotlin.math.roundToInt
 import com.teslamate.app.fmtKwh100
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -192,39 +194,47 @@ fun StatsScreen(
             )
             return
         }
-        // ① 统计（里程/能耗/充入量）—— 主数据
-        runCatching {
-            withContext(Dispatchers.IO) { api.stats(settings.carId, apiPeriod) }
-        }.onSuccess {
-            stats = it
-            loadedPeriod = periodIndex
-            error = null
-        }.onFailure {
-            error = it as? com.teslamate.app.UserFacingException
-                ?: com.teslamate.app.UserFacingException(it.message ?: "出错了")
-        }
-        // ② 电池健康 —— 独立的次要数据，失败只降级自己
-        runCatching {
-            withContext(Dispatchers.IO) { api.battery(settings.carId) }
-        }.onSuccess {
-            battery = it
-            batteryError = null
-        }.onFailure {
-            batteryError = it as? com.teslamate.app.UserFacingException
-                ?: com.teslamate.app.UserFacingException(it.message ?: "出错了")
-        }
-        // ③ 充电成本构成（v0.25.0）——
-        // 只在**配了电价**时才拉（没配就没必要算）。
-        if (settings.currentRates.configured) {
-            runCatching {
-                withContext(Dispatchers.IO) { api.costSummary(settings.carId, costPeriod) }
-            }.onSuccess {
-                costSummary = it
-            }.onFailure {
-                costSummary = null
+        // 三个请求互不依赖 ⇒ 并行（原来串行：电池与成本要等统计回来才开始）。
+        val periodAtLoad = periodIndex
+        coroutineScope {
+            val statsJob = async(Dispatchers.IO) { runCatchingCancellable { api.stats(settings.carId, apiPeriod) } }
+            val batteryJob = async(Dispatchers.IO) { runCatchingCancellable { api.battery(settings.carId) } }
+            val costJob = if (settings.currentRates.configured) {
+                async(Dispatchers.IO) { runCatchingCancellable { api.costSummary(settings.carId, costPeriod) } }
+            } else {
+                null
             }
-        } else {
-            costSummary = null
+
+            val statsResult = statsJob.await()
+            val batteryResult = batteryJob.await()
+            val costResult = costJob?.await()
+
+            // 等结果期间切了时间段（或切走页面）⇒ 旧段的迟到结果不写（否则旧数据配新标题）。
+            if (periodAtLoad != periodIndex) return@coroutineScope
+
+            // ① 统计（里程/能耗/充入量）—— 主数据
+            statsResult.onSuccess {
+                stats = it
+                loadedPeriod = periodAtLoad
+                error = null
+            }.onFailure {
+                error = it as? com.teslamate.app.UserFacingException
+                    ?: com.teslamate.app.UserFacingException(it.message ?: "出错了")
+            }
+            // ② 电池健康 —— 独立的次要数据，失败只降级自己
+            batteryResult.onSuccess {
+                battery = it
+                batteryError = null
+            }.onFailure {
+                batteryError = it as? com.teslamate.app.UserFacingException
+                    ?: com.teslamate.app.UserFacingException(it.message ?: "出错了")
+            }
+            // ③ 充电成本构成（v0.25.0）—— 只在配了电价时才拉（没配就没必要算）。
+            if (costResult == null) {
+                costSummary = null
+            } else {
+                costResult.onSuccess { costSummary = it }.onFailure { costSummary = null }
+            }
         }
     }
 
@@ -245,7 +255,7 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
     LaunchedEffect(api, settings.carId) {
         if (api == null || energyProfileLoaded) return@LaunchedEffect
         energyProfileLoading = true
-        runCatching {
+        runCatchingCancellable {
             withContext(Dispatchers.IO) { api.energyProfile(settings.carId) }
         }.onSuccess {
             energyProfile = it
