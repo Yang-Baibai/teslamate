@@ -10,6 +10,55 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-26（运维 · 公网 HTTPS 入口上线：复用 Tailscale Funnel 路径挂载，车况 App 外网无需装任何额外 App）
+
+> 目标（车主 2026-12-26）：「不需要单独一个 App，手机上可以直接通过车况 App 访问到数据」。
+> 背景：IPv6 直连还差电信网关超管口令放行 443/8443（未拿到）⇒ 先用**已在运行的 Tailscale Funnel** 作为公网 HTTPS 入口。
+> 未动线上容器 / `.env` / App 版本号 / Android 源码（另一任务正在改名并重建 APK，本段只动文档与新增运维脚本）。
+
+### 一、做了什么
+
+- **Funnel 443 新增三条路径挂载**（保留 `/` 公钥目录与 8443 遥测转发不动；需本地管理员）：
+  - `/api` → `http://127.0.0.1:8090/api`（App 全部 API，Bearer 鉴权）
+  - `/apk` → `http://127.0.0.1:8090/apk`（APK 下载，短时效 HMAC 签名）
+  - `/healthz` → `http://127.0.0.1:8090/healthz`（最小健康检查）
+- 新增 `scripts/funnel-public-entry.ps1`（`-Action Status|Apply|Rollback|Verify`；Apply 前备份配置到 `C:\ProgramData\TeslaMate-IPv6\funnel-backup-*.json`；主机名自动取自 `tailscale status --json`）。
+- 文档：`docs/29` 顶部现行状态 + §0 就地订正 + 新增 §13；`docs/手机客户端使用说明.md`（§1/§3.3/§4/§5/§6/§7）；`docs/operations.md`（§1.2/§5/§8.5）；`docs/architecture.md`；`docs/ROADMAP.md`；`docs/INDEX.md`；`docs/adr.md` #157。
+
+### 二、为什么选 Funnel
+
+- Funnel 本身就是公网 HTTPS（`*.ts.net`），**外网访问者不需要装 Tailscale 客户端**（与 Tailscale VPN 组网不同）⇒ 满足「手机不装任何额外 App」。
+- 本机已在运行 Funnel；零成本、无需新账号/域名、无需路由器放行入站端口；TLS 由 Tailscale 自动签发/续期；配置持久化在 tailscaled（服务 Automatic 自启）。
+- 备选 Cloudflare Tunnel 需车主第三方账号/域名；IPv6 直连仍等网关口令（保留可选）。
+
+### 三、实测（2026-12-26）
+
+- 本机 + **外部网络（MiniMax 服务器）** `GET https://<TS_HOST>/healthz` → 200 `{"status":"ok"}`；外部 `GET /api/v1/cars` 无令牌 → 401。
+- 带令牌 `GET /api/v1/health` → 200；`GET /api/v1/app/latest` → `apk_url` 基址 `https://<TS_HOST>/apk/teslamate-app.apk` 且含 `exp`+`sig`。
+- 签名 APK `HEAD` → 200（`application/vnd.android.package-archive`，19,236,185 bytes）；无签名 → 403；公钥 → 200；`/grafana`、`/etc/passwd`、`/apk/../.env` → 404。
+- `Restart-Service Tailscale` 后配置保留、`/healthz` 200、公钥 200；443 证书 Let's Encrypt（CN=`<TS_HOST>`，约 90 天，Tailscale 自动续期）。
+- 线上容器未动（7 个容器状态与改动前一致）；`/healthz`、`/api/v1/health` 正常。
+
+### 四、车主最小动作
+
+- 手机上打开车况 App → 设置 → 服务器地址填 `https://<TS_HOST>`（无端口/路径）→ 测试连接 → 保存；**无需安装任何额外 App**，令牌不变。
+- 家里 WiFi 继续可用 `http://<电脑IP>:8090`（不回归）。
+
+### 五、回滚
+
+- 管理员：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/funnel-public-entry.ps1 -Action Rollback`（只移除三条挂载；`/` 公钥与 8443 遥测保留）。
+- 手动等价：`tailscale funnel --set-path /api off` / `/apk off` / `/healthz off`；⚠️ 不要 `tailscale funnel --https=443 off`（会连根路径公钥一起关）。
+- App 服务器地址改回 `http://<电脑IP>:8090` 即可；备份配置在 `C:\ProgramData\TeslaMate-IPv6\funnel-backup-*.json`。
+
+### 六、限制
+
+- 依赖 Tailscale 控制面/Funnel 入口；家机离线/休眠则不可用（与单机宿主一致）；Funnel 有免费带宽限制。
+- `/api/v1/*` 公网可达（48 位十六进制 Bearer 令牌保护）；令牌泄露按 docs/29 §6.3 轮换。
+- IPv6 直连仍未启用（等电信网关超管口令）。
+
+### 七、版本号 / ADR 边界
+
+- 本段未动 App 版本号（发布时线上为 187 / 0.179.0）；ADR 新增 **#157**（下一个从 #158 起）。
 ## 2026-12-19（v0.245.0 · **收口发版**：阶段⑥ 去 Tailscale 独立远程访问方案/代码/脚本 ＋ `/apk/` 短时效签名 ＋ 阶段⑦-A 客户端体验项 · App **187 / 0.179.0**）
 
 > 本轮是**收口发版轮**：分支 `feat/auto-20261218-72e93b92` 的三轮开发（v0.242.0 方案/文案 → v0.243.0 `/apk/` 签名与 IPv6 运维脚本 → v0.244.0 阶段⑦-A 客户端体验项）**合入 master ＋ 推送远端 ＋ 一次发版**。

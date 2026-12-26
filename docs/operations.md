@@ -15,7 +15,7 @@ docker compose ps             # 查看状态；database 应显示 (healthy)
 ### 1.2 手机 App 连接信息
 | 项目 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；外出：现行 Tailscale 组网后 `http://<电脑Tailscale IP>:8090`；**迁移目标（docs/29，零成本 IPv6 直连）**：`https://<IPV6_HOST>`（仅支持 IPv6 的网络可达；迁移完成前仍按旧值） |
+| 服务器地址 | 家里 WiFi：`http://<电脑IP>:8090`（`ipconfig` 查 IPv4）；**外出（2026-12-26 起现行）**：`https://<Tailscale 主机名>.ts.net`（Tailscale Funnel 公网 HTTPS 入口，手机**不用装 Tailscale**，见 docs/29 §13）；旧 Tailscale 组网 `http://<电脑Tailscale IP>:8090` 保留作回滚；IPv6 直连（docs/29，`https://<IPV6_HOST>`）未启用（等网关口令） |
 | 令牌 | `.env` 文件中 `API_TOKEN=` 的值 |
 | 换令牌 | 改 `.env` → `docker compose up -d api` → App 设置页同步修改 |
 
@@ -187,7 +187,7 @@ curl -sI http://localhost:8090/apk/teslamate-app.apk | head -n 1
    > 该行的口令字面值已按用户要求保留原文，未做脱敏改写——这是刻意决定，不是疏漏。
 3. **Grafana 匿名 Admin**：`GF_AUTH_ANONYMOUS_ENABLED=true` 且角色 Admin。局域网便利性优先；若需收紧，置 false 并用 admin 账号登录。
 4. ~~**无自动备份**~~ ✅ **2026-10-16 已解决**：Windows 计划任务 `TeslaMate-WeeklyDBBackup`，每周日 03:00 自动执行 `scripts/backup-weekly.sh`（备份 + 轮转 + 写日志）。详见 §9。手动补备份仍用 §2.1 的 `backup-db.sh`。
-5. **API 明文 HTTP**：限定局域网 + 现行 Tailscale 隧道内使用；严禁将 8090/3000/4000 直接端口映射到公网。公网化按 [docs/29](29-独立远程访问方案.md) 只开放 443/8443（IPv6 直连）；`/apk/` 短时效签名保护已在 v0.243.0 实现（无签名/过期 403），其余安全项（API_TOKEN 复核、路由器只放 443/8443）在开放前逐项核对。
+5. **API 明文 HTTP**：限定局域网 + 现行 Tailscale 隧道内使用；严禁将 8090/3000/4000 直接端口映射到公网。公网化按 [docs/29](29-独立远程访问方案.md) 只开放 443/8443（IPv6 直连）；`/apk/` 短时效签名保护已在 v0.243.0 实现（无签名/过期 403），其余安全项（API_TOKEN 复核、路由器只放 443/8443）在开放前逐项核对。⚠️ **2026-12-26 现行公网入口**：经 **Tailscale Funnel 443** 路径挂载 `/api`、`/apk`、`/healthz`（HTTPS，证书由 Tailscale 自动续期；`/api` 仍 Bearer 鉴权、`/apk` 仍短时效签名），根路径仅公钥静态托管，8443 仍 raw TCP → fleet-telemetry；8090/3000/4000/5432/1883/9090 仍未暴露到公网（见 docs/29 §13）。
 
 ## 6. 改密钥操作指南（如需）
 
@@ -233,6 +233,10 @@ docker compose up -d        # 让 teslamate/grafana/api 拿到新密码
 > netsh portproxy 8443 → fleet-telemetry；初稿设想的 VPS frp 已否决），视公网仅 443/8443，见
 > [docs/29-独立远程访问方案.md](29-独立远程访问方案.md)。迁移完成前线上仍以本节为准；
 > 迁移完成后本节保留作历史，并把「Tailscale 是必要条件」就地标注订正。
+>
+> ✅ **2026-12-26 现行（已上线）**：外网访问已改为 **Tailscale Funnel 公网 HTTPS 入口**（`https://<Tailscale 主机名>.ts.net`）——
+> 外网访问者（手机）**不需要装 Tailscale 客户端**；App 只改服务器地址；`scripts/funnel-public-entry.ps1` 管 Apply/Status/Verify/Rollback，
+> 详见 [docs/29 §13](29-独立远程访问方案.md)。本节旧 Tailscale 组网方案保留作回滚/历史；IPv6 直连仍未启用（等电信网关超管口令）。
 
 ### 当前状态（2026-10-16 实测更新）
 
@@ -244,6 +248,10 @@ docker compose up -d        # 让 teslamate/grafana/api 拿到新密码
 **App 连的是什么**：手机上服务器地址是 `http://<主机名>:8090`，即 **Tailscale MagicDNS
 主机名**，解析到 `<tailscale IP>`。因此 Tailscale 是必要条件。局域网 IP `<局域网IP>:8090`
 虽然从手机 TCP 可达，但只在家里有效——**不要改成局域网 IP**，核心需求是外出也能用。
+
+> ⚠️ **2026-12-26 就地订正**：上面「Tailscale 是必要条件 / 不要改成局域网 IP」是旧方案（手机装 Tailscale 客户端）时期的结论；
+> 现行外网入口是 Tailscale Funnel 公网 HTTPS（手机不用装 Tailscale，App 地址填 `https://<Tailscale 主机名>.ts.net`）；
+> 家里 WiFi 仍可用 `http://<局域网IP>:8090`。旧 Tailscale 客户端组网仅作回滚。
 
 ### 修复记录：外出断连 → 已解决
 
