@@ -17,7 +17,7 @@
                                    │                   │
                           局域网浏览器 │                   │ HTTPS（目标）／HTTP+Tunnel（现行）
                                    │        ┌──────────┴──────────┐
-                                   │        │ 公网入口（见 docs/29）│ ← 现行：Tailscale；目标：IPv6 直连 → Caddy/portproxy
+                                   │        │ 公网入口（见 docs/29）│ ← 现行：Tailscale Funnel 路径挂载（HTTPS，手机无需装 App）；目标：IPv6 直连
                                    │        └──────────┬──────────┘
                                    │                   │
                               家里 WiFi ◀──────────── Android App（毛豆车况）
@@ -28,6 +28,10 @@
 > 免费 DuckDNS AAAA ＋ Let's Encrypt DNS-01（lego）＋ 家侧 Caddy 443 ＋ netsh portproxy 8443 → fleet-telemetry，
 > 公网仅 443/8443；App 仅支持 IPv6 的网络可达；Tesla 遥测纯 IPv6 支持未核实（降级见 docs/29 §5），见
 > [docs/29-独立远程访问方案.md](29-独立远程访问方案.md)。迁移完成前，手机链路以本节 ＋ operations §8.5 为准。
+>
+> ✅ **2026-12-26 现行**：IPv6 直连仍未启用（等电信网关超管口令放行 443/8443）⇒ 外网访问先用**已在运行的 Tailscale Funnel**：
+> 443 上路径挂载 `/api`、`/apk`、`/healthz` → 127.0.0.1:8090（根路径公钥与 8443 遥测转发保持原样）；
+> 手机**不装任何额外 App**，App 服务器地址填 `https://<Tailscale 主机名>.ts.net` 即可（任意网络可达）。详见 [docs/29 §13](29-独立远程访问方案.md)。
 
 ## 2. 设计决策与理由
 
@@ -136,6 +140,6 @@ Tailscale 的 DERP 探测走直连 UDP（Clash 未开 TUN 抓不到），高延�
 ## 4. 安全模型与遗留风险
 - API：Bearer Token（constant-time 比对）、错误信息不带堆栈、数据库只读账号权限（复用 teslamate 账号，未来可收紧为只读角色）。
 - 高德 Key / API Token / 铭牌容量等敏感配置只在 `.env`，永不出服务端；已加 `.gitignore` + 提交前密钥扫描。
-- 明文 HTTP 的边界：局域网（家庭 WiFi，可接受）+ 现行 Tailscale 隧道（WireGuard 加密，可接受）。**不要**把 8090/3000/4000 端口直接映射到公网。去 Tailscale 后（docs/29 IPv6 直连）公网只开放 443（HTTPS）与 8443（遥测 raw TCP mTLS，portproxy 透传），其余端口仍只在局域网/回环；仅支持 IPv6 的网络可达。
+- 明文 HTTP 的边界：局域网（家庭 WiFi，可接受）+ 旧 Tailscale 隧道（WireGuard 加密，回滚用）。**不要**把 8090/3000/4000 端口直接映射到公网。去 Tailscale 后（docs/29 IPv6 直连）公网只开放 443（HTTPS）与 8443（遥测 raw TCP mTLS，portproxy 透传），其余端口仍只在局域网/回环；仅支持 IPv6 的网络可达。⚠️ **2026-12-26 现行**：公网入口 = Tailscale Funnel 443 路径挂载 `/api`、`/apk`、`/healthz`（HTTPS 证书由 Tailscale 自动续期；`/api` Bearer 鉴权、`/apk` 短时效签名），根路径只托管公钥、8443 仍 raw TCP 转发；8090/3000/4000/5432/1883/9090 不暴露（见 docs/29 §13）。
 - APK 下载端点 `/apk/`：**v0.243.0 起已改为短时效签名 URL**（此前免鉴权靠 Tailscale 隧道隔离，已订正）——`/api/v1/app/latest` 下发 `exp`+`sig`（15 分钟 HMAC-SHA256，密钥 `APK_SIGN_SECRET` 或回退 `API_TOKEN`），无签名/过期 403；见 [docs/29 §6.2](29-独立远程访问方案.md)。
 - 遗留（见 operations.md §5）：`.env` 中 ChangeMe 弱密码×2、Grafana 匿名 Admin、`database/` 在 OneDrive 目录内、模拟器 headless 启动不稳。

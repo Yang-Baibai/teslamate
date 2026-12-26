@@ -93,6 +93,91 @@
 ### 六、版本号边界
 
 - **App 号**：**188 / 0.180.0** 已用 ⇒ 下一个动 App 的版本从 **189 / 0.181.0** 起。
+## 2026-12-26（运维 · IPv6 入站放行尝试导致家里断网，已全部回滚：端口过滤恢复「使能=关 / 黑名单」）
+
+> 事故与回滚记录（车主 2026-12-26 20:0x 紧急要求回滚；口令不落盘）。
+
+### 一、改了什么（已全部回滚）
+
+- 网关：中国电信 ZXHN F6610T-G（`http://192.168.1.1:8080`，车主已登录的 Edge 会话；正确超管账号 `superadmin`）。
+- 页面：安全 → 端口过滤（`sec_para_filterout_conf_t.gch`）。
+- 新增两条**白名单**规则：使能=是、协议 TCP、地址类型 IPV6、源地址空、目的地址=本机稳定 IPv6 `240e:3be:3244:bb0:c89e:f2a1:c33f:e72b`、目的端口 443 / 8443。
+- 基础配置：修改前 `使能=关(0) / 模式=黑名单(0)` ⇒ 修改后 `使能=开(1) / 模式=白名单(1)`。
+- 未改其它任何字段：防火墙页（IPv4 等级=中(2)、DoS=关(0)、启用IPV6 SESSION=开(1)、PortScan=0）、虚拟服务器页、DHCP/路由/DDNS 均只读未动；本机侧未改防火墙/portproxy/容器/`.env`。
+
+### 二、为什么会导致断网
+
+- 「端口过滤」是**全局 WAN→LAN 过滤**，白名单模式只放行命中规则的入站包 ⇒ 其它设备/端口的 WAN→LAN 回包一并被丢弃 ⇒ 全屋设备断网。网关没有独立的「IPv6 防火墙按规则放行」入口（虚拟服务器仅 IPv4）。
+
+### 三、回滚与验证（2026-12-26 20:0x）
+
+- 车主先自行删掉两条白名单规则；随后回读网关：基础配置已 `使能=关`，模式仍停在白名单(1) ⇒ 已改回 `黑名单(0)` 并 Apply，再次回读 `使能=关 / 模式=黑名单(0)`、黑名单/白名单列表均空。
+- 防火墙页字段回读与修改前记录一致；虚拟服务器列表为空。
+- 连通性复测（本机）：网关 `192.168.1.1` → 200；`223.5.5.5` ping 2/2 通（7~8ms）；`www.baidu.com` ping 通、`https://www.baidu.com` IPv4 → 200；`https://test6.ustc.edu.cn` IPv6 → 200；Funnel `https://<TS_HOST>/healthz` → 200；本机 API `http://127.0.0.1:8090/healthz` → 200。
+- ⇒ **结论：不在网关「端口过滤」启用白名单模式放行 IPv6 入站**；IPv6 直连不再推进，公网入口继续用 Funnel（§13）。
+
+### 四、版本号 / ADR 边界
+
+- 本段只改文档，未动 App 版本号、`.env`、容器、Android 源码；工作树 `feat/funnel-public-entry-20261226`。
+
+## 2026-12-26（运维 · 公网 HTTPS 入口上线：复用 Tailscale Funnel 路径挂载，车况 App 外网无需装任何额外 App）
+
+> 目标（车主 2026-12-26）：「不需要单独一个 App，手机上可以直接通过车况 App 访问到数据」。
+> 背景：IPv6 直连还差电信网关超管口令放行 443/8443（未拿到）⇒ 先用**已在运行的 Tailscale Funnel** 作为公网 HTTPS 入口。
+> 未动线上容器 / `.env` / App 版本号 / Android 源码（另一任务正在改名并重建 APK，本段只动文档与新增运维脚本）。
+
+### 一、做了什么
+
+- **Funnel 443 新增三条路径挂载**（保留 `/` 公钥目录与 8443 遥测转发不动；需本地管理员）：
+  - `/api` → `http://127.0.0.1:8090/api`（App 全部 API，Bearer 鉴权）
+  - `/apk` → `http://127.0.0.1:8090/apk`（APK 下载，短时效 HMAC 签名）
+  - `/healthz` → `http://127.0.0.1:8090/healthz`（最小健康检查）
+- 新增 `scripts/funnel-public-entry.ps1`（`-Action Status|Apply|Rollback|Verify`；Apply 前备份配置到 `C:\ProgramData\TeslaMate-IPv6\funnel-backup-*.json`；主机名自动取自 `tailscale status --json`）。
+- 文档：`docs/29` 顶部现行状态 + §0 就地订正 + 新增 §13；`docs/手机客户端使用说明.md`（§1/§3.3/§4/§5/§6/§7）；`docs/operations.md`（§1.2/§5/§8.5）；`docs/architecture.md`；`docs/ROADMAP.md`；`docs/INDEX.md`；`docs/adr.md` #157。
+
+### 二、为什么选 Funnel
+
+- Funnel 本身就是公网 HTTPS（`*.ts.net`），**外网访问者不需要装 Tailscale 客户端**（与 Tailscale VPN 组网不同）⇒ 满足「手机不装任何额外 App」。
+- 本机已在运行 Funnel；零成本、无需新账号/域名、无需路由器放行入站端口；TLS 由 Tailscale 自动签发/续期；配置持久化在 tailscaled（服务 Automatic 自启）。
+- 备选 Cloudflare Tunnel 需车主第三方账号/域名；IPv6 直连仍等网关口令（保留可选）。
+
+### 三、实测（2026-12-26）
+
+- 本机 + **外部网络（MiniMax 服务器）** `GET https://<TS_HOST>/healthz` → 200 `{"status":"ok"}`；外部 `GET /api/v1/cars` 无令牌 → 401。
+- 带令牌 `GET /api/v1/health` → 200；`GET /api/v1/app/latest` → `apk_url` 基址 `https://<TS_HOST>/apk/teslamate-app.apk` 且含 `exp`+`sig`。
+- 签名 APK `HEAD` → 200（`application/vnd.android.package-archive`，19,236,185 bytes）；无签名 → 403；公钥 → 200；`/grafana`、`/etc/passwd`、`/apk/../.env` → 404。
+- `Restart-Service Tailscale` 后配置保留、`/healthz` 200、公钥 200；443 证书 Let's Encrypt（CN=`<TS_HOST>`，约 90 天，Tailscale 自动续期）。
+- 线上容器未动（7 个容器状态与改动前一致）；`/healthz`、`/api/v1/health` 正常。
+
+### 四、车主最小动作
+
+- 手机上打开车况 App → 设置 → 服务器地址填 `https://<TS_HOST>`（无端口/路径）→ 测试连接 → 保存；**无需安装任何额外 App**，令牌不变。
+- 家里 WiFi 继续可用 `http://<电脑IP>:8090`（不回归）。
+
+### 五、回滚
+
+- 管理员：`pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/funnel-public-entry.ps1 -Action Rollback`（只移除三条挂载；`/` 公钥与 8443 遥测保留）。
+- 手动等价：`tailscale funnel --set-path /api off` / `/apk off` / `/healthz off`；⚠️ 不要 `tailscale funnel --https=443 off`（会连根路径公钥一起关）。
+- App 服务器地址改回 `http://<电脑IP>:8090` 即可；备份配置在 `C:\ProgramData\TeslaMate-IPv6\funnel-backup-*.json`。
+
+### 六、限制
+
+- 依赖 Tailscale 控制面/Funnel 入口；家机离线/休眠则不可用（与单机宿主一致）；Funnel 有免费带宽限制。
+- `/api/v1/*` 公网可达（48 位十六进制 Bearer 令牌保护）；令牌泄露按 docs/29 §6.3 轮换。
+- IPv6 直连仍未启用（等电信网关超管口令）。
+
+### 七、版本号 / ADR 边界
+
+- 本段未动 App 版本号（发布时线上为 187 / 0.179.0）；ADR 新增 **#157**（下一个从 #158 起）。
+
+### 八、IPv6 直连尝试（2026-12-26，未放行）
+
+- 车主提供电信网关超管口令（仅本次使用，不落盘）⇒ 以 `telecomadmin` 向 `http://192.168.1.1/cgi-bin/luci`（字段 `username`+`psd`）提交一次返回「密码错误」；ZTE 侧 `http://192.168.1.1:8080/login.cgi` 显示错误登录次数已达 3 次、延时校验 ⇒ 立即停止不再重试。
+- 只读确认：网关型号 **ZXHN F6610T-G**；`:8080/maintain` 为「快速装维」页（无 IPv6 防火墙入口）；网关仅开放 80/8080。
+- 本机就绪度：WLAN 稳定公网 IPv6 存在（约 18h 寿命）；`.env.ipv6` 四项已填；`TeslaMate-IPv6-DDNS` 任务 Ready/result=0；防火墙规则 `TeslaMate-IPv6-TCP-443/8443` 已启用；`portproxy ::8443→127.0.0.1:4443` 已存在；**Caddy 未运行、LE 证书未签发、`lego-data`/`Caddyfile` 不存在**（`setup-ipv6-stack.ps1` / `renew-ipv6-cert.ps1` 未执行）。
+- 结论：IPv6 直连仍卡在网关入站放行（口令被拒/锁定延时）；现行公网入口继续用 §13 的 Funnel 方案。
+- 🔴 **2026-12-26 20:05 就地订正**：上述「`telecomadmin` 被拒」是账号用错——正确超管账号是 `superadmin`（车主自行登录成功）。随后在网关「端口过滤」尝试白名单放行 443/8443 时**导致全屋断网**，车主自行删规则；已完成回滚（`使能=关 / 模式=黑名单`，列表为空）并复测上网恢复。**结论改为：不在网关端口过滤做白名单放行，IPv6 直连停止推进**，公网入口只用 §13 Funnel。详见顶部「IPv6 入站放行尝试导致家里断网，已全部回滚」段与 docs/29 §3.2 就地订正。⚠️ 后续启用 IPv6 直连时，Caddy `:443` 会与 Tailscale Funnel 443 监听冲突，且 `renew-ipv6-cert.ps1` 会覆盖 `CERTS_DIR` 遥测证书 ⇒ 需先规划 443 归属与遥测证书再执行。
+- 详见 docs/29 §3.2 尝试记录。
 ## 2026-12-19（v0.245.0 · **收口发版**：阶段⑥ 去 Tailscale 独立远程访问方案/代码/脚本 ＋ `/apk/` 短时效签名 ＋ 阶段⑦-A 客户端体验项 · App **187 / 0.179.0**）
 
 > 本轮是**收口发版轮**：分支 `feat/auto-20261218-72e93b92` 的三轮开发（v0.242.0 方案/文案 → v0.243.0 `/apk/` 签名与 IPv6 运维脚本 → v0.244.0 阶段⑦-A 客户端体验项）**合入 master ＋ 推送远端 ＋ 一次发版**。
