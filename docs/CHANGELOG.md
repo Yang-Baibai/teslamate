@@ -35,7 +35,12 @@
 
 ### 四、验证（实测 / 未做）
 
-- （发版后回填实测结果）
+- ✅ **反馈闸门**：`release-feedback-gate.sh` 放行（待评估 0 条）。
+- ✅ **发版脚本**：`bash scripts/release.sh "App 更名为「毛豆车况」"` 全流程通过 —— `BUILD SUCCESSFUL`、产物 v0.180.0 / code 188、APK 19,236,185 bytes、`.env` 元数据更新、api 重建（CreatedAt 2026-12-26 19:16:32 +0800，running）。
+- ✅ **线上回读**：`/api/v1/app/latest` → `version_code=188`、`version_name=0.180.0`、`mandatory=false`、更新说明「App 更名为「毛豆车况」」、`apk_url` 带 `exp=`+`sig=`（长度 127）；签名 URL 下载 HTTP 200、19,236,185 bytes、Content-Type `application/vnd.android.package-archive`、SHA-256 与 `apk/teslamate-app.apk` 一致（`A32B2B0E…60104BAD`）；`/healthz` → `{"status":"ok"}`。
+- ✅ **APK 核对**：`aapt2 dump badging` → `package: com.teslamate.app`、`versionCode=188`、`versionName=0.180.0`、`application-label='毛豆车况'`；`apksigner` 签名证书 SHA-256 `1d5f3ea3…f355895` 与旧包一致 ⇒ 可覆盖安装。
+- ✅ **冒烟**：`bash scripts/smoke.sh` **61 过 / 0 败**（含客户端闸门 60 项、JVM 单测、服务端闸门 10 项、版本对齐）。
+- ⚠️ **未做**：模拟器版面复核未跑（本轮仅改 launcher 名称，无界面布局改动）；真机安装覆盖未在本机执行（签名与包名一致，手机端打开旧版收到更新弹窗后覆盖安装即可）。
 
 ### 五、回滚方式
 
