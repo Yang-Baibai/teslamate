@@ -79,6 +79,24 @@ var telemetryOfficialFieldNumbers = map[string]int{
 	"HvacRightTemperatureRequest": 202,
 	"HvacSteeringWheelHeatAuto":   203,
 	"HvacSteeringWheelHeatLevel":  204,
+	// ⚠️ **本轮**：电池遥测 16 个字段（官方 proto 编号，2026-12-27 重新拉取核对）。
+	// 固件门槛：本车 2026.26.300.12 ⇒ 260+ 的字段（261/262/263/276）不订阅。
+	"BmsFullchargecomplete":     3,
+	"PackVoltage":               6,
+	"PackCurrent":               7,
+	"NumBrickVoltageMax":        24,
+	"BrickVoltageMax":           25,
+	"NumBrickVoltageMin":        26,
+	"BrickVoltageMin":           27,
+	"NumModuleTempMax":          28,
+	"ModuleTempMax":             29,
+	"NumModuleTempMin":          30,
+	"ModuleTempMin":             31,
+	"BatteryHeaterOn":           55,
+	"LifetimeEnergyUsed":        102,
+	"LifetimeEnergyGainedRegen": 134,
+	"EnergyRemaining":           158,
+	"BMSState":                  160,
 }
 
 // TestTelemetryFieldNamesAreOfficial 我们用的每个字段名都必须在官方名单里。

@@ -89,6 +89,23 @@ var telemetryFieldNames = map[string]string{
 	"HvacPower":                   "空调电源状态",
 	"HvacSteeringWheelHeatAuto":   "方向盘加热自动",
 	"HvacSteeringWheelHeatLevel":  "方向盘加热档位",
+	// ⚠️ 电池这批（本轮新增；字段名与官方 proto 逐字一致，编号见 telemetry_state_test.go）。
+	"PackVoltage":               "电池包电压",
+	"PackCurrent":               "电池包电流",
+	"BMSState":                  "电池管理状态",
+	"BrickVoltageMax":           "砖块最高电压",
+	"BrickVoltageMin":           "砖块最低电压",
+	"NumBrickVoltageMax":        "最高电压砖块编号",
+	"NumBrickVoltageMin":        "最低电压砖块编号",
+	"ModuleTempMax":             "模组最高温度",
+	"ModuleTempMin":             "模组最低温度",
+	"NumModuleTempMax":          "最高温度模组编号",
+	"NumModuleTempMin":          "最低温度模组编号",
+	"BatteryHeaterOn":           "电池加热",
+	"EnergyRemaining":           "剩余能量",
+	"BmsFullchargecomplete":     "电池充满完成",
+	"LifetimeEnergyUsed":        "终身能耗",
+	"LifetimeEnergyGainedRegen": "终身回收能量",
 }
 
 // --------------------------------------------------------------------------
@@ -204,6 +221,8 @@ type telemetryFieldView struct {
 	Field string `json:"field"`
 	// Label 这个字段的中文名（官方 proto 里有 ⇒ 知道就说；不知道就空）。
 	Label string `json:"label"`
+	// Unit 单位 —— 官方 proto 没标这些字段的单位 ⇒ 实车验真前一律 null（不知道）。
+	Unit *string `json:"unit"`
 	// Text 原始文本（字符串去引号；数字/布尔是字面量）。
 	Text string `json:"text"`
 	// Num / Bool 类型化后的值。**认不出类型就是 null**，不硬塞。

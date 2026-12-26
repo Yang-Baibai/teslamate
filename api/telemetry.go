@@ -200,6 +200,26 @@ var telemetryTables = []string{
 		received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 		UNIQUE (vin, field)
 	)`,
+	// ⚠️ **本轮（Gemini 三身份评审裁决）**：遥测**时序**表（只追加，不 UPSERT）。
+	//
+	// 为什么是单表不分区：单车 90 天不足百万行（<100MB），Postgres 单表 + 复合索引
+	// 足够；按月分区与会话聚合表本轮砍掉（过度设计）。
+	//
+	// ⚠️ 写入由 telemetryStoreSeries 的三道防线把关（retained 拦截 / 在线闸门 /
+	//    精确值变化去重）；这里不设 UNIQUE —— 防重由消费层内存状态机完成。
+	`CREATE TABLE IF NOT EXISTS tm_telemetry_series (
+		id BIGSERIAL PRIMARY KEY,
+		vin TEXT NOT NULL,
+		field TEXT NOT NULL,
+		value_text TEXT NOT NULL DEFAULT '',
+		value_num DOUBLE PRECISION,
+		value_bool BOOLEAN,
+		received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`,
+	`CREATE INDEX IF NOT EXISTS tm_telemetry_series_vin_field_at_idx
+		ON tm_telemetry_series (vin, field, received_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS tm_telemetry_series_received_at_idx
+		ON tm_telemetry_series (received_at)`,
 }
 
 // ensureTelemetryTables 建表。失败不致命（只告警）。
@@ -210,7 +230,7 @@ func ensureTelemetryTables(ctx context.Context) {
 			return
 		}
 	}
-	log.Printf("✅ 遥测数据表就绪（tm_vehicle_alerts / tm_telemetry_errors / tm_telemetry_connectivity / tm_telemetry_vehicle_data）")
+	log.Printf("✅ 遥测数据表就绪（tm_vehicle_alerts / tm_telemetry_errors / tm_telemetry_connectivity / tm_telemetry_vehicle_data / tm_telemetry_series）")
 }
 
 // --------------------------------------------------------------------------
@@ -384,6 +404,11 @@ func startTelemetryIngest(ctx context.Context) {
 	base := strings.Trim(strings.TrimSpace(getenv("TELEMETRY_MQTT_TOPIC_BASE", telemetryDefaultTopicBase)), "/")
 	topics := telemetryTopics(base)
 
+	// ⚠️ 时序落盘的启动准备：恢复车端在线状态（内存态）+ 去重回填 + 每日清理。
+	seedTelemetryCarStatus(ctx)
+	seedTelemetrySeriesCache(ctx)
+	startTelemetrySeriesCleanup(ctx)
+
 	opts := mqtt.NewClientOptions().
 		AddBroker(broker).
 		SetClientID("teslamate-api-telemetry").
@@ -403,7 +428,7 @@ func startTelemetryIngest(ctx context.Context) {
 		log.Printf("✅ 已连上遥测 broker %s", broker)
 		for topic := range topics {
 			tok := c.Subscribe(topic, telemetryMQTTQoS, func(_ mqtt.Client, m mqtt.Message) {
-				telemetryHandleMessage(base, m.Topic(), m.Payload())
+				telemetryHandleMessage(base, m.Topic(), m.Payload(), m.Retained())
 			})
 			if !tok.WaitTimeout(10 * time.Second) {
 				log.Printf("⚠️  订阅超时：%s", topic)
@@ -476,7 +501,7 @@ func telemetryClassify(base, topic string) (telemetryKind, string, string, bool)
 // telemetryHandleMessage 分发一条 MQTT 消息。
 //
 // ⚠️ 解析失败**只记日志不 panic** —— 一条脏消息不该把整条数据流带走。
-func telemetryHandleMessage(base, topic string, payload []byte) {
+func telemetryHandleMessage(base, topic string, payload []byte, retained bool) {
 	telemetryState.mu.Lock()
 	telemetryState.messages++
 	telemetryState.mu.Unlock()
@@ -543,6 +568,8 @@ func telemetryHandleMessage(base, topic string, payload []byte) {
 		telemetryState.mu.Unlock()
 		telemetryState.noteCarMessage()
 		telemetryStoreField(vin, name, payload)
+		// ⚠️ 时序落盘（三道防线在 telemetryStoreSeries 里：retained / 在线 / 值变化）
+		telemetryStoreSeries(vin, name, payload, retained)
 	}
 }
 

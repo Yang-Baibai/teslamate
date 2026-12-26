@@ -176,6 +176,37 @@ var telemetryFields = map[string]any{
 	"HvacRightTemperatureRequest": map[string]any{"interval_seconds": 300},
 	"HvacSteeringWheelHeatAuto":   map[string]any{"interval_seconds": 300},
 	"HvacSteeringWheelHeatLevel":  map[string]any{"interval_seconds": 300},
+
+	// ⚠️ **电池遥测（Gemini 三身份评审裁决 · 本轮）**：16 个字段。
+	//
+	// 字段名与编号来自官方 proto（2026-12-27 重新拉取 protos/vehicle_data.proto 核对）：
+	//   BmsFullchargecomplete=3  PackVoltage=6  PackCurrent=7
+	//   NumBrickVoltageMax=24  BrickVoltageMax=25  NumBrickVoltageMin=26  BrickVoltageMin=27
+	//   NumModuleTempMax=28  ModuleTempMax=29  NumModuleTempMin=30  ModuleTempMin=31
+	//   BatteryHeaterOn=55  LifetimeEnergyUsed=102  LifetimeEnergyGainedRegen=134
+	//   EnergyRemaining=158  BMSState=160
+	//
+	// ⚠️ 固件门槛（官方 proto 注释原文：fields 260-269 需 2026.32）：
+	//    本车实测固件 2026.26.300.12 ⇒ 261/262/263/276 **本轮不订阅**（订了也永远不来）。
+	// ⚠️ 官方 proto 没写这些字段的单位/阈值 ⇒ 本轮只落原始值，**不写死单位**。
+	// ⚠️ 间隔按裁决：PackVoltage/PackCurrent 15s；BMSState 与砖块电压 30s；
+	//    模组温度 / BatteryHeaterOn / EnergyRemaining 60s；三个慢变量 300s。
+	"PackVoltage":               map[string]any{"interval_seconds": 15},
+	"PackCurrent":               map[string]any{"interval_seconds": 15},
+	"BMSState":                  map[string]any{"interval_seconds": 30},
+	"BrickVoltageMax":           map[string]any{"interval_seconds": 30},
+	"BrickVoltageMin":           map[string]any{"interval_seconds": 30},
+	"NumBrickVoltageMax":        map[string]any{"interval_seconds": 30},
+	"NumBrickVoltageMin":        map[string]any{"interval_seconds": 30},
+	"ModuleTempMax":             map[string]any{"interval_seconds": 60},
+	"ModuleTempMin":             map[string]any{"interval_seconds": 60},
+	"NumModuleTempMax":          map[string]any{"interval_seconds": 60},
+	"NumModuleTempMin":          map[string]any{"interval_seconds": 60},
+	"BatteryHeaterOn":           map[string]any{"interval_seconds": 60},
+	"EnergyRemaining":           map[string]any{"interval_seconds": 60},
+	"BmsFullchargecomplete":     map[string]any{"interval_seconds": 300},
+	"LifetimeEnergyUsed":        map[string]any{"interval_seconds": 300},
+	"LifetimeEnergyGainedRegen": map[string]any{"interval_seconds": 300},
 }
 
 // --------------------------------------------------------------------------
