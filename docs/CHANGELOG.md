@@ -45,6 +45,14 @@
 - App 侧改动：发下一个版本（不能把 versionCode 降回 188，App 只认 `remote > local`）恢复 6 s/20 s 并去掉重试；服务端/Funnel/容器无改动无需回滚。
 
 
+### 五、发版与线上验证（2026-12-26 20:49–20:5x）
+
+- 发版：`bash scripts/release.sh "外网偶发超时修复：连接超时放宽到 15 秒、读取 30 秒、GET 自动重试一次"` 全流程通过；构建产物 v0.181.0 / code 189；APK 19,236,185 bytes，SHA-256 `D10B69C50FAEA3BE6D3E4097D74382B57D4DC4C4534A8D86A5D87E059DE67A98`；`aapt2 dump badging` → package `com.teslamate.app`、versionCode 189、versionName 0.181.0、label「毛豆车况」；包名与签名不变可覆盖安装。
+- 线上回读（本机 + 公网路径）：`/api/v1/app/latest` → `version_code=189`、`version_name=0.181.0`、更新说明一致；公网路径 `apk_url` 主机为 `<TS_HOST>` 且带 `exp`+`sig`；`/healthz` → 200（公网路径 1.27 s）。
+- 冒烟：`bash scripts/smoke.sh` **61 过 / 0 败**（含客户端闸门 60 项、版本对齐 189、JVM 单测、服务端闸门 10 项）。
+- ⚠️ **未做**：真机/蜂窝网络实测（待车主更新后验证）；模拟器版面未跑（仅网络层改动，无界面布局变化）。
+- 发版注意：工作树跑过单测后构建目录 mtime 比主仓库新 ⇒ `sync-app-build-dir.sh` 防呆报红；已逐文件核对两边源码（规范化换行后 0 差异）后用 `SKIP_NEWER_CHECK=1` 同步（方向仍为仓库→构建目录）。
+
 ## 2026-12-26（v0.246.0 · App 更名「毛豆车况」· App **188 / 0.180.0**）
 
 > ⚠️ **只做改名**：不动 UI、不改包名 `com.teslamate.app`、不改服务端逻辑。
