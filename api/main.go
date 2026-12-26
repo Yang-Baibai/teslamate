@@ -250,6 +250,9 @@ func main() {
 	// ⚠️ **v0.81.0**：遥测的**车辆实况**（解读后的胎压 / 车窗 / 门 / 哨兵 / 温度 / 充电上限）。
 	// 与上面的 telemetry_state 分工：那个给原始字段流，这个给能直接用的结论。
 	mux.HandleFunc("GET /api/v1/cars/{id}/telemetry_vehicle", auth(handleTelemetryVehicle))
+	// ⚠️ **本轮（Gemini 三身份评审裁决）**：遥测时序只读查询（tm_telemetry_series）。
+	// 收口轮实车验真 / 脚本导出 / 后续电池深度分析用；本轮 App 不调用。
+	mux.HandleFunc("GET /api/v1/cars/{id}/telemetry_history", auth(handleTelemetryHistory))
 	mux.HandleFunc("GET /api/v1/app/latest", auth(handleAppLatest))
 	// ⚠️ **v0.100.0：用户反馈**（迭代闭环的「问题从哪来」）。
 	//   GET  → 读反馈列表（新的在前，可按状态筛）
