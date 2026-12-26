@@ -20,7 +20,7 @@
 ### 一、做了什么
 
 1. **分支合入**（三个 `--no-ff` merge commit）：funnel（公网入口运维文档 + `scripts/funnel-public-entry.ps1`）、auto-20261227（遥测扩面）、app-offline-snapshot（弱网离线快照）；冲突仅 `docs/CHANGELOG.md` 与 `docs/手机客户端使用说明.md` 两处，已按「保留改名后的 App 名 + 合并两边的地址指引」解决。
-2. **遥测扩面 + 时序落盘**（`docs/34`）：`api/fleet_telemetry.go` 订阅字段 34→50（新增 16 个电池字段，编号已进官方名单单测）；新表 `tm_telemetry_series`（retained 拦截 / 在线闸门 / 精确值变化去重 / 90 天清理）；新端点 `GET /api/v1/cars/{id}/telemetry_history`；`/telemetry_state` 新字段带中文标签与 `unit: null`。
+2. **遥测扩面 + 时序落盘**（`docs/34`）：`api/fleet_telemetry.go` 订阅字段 35→51（新增 16 个电池字段，编号已进官方名单单测；docs/34 原写 34→50 是漏数既有字段，已就地订正）；新表 `tm_telemetry_series`（retained 拦截 / 在线闸门 / 精确值变化去重 / 90 天清理）；新端点 `GET /api/v1/cars/{id}/telemetry_history`；`/telemetry_state` 新字段带中文标签与 `unit: null`。
 3. **App 弱网/离线快照 P0 + 记录页优化**：`StatusCache` schema 2→3（归属键为地址+令牌的 SHA-256，不落明文令牌）；首帧快照 + 「上次读到 · X 前 / 正在刷新 / 离线 · 显示上次数据」+「重试」；记录页 6 个 GET 并行 + 同车单飞 + 切车代次守卫；用量页 3 个 GET 并行；`runCatchingCancellable` 不吞协程取消；车况页辅助数据（行程样本/能耗模型）按车只拉一次，靠服务端 `moving_now` 补拉；`tpms_alert/update_pending/data_stale/data_warn` 改可空（null=不知道）；Android 备份排除缓存与令牌文件。
 4. **公网入口运维记录**（`docs/29` §13、ADR #157、`scripts/funnel-public-entry.ps1`）：Tailscale Funnel 路径挂载 `/api` `/apk` `/healthz` 的现行方案与回滚；IPv6 入站放行尝试与网关「端口过滤」白名单导致断网的事故与回滚记录。
 5. **文档对齐**：`docs/32`、`docs/33` 入库；`docs/INDEX.md` 文档列表补 31–34；`docs/34` 顶部状态与开发分支 CHANGELOG 段就地订正（「未发版」→ 已在 v0.248.0 发布）。
@@ -39,7 +39,14 @@
 
 ### 四、验证与发版回读
 
-（发版后回填）
+- **反馈闸门**：`release-feedback-gate.sh` 放行（待评估 0 条）。
+- **发版**：`bash scripts/release.sh "收口发版：遥测扩面与时序落盘、弱网离线快照、记录页并行去重"` 全流程通过（`RELEASE_RC=0`）；构建产物 v0.182.0 / code 190；APK 19,253,742 bytes，SHA-256 `1765db7139cf1b814dec449f05621d5faf56518c058bdde0bfb57f4530a67120`。
+- **闸门/单测**：服务端闸门 **10 过 / 0 败**；客户端闸门 **60 过 / 0 败**；Hermes 闸门 **30 过 / 0 败**；Go 单测（`golang:1.23-alpine` 容器 `go test ./...`）→ `ok teslamate-api`；JVM 单测 **455 项 / 0 失败**；冒烟 **61 过 / 0 败**。
+- **线上回读**：`/api/v1/app/latest` → `version_code=190`、`version_name=0.182.0`、`mandatory=false`、更新说明「收口发版：遥测扩面与时序落盘、弱网离线快照、记录页并行去重」、`apk_url` 带签名（长度 127）；`/healthz` → `{"status":"ok"}`；api 容器重建于 2026-12-27 05:10:02（7 个容器 Up，database healthy）。
+- **遥测建表**：api 启动日志 `✅ 遥测数据表就绪（tm_vehicle_alerts / tm_telemetry_errors / tm_telemetry_connectivity / tm_telemetry_vehicle_data / tm_telemetry_series）`、`✅ 已连上遥测 broker tcp://mosquitto:1883`、`✅ 遥测订阅就绪（5 个主题，前缀 tesla_telemetry）`；DB 回读 `tm_telemetry_series` 表与 3 个索引存在。
+- **下发新遥测配置**（`POST /api/v1/cars/1/fleet_telemetry`）：`sent=true`、`accepted=true`、`synced=false`、`skipped=0`（提示「配置已下发，车端会在下次连后端时采用」）；回读 `GET`：`configured=true`、`key_paired=true`、固件 `2026.26.300`、`fleet_telemetry_version=1.3.0`、`config_summary.fields` = **51** 个（35 既有 + 16 新；16 个新字段间隔与 `docs/34` §1.2 一致：PackVoltage/PackCurrent 15s、BMSState 与砖块 4 项 30s、模组温控与 BatteryHeaterOn/EnergyRemaining 60s、后台基线 3 项 300s）；fleet-telemetry 日志 `rate_limit` 0 次。
+- **实车验真进度（docs/34 §7）**：车当前 `asleep`（最近一次遥测连接 `DISCONNECTED` 于 2026-12-26 18:34 CST，约 10 小时前）⇒ `synced=false`、`tm_telemetry_series` 0 行、`tm_telemetry_vehicle_data` 仍 34 行、`/telemetry_state` 34 字段（16 个新字段要等车联网后才有数据）；`tm_telemetry_series` 在最近 DISCONNECTED 之后 0 行（retained 未落盘）；`/telemetry_history` 可查（`time_basis=server_received_at`、空 series、`truncated=false`）。**等待项**：车联网/唤醒后回读 `synced` 与 16 个新字段的真实报文与量纲（`unit` 仍为 `null`，不猜单位）。
+- **脱敏**：远端扫描口径的敏感项（本机用户名 / Tailscale 内网 IP / 路由器与 VPN 内网 IP）已改为占位符；`车主昵称(旧)` 命中来自 App 名「毛豆车况」本身（与 v0.246.0 同一条、非隐私字段）。
 
 ### 五、回滚
 
