@@ -12,7 +12,7 @@
 >    ＋ 顶部三段严格倒序）。
 ## 2026-12-27（v0.248.0 · **收口发版**：三条分支合入 master——遥测扩面 16 字段 + `tm_telemetry_series` 时序落盘 + `/telemetry_history` ／ App 弱网离线快照 P0 + 记录页并行去重 ／ Funnel 公网入口运维记录 · App **190 / 0.182.0**）
 
-> 本轮是**收口发版轮**：`feat/funnel-public-entry-20261226`、`feat/app-offline-snapshot-20261226`（工作树内未提交改动已先核对并提交为 `2b27c09`）、`feat/auto-20261227-098a469e` 三条分支合入 master，全量闸门/单测/构建通过后一次发版上线，并按 `docs/34` §7 做收口轮实车验真能做的部分。
+> 本轮是**收口发版轮**：`feat/funnel-public-entry-20261226`、`feat/app-offline-snapshot-20261226`（工作树内未提交改动已先核对并提交为 `106a716`）、`feat/auto-20261227-098a469e` 三条分支合入 master，全量闸门/单测/构建通过后一次发版上线，并按 `docs/34` §7 做收口轮实车验真能做的部分。
 > ⚠️ **反馈分诊（第一件事）**：`scripts/feedback-triage.sh` 6 条全部「已修好」，待评估 0 条 ⇒ `release-feedback-gate.sh` 放行。
 > ⚠️ **数据库唯一变更**：`CREATE TABLE IF NOT EXISTS tm_telemetry_series`（服务启动幂等建表，不动既有表）；上线前已给旧 api 镜像打回滚标签。
 > ⚠️ **脱敏**：docs/31/32/33 与 CHANGELOG 里误入的本机用户名 / Tailscale 内网 IP / 路由器与 VPN 内网 IP 已改成占位符。
@@ -33,7 +33,7 @@
 
 ### 三、影响
 
-- 服务端：新增 16 个遥测订阅字段（共 50）、新表 `tm_telemetry_series`、新端点 `/telemetry_history`；既有表与端点行为不变。
+- 服务端：新增 16 个遥测订阅字段（共 51 = 35 既有 + 16 新）、新表 `tm_telemetry_series`、新端点 `/telemetry_history`；既有表与端点行为不变。
 - App：版本 190 / 0.182.0（包名、签名不变，可覆盖安装）；缓存 schema 3（升级后首次启动清旧缓存重拉）；离线只展示 `/status` 与同批续航快照。
 - 运维：只入库 `scripts/funnel-public-entry.ps1` 与文档，未改网关/路由器/隧道配置。
 
@@ -50,7 +50,7 @@
 
 ### 五、回滚
 
-- 代码/镜像：`git revert` 本次合并提交（或 `git reset --hard 4af2d8b`）→ `docker compose build api && docker compose up -d --force-recreate api`；发版前旧镜像已打 `teslamate-api:rollback-pre-v0.248.0` 标签可直接 `docker tag` 回滚。
+- 代码/镜像：`git revert` 本次合并提交（或 `git reset --hard 6139ff2`）→ `docker compose build api && docker compose up -d --force-recreate api`；发版前旧镜像已打 `teslamate-api:rollback-pre-v0.248.0` 标签可直接 `docker tag` 回滚。
 - 数据库：`DROP TABLE IF EXISTS tm_telemetry_series;`（只删本轮新表；不影响 TeslaMate 主库与既有 `tm_*` 表；保留不删也向后兼容）。
 - 遥测配置：重新下发去掉 16 个新字段的旧清单（`POST /api/v1/cars/{id}/fleet_telemetry`）。
 - App：不能降 versionCode（只认 remote > local）⇒ 如需回退只能发更高版本号。
@@ -60,7 +60,7 @@
 - **App 号**：**190 / 0.182.0** 已用 ⇒ 下一个动 App 的版本从 **191 / 0.183.0** 起。
 ## 2026-12-26（开发分支 feat/app-offline-snapshot-20261226 · 弱网/离线快照 P0 · 未发版）
 
-> ⚠️ **状态**：开发分支工作树，基线 `4af2d8b`（v0.247.0 / App 189 / 0.181.0），**未合并 master、未发版、未改 `.env`**；线上服务、容器、数据库、网络均未改动。
+> ⚠️ **状态**：开发分支工作树，基线 `6139ff2`（v0.247.0 / App 189 / 0.181.0），**未合并 master、未发版、未改 `.env`**；线上服务、容器、数据库、网络均未改动。
 > 🔴 **2026-12-27 收口轮就地订正**：本段所述「未合并 master、未发版」已在 v0.248.0 收口轮合入 master 并发布（App **190 / 0.182.0**，见顶部 v0.248.0 段）；下面「未发版 / 下一发版边界 190」等表述是提交当时的状态，现已不成立。
 > ⚠️ **反馈分诊（第一件事）**：`feedback-triage.sh` 待评估 0 条（6 条均已修好）。
 > ⚠️ **Gemini 评审**：按 `docs/32` 结论做过两轮独立评审（任务模式 + Neon），采纳「最小必要改动」版：只缓存 `/status` 原始 JSON + 同批 `serverRange`；缓存归属键不落明文令牌；不新增客户端过期阈值；不改造 ViewModel/Application 级 StatusStore。
@@ -114,7 +114,7 @@
 
 ### 五、回滚
 
-- 代码：切回分支基线 `4af2d8b` 即可（未合并 master、未发版、未改 `.env`）。
+- 代码：切回分支基线 `6139ff2` 即可（未合并 master、未发版、未改 `.env`）。
 - 缓存：新 schema 3 与旧 schema 2 不兼容；回滚后旧版会把 schema 3 视为不匹配并清空重建，不会读到半截数据。
 - 备份规则：删除 `res/xml/backup_rules.xml`、`data_extraction_rules.xml` 并移除 Manifest 的 `allowBackup/fullBackupContent/dataExtractionRules` 即可恢复系统默认备份。
 
