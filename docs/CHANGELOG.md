@@ -40,11 +40,16 @@
 - ✅ **线上回读**：`/api/v1/app/latest` → `version_code=188`、`version_name=0.180.0`、`mandatory=false`、更新说明「App 更名为「毛豆车况」」、`apk_url` 带 `exp=`+`sig=`（长度 127）；签名 URL 下载 HTTP 200、19,236,185 bytes、Content-Type `application/vnd.android.package-archive`、SHA-256 与 `apk/teslamate-app.apk` 一致（`A32B2B0E…60104BAD`）；`/healthz` → `{"status":"ok"}`。
 - ✅ **APK 核对**：`aapt2 dump badging` → `package: com.teslamate.app`、`versionCode=188`、`versionName=0.180.0`、`application-label='毛豆车况'`；`apksigner` 签名证书 SHA-256 `1d5f3ea3…f355895` 与旧包一致 ⇒ 可覆盖安装。
 - ✅ **冒烟**：`bash scripts/smoke.sh` **61 过 / 0 败**（含客户端闸门 60 项、JVM 单测、服务端闸门 10 项、版本对齐）。
+- ⚠️ **远端敏感扫描**（`scan_ref.py`，origin/master `d7d672d`）：15 类中 14 类 0 命中；仅「车主昵称(旧)=毛豆」项命中，来源为本轮车主指定的公开 App 名「毛豆车况」本身（非密钥 / 非隐私字段）。
 - ⚠️ **未做**：模拟器版面复核未跑（本轮仅改 launcher 名称，无界面布局改动）；真机安装覆盖未在本机执行（签名与包名一致，手机端打开旧版收到更新弹窗后覆盖安装即可）。
 
 ### 五、回滚方式
 
 - `git revert` 本次提交后 `bash scripts/release.sh "回滚 App 名称"`（版本号会再 +1，不手改 `.env` 的号）。
+
+### 六、版本号边界
+
+- **App 号**：**188 / 0.180.0** 已用 ⇒ 下一个动 App 的版本从 **189 / 0.181.0** 起。
 ## 2026-12-19（v0.245.0 · **收口发版**：阶段⑥ 去 Tailscale 独立远程访问方案/代码/脚本 ＋ `/apk/` 短时效签名 ＋ 阶段⑦-A 客户端体验项 · App **187 / 0.179.0**）
 
 > 本轮是**收口发版轮**：分支 `feat/auto-20261218-72e93b92` 的三轮开发（v0.242.0 方案/文案 → v0.243.0 `/apk/` 签名与 IPv6 运维脚本 → v0.244.0 阶段⑦-A 客户端体验项）**合入 master ＋ 推送远端 ＋ 一次发版**。
