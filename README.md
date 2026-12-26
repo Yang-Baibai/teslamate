@@ -65,7 +65,7 @@ docker compose ps         # 看状态
                       HTTPS（现行 Tailscale／目标 IPv6 直连，见 docs/29）
                                           |
                               +-----------v-----------+
-                              | Android App（爱车车况） |
+                              | Android App（毛豆车况） |
                               | 车况/充电/行程/统计/设置 |
                               +-----------------------+
 @```

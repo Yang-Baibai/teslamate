@@ -10,6 +10,36 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-26（v0.246.0 · App 更名「毛豆车况」· App **188 / 0.180.0**）
+
+> ⚠️ **只做改名**：不动 UI、不改包名 `com.teslamate.app`、不改服务端逻辑。
+> ⚠️ **App 版本号 187 → 188 / 0.179.0 → 0.180.0**（线上 187 ⇒ +1，不跳号）。
+> ⚠️ **反馈分诊（第一件事）**：待评估 0 条 ⇒ `release-feedback-gate.sh` 放行。
+
+### 一、做了什么
+
+1. **launcher 名称**：`app-android/app/src/main/res/values/strings.xml` 的 `app_name` 由「爱车车况」改为「毛豆车况」（`AndroidManifest.xml` 的 `android:label="@string/app_name"` 引用不变 ⇒ 桌面图标名同步变化）。
+2. **用户可见文案排查**：全局搜索「爱车车况」—— App 源码与资源里仅 `strings.xml` 一处；「关于」页只显示版本号（`BuildConfig.VERSION_NAME`），不含 App 名称 ⇒ 无需改动；旧英文名未出现在用户可见处（`TeslaMate` 仅包名 / 类名 / 主题名 / 注释）。
+3. **文档同步**：`README.md`、`app-android/README.md`、`docs/手机客户端使用说明.md`、`docs/architecture.md`、`docs/开源发布清单.md` 的 App 名称改为「毛豆车况」。
+4. **版本号**：`app-android/app/build.gradle.kts` `versionCode 187→188`、`versionName 0.179.0→0.180.0`；发版脚本同步 `.env` 的 `APP_VERSION_CODE/NAME/RELEASE_NOTES`。
+5. **包名与签名不变**：`applicationId = "com.teslamate.app"`、debug 签名不变 ⇒ 手机现有安装可覆盖升级。
+
+### 二、为什么
+
+- 车主 2026-12-26 要求：手机上显示为「爱车车况」的 App 改名为「毛豆车况」。
+
+### 三、影响
+
+- 仅 App 显示名称与版本文案；服务端 Go / SQL、数据库、其它容器零改动。
+- 线上 `/api/v1/app/latest` 通告 App 188 / 0.180.0；手机上的 187 打开即会收到更新弹窗。
+
+### 四、验证（实测 / 未做）
+
+- （发版后回填实测结果）
+
+### 五、回滚方式
+
+- `git revert` 本次提交后 `bash scripts/release.sh "回滚 App 名称"`（版本号会再 +1，不手改 `.env` 的号）。
 ## 2026-12-19（v0.245.0 · **收口发版**：阶段⑥ 去 Tailscale 独立远程访问方案/代码/脚本 ＋ `/apk/` 短时效签名 ＋ 阶段⑦-A 客户端体验项 · App **187 / 0.179.0**）
 
 > 本轮是**收口发版轮**：分支 `feat/auto-20261218-72e93b92` 的三轮开发（v0.242.0 方案/文案 → v0.243.0 `/apk/` 签名与 IPv6 运维脚本 → v0.244.0 阶段⑦-A 客户端体验项）**合入 master ＋ 推送远端 ＋ 一次发版**。

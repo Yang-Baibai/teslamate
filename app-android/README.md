@@ -1,4 +1,4 @@
- # Android 客户端（爱车车况）
+ # Android 客户端（毛豆车况）
 
  TeslaMate 私有部署的手机查看端。Kotlin + Jetpack Compose 原生 Android 应用。
 

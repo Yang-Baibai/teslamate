@@ -20,7 +20,7 @@
                                    │        │ 公网入口（见 docs/29）│ ← 现行：Tailscale；目标：IPv6 直连 → Caddy/portproxy
                                    │        └──────────┬──────────┘
                                    │                   │
-                              家里 WiFi ◀──────────── Android App（爱车车况）
+                              家里 WiFi ◀──────────── Android App（毛豆车况）
 ```
 
 > ⚠️ **2026-12-18 新方向（同日续轮订正）**：上图「公网入口」现行为 Tailscale；去 Tailscale 初稿曾设想
