@@ -3,6 +3,7 @@ package com.teslamate.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.teslamate.app.Api
 import com.teslamate.app.ApiErrorKind
 import com.teslamate.app.CachedRangeContext
 import com.teslamate.app.CarStatus
@@ -11,7 +12,10 @@ import com.teslamate.app.Drive
 import com.teslamate.app.RangeEstimate
 import com.teslamate.app.StatusCache
 import com.teslamate.app.UserFacingException
+import com.teslamate.app.toConsumptionModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
@@ -61,12 +65,40 @@ class StatusStore(private val cache: StatusCache? = null) {
     var cachedAt by mutableStateOf<Instant?>(null)
         private set
 
+    /** 最近一次成功取到数据的时刻（缓存或网络），离线时用它标「上次读到」。 */
+    var lastSuccessAt by mutableStateOf<Instant?>(null)
+        private set
+
+    private var loadCount by mutableStateOf(0)
+
+    /** 是否有网络请求正在进行（计数 > 0）。 */
+    val loading: Boolean get() = loadCount > 0
+
+    /** 当前展示的 serverRange 是否来自落盘缓存（防新旧混拼）。 */
+    var serverRangeFromCache by mutableStateOf(false)
+        private set
+
+    /** 当前已加载 / 已切换到的车 id。 */
+    var carId: Int? = null
+        private set
+
+    private var ownerKey: String = ""
+    private var ownerBound: Boolean = false
+
+    /** 每次换车 / 换服务器 / 清缓存 +1；迟到的旧请求据此丢弃。 */
+    var generation: Int = 0
+        private set
+
     /** 最近一次请求的错误。成功刷新后清空。 */
     var error by mutableStateOf<UserFacingException?>(null)
         private set
 
     /** 行程样本，用于建「车速 → 实测 Wh/km」能耗表。 */
     var drives by mutableStateOf<List<Drive>>(emptyList())
+        private set
+
+    /** 行程是否已成功加载过（区分「真的没开车」与「离线读不到」）。 */
+    var drivesLoaded by mutableStateOf(false)
         private set
 
     /**
@@ -153,6 +185,77 @@ class StatusStore(private val cache: StatusCache? = null) {
     var batteryHealthLoadedFor by mutableStateOf<Int?>(null)
         private set
 
+    /** 已经成功拉过辅助数据（行程样本 + 能耗模型）的 (carId, api 地址)。 */
+    private var auxLoadedFor: Pair<Int, String>? = null
+    /** 正在拉辅助数据的 key（单飞）。 */
+    private var auxActiveKey: Pair<Int, String>? = null
+    /** 切车 / 换服务器 / 新一轮辅助加载时 +1（迟到的旧结果整个丢弃）。 */
+    private var auxGeneration = 0
+    /** 上次成功拉辅助数据时的里程表快照（判「后台跑完一段」）。 */
+    private var auxOdometer: Double? = null
+    /** 自上次拉辅助数据后是否观测到过「在动」（停车后补拉一次）。 */
+    private var sawMovingSinceAux = false
+
+    /**
+     * 拉辅助数据（行程样本 drives + 服务端能耗模型 consumption_model）。
+     *
+     * ⚠️ 2026-12-27：原来 StatusScreen 的 LaunchedEffect(api, carId) 每次切回「车况」
+     * 都会重拉 drives(500)（本机实测约 440 KB）⇒ 现在按 (车, 服务器) 只拉一次；
+     * 下列情况自动补拉一次（全部读服务端字段，客户端不判阈值、不设时间阈值）：
+     *  - 手动刷新（force = true）；
+     *  - 观测到「在动」（moving_now == true）之后又停住（moving_now == false）；
+     *  - 停车状态下里程表（odometer）与上次拉取时不同（后台/熄屏期间跑完一段）。
+     * ⚠️ moving_now == null（不知道）不触发任何自动刷新。
+     * ⚠️ 失败不写 auxLoadedFor ⇒ 下次进页面 / 下次轮询还能重试；旧数据保留。
+     */
+    suspend fun loadAux(api: Api?, carId: Int, status: CarStatus?, force: Boolean = false) {
+        if (api == null) return
+        val key = carId to api.baseUrl
+        val moving = status?.moving_now
+        if (moving == true) sawMovingSinceAux = true
+        if (!force && auxLoadedFor == key) {
+            val parked = moving == false
+            val parkedAfterMoving = parked && sawMovingSinceAux
+            val odoChanged = parked && status?.odometer != null && auxOdometer != null &&
+                status.odometer != auxOdometer
+            if (!parkedAfterMoving && !odoChanged) {
+                // 还没基准里程 ⇒ 先记下（不重拉）；否则直接复用
+                if (auxOdometer == null && status?.odometer != null) auxOdometer = status.odometer
+                return
+            }
+        }
+        if (auxActiveKey == key) return
+        val gen = ++auxGeneration
+        auxActiveKey = key
+        try {
+            coroutineScope {
+                val drivesJob = async(Dispatchers.IO) { runCatchingCancellable { api.drives(carId, 500) } }
+                val modelJob = async(Dispatchers.IO) { runCatchingCancellable { api.consumptionModel(carId) } }
+                val drivesResult = drivesJob.await()
+                val modelResult = modelJob.await()
+                if (gen != auxGeneration) return@coroutineScope
+                drivesResult.onSuccess { list ->
+                    val latest = this@StatusStore.status ?: status
+                    auxLoadedFor = key
+                    auxOdometer = latest?.odometer ?: auxOdometer
+                    sawMovingSinceAux = latest?.moving_now == true
+                    updateDrives(list, carId, modelResult.getOrNull()?.toConsumptionModel())
+                }
+            }
+        } finally {
+            if (gen == auxGeneration && auxActiveKey == key) auxActiveKey = null
+        }
+    }
+
+    /** 切车 / 换服务器时作废辅助数据的去重状态。 */
+    private fun resetAux() {
+        auxGeneration += 1
+        auxLoadedFor = null
+        auxActiveKey = null
+        auxOdometer = null
+        sawMovingSinceAux = false
+    }
+
     /** 已有可用数据时为 true —— UI 据此决定是显示骨架屏还是直接显示旧数据。 */
     val hasData: Boolean get() = status != null
 
@@ -167,20 +270,55 @@ class StatusStore(private val cache: StatusCache? = null) {
      * 否则切车 + 断网时，App 会在 B 车的标题下**显示 A 车的数据**。
      */
     fun hydrate(carId: Int) {
+        this.carId = carId
         if (status != null) return
-        cache?.load(carId)?.let { hit ->
+        cache?.load(carId, ownerKey)?.let { hit ->
             status = hit.status
             cachedAt = hit.savedAt
+            lastSuccessAt = hit.savedAt
+            serverRange = hit.serverRange
+            serverRangeFromCache = hit.serverRange != null
             // ⚠️ v0.29.0：冷启动时也先把**服务端时区**设上 ——
             // 否则在网络响应之前，记录页的按月分组会用手机时区，
             // 与服务端的聚合桶对不上（而且刷新后会突然换一批月份）。
             com.teslamate.app.ServerZone.set(hit.status.server_timezone)
-        }
-        cache?.loadRangeContext(carId)?.let { ctx ->
-            consumption = ctx.consumption
-            recentAscentM = ctx.recentAscentM
+            cache?.loadRangeContext(carId)?.let { ctx ->
+                consumption = ctx.consumption
+                recentAscentM = ctx.recentAscentM
+            }
         }
     }
+
+    /**
+     * 绑定缓存归属（服务器地址 + 令牌的摘要）。
+     * 首次绑定不清理（允许读当前缓存）；之后归属变化 ⇒ 清空内存与磁盘缓存。
+     */
+    fun bindOwner(newOwnerKey: String): Boolean {
+        if (!ownerBound) {
+            ownerKey = newOwnerKey
+            ownerBound = true
+            return false
+        }
+        if (ownerKey == newOwnerKey) return false
+        ownerKey = newOwnerKey
+        clearCache()
+        return true
+    }
+
+    /** 请求开始：清掉上一次错误，进入「正在刷新」。 */
+    fun beginLoad() {
+        error = null
+        loadCount += 1
+    }
+
+    /** 请求结束（含取消）：退出一层「正在刷新」。 */
+    fun endLoad() {
+        if (loadCount > 0) loadCount -= 1
+    }
+
+    /** 迟到的响应是否仍属于当前车 / 当前服务器（防止串车、串服务器）。 */
+    fun isCurrent(gen: Int, carId: Int): Boolean =
+        generation == gen && this.carId == carId
 
     /**
      * ⚠️ **v0.22.0（自托管运维评审 P0-2）：切车** ——
@@ -193,13 +331,19 @@ class StatusStore(private val cache: StatusCache? = null) {
      * 清完立刻 hydrate 新车的缓存（有的话立刻就有数字）。
      */
     fun switchCar(carId: Int) {
+        generation += 1
+        resetAux()
+        loadCount = 0
         status = null
         cachedAt = null
+        lastSuccessAt = null
+        serverRangeFromCache = false
         consumption = null
         recentAscentM = null
         serverRange = null
         serverMaintenance = null
         drives = emptyList()
+        drivesLoaded = false
         error = null
         // ⚠️ v0.27.0：驾驶画像是**按车**的，换车必须作废（否则 B 车标题下显示 A 车的驾驶习惯）。
         driveProfile = null
@@ -222,13 +366,20 @@ class StatusStore(private val cache: StatusCache? = null) {
      * 新地址连不上时，App 会在新服务器名下显示**旧服务器**的数据。
      */
     fun clearCache() {
+        generation += 1
+        resetAux()
+        loadCount = 0
+        carId = null
         status = null
         cachedAt = null
+        lastSuccessAt = null
+        serverRangeFromCache = false
         consumption = null
         recentAscentM = null
         serverRange = null
         serverMaintenance = null
         drives = emptyList()
+        drivesLoaded = false
         error = null
         // ⚠️ v0.27.0：换服务器 = 全部重来，驾驶画像也要清。
         driveProfile = null
@@ -253,13 +404,17 @@ class StatusStore(private val cache: StatusCache? = null) {
         status = s
         cachedAt = null
         error = null
+        lastSuccessAt = Instant.now()
+        // 新 /status 与旧缓存续航不是同一批 ⇒ 丢弃旧缓存值，等 /range_estimate 回来。
+        serverRange = rangeAfterStatusRefresh(serverRange, serverRangeFromCache)
+        serverRangeFromCache = false
         // ⚠️ **v0.29.0：把服务端时区设为全 App 的显示时区。**
         //
         // 服务端按 `TZ_NAME` 分日/月桶，App 原来按**手机时区**显示与分组 ——
         // 跨时区时同一件事在时间轴属于 10-06、在图表里却落到 10-07。
         // 现在统一以服务端为准（`Fmt.ServerZone`）。
         com.teslamate.app.ServerZone.set(s.server_timezone)
-        cache?.save(s, raw)
+        cache?.save(s, raw, ownerKey)
     }
 
     /**
@@ -298,6 +453,7 @@ class StatusStore(private val cache: StatusCache? = null) {
         model: ConsumptionModel?,
     ) {
         drives = list
+        drivesLoaded = true
         // ⚠️ v0.9.0：模型在这里存（而不是页面里 `remember`），
         // 这样才能一起落盘 —— 服务器挂掉时续航口径不变。
         // ⚠️ **v0.183.0**：模型为 null 时**保留**原来那份 ——
@@ -321,6 +477,9 @@ class StatusStore(private val cache: StatusCache? = null) {
      */
     internal fun updateServerRange(r: RangeEstimate) {
         serverRange = r
+        serverRangeFromCache = false
+        val id = status?.car_id ?: carId ?: return
+        cache?.saveServerRange(id, ownerKey, r)
     }
 
     /**

@@ -145,6 +145,13 @@ class TodayWeekRowTest {
     }
 
     @Test
+    fun `行程没加载成功时说未知而不是今天还没开车`() {
+        val s = computeUsageSummary(emptyList(), zone = sh, now = now)
+        assertEquals("今天行程未知", todayLineFor(s, known = false).joined)
+        assertEquals("今天还没开车", todayLineFor(s, known = true).joined)
+    }
+
+    @Test
     fun `缺少里程的行程不参与统计`() {
         val s = computeUsageSummary(
             listOf(

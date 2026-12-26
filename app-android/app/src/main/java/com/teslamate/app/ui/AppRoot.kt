@@ -71,6 +71,7 @@ import com.teslamate.app.AppSettings
 import com.teslamate.app.BuildConfig
 import com.teslamate.app.Haptics
 import com.teslamate.app.StatusCache
+import com.teslamate.app.StatusCacheCodec
 import com.teslamate.app.settingsFlow
 import com.teslamate.app.saveSettings
 import dev.chrisbanes.haze.HazeState
@@ -373,7 +374,16 @@ private fun MainScaffold(
     //
     // ⚠️ v0.22.0（自托管运维评审 P0-2）：落盘缓存**按车分区**
     // （原来只有一个全局键，切车 + 断网会显示别的车的数据）。
-    val statusStore = remember { StatusStore(StatusCache(ctx)) }
+    val cacheOwner = remember(settings.serverUrl, settings.token) {
+        StatusCacheCodec.ownerKey(settings.serverUrl, settings.token)
+    }
+    // 首帧同步 hydrate（Application.onCreate 已预热 SharedPreferences）⇒ 冷启动不闪骨架。
+    val statusStore = remember {
+        StatusStore(StatusCache(ctx)).also { store ->
+            store.bindOwner(StatusCacheCodec.ownerKey(settings.serverUrl, settings.token))
+            store.hydrate(settings.carId)
+        }
+    }
 
     // ⚠️ v0.24.0（性能评审 P0-2 / P1-1）：**记录页的数据仓库提到 App 级**。
     //
@@ -392,22 +402,10 @@ private fun MainScaffold(
     //
     // LaunchedEffect 的 key 是 carId —— 只有**换车**才会重启；
     // 改地址 / 改令牌时 key 不变，数据不会闪一下白。
-    LaunchedEffect(settings.carId) {
-        statusStore.switchCar(settings.carId)
-    }
-
-    // ⚠️ **v0.22.0（自托管运维评审 P2-5）：换服务器 → 清掉全部缓存。**
-    //
-    // 原来换服务器地址后，**旧服务器的车况缓存还留在盘上** ——
-    // 新地址连不上时，App 会在新服务器名下显示**旧服务器**的数据。
-    // （与「缓存按车分区」是同一类错误的两半：那个解决「换车」，这个解决「换服务器」。）
-    var lastServerUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(settings.serverUrl) {
-        val cur = settings.serverUrl
-        if (lastServerUrl != null && lastServerUrl != cur) {
-            statusStore.clearCache()
-        }
-        lastServerUrl = cur
+    // 换车 / 换服务器（或令牌）⇒ 作废旧缓存并加载当前车（归属键校验在 StatusCache 内）。
+    LaunchedEffect(cacheOwner, settings.carId) {
+        statusStore.bindOwner(cacheOwner)
+        if (statusStore.carId != settings.carId) statusStore.switchCar(settings.carId)
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

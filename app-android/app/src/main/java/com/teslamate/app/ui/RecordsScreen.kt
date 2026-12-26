@@ -536,7 +536,15 @@ fun RecordsScreen(
                                     )
                                 })
                             }
-                            loading -> ListSkeleton(items = 7)
+                            loading -> Column(Modifier.fillMaxSize()) {
+                                Text(
+                                    "正在加载记录…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                )
+                                ListSkeleton(items = 7)
+                            }
                             records.isEmpty() -> Column(Modifier.padding(16.dp)) {
                                 SectionCard { Text("暂无充电或行程记录") }
                             }

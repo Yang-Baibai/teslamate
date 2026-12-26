@@ -33,6 +33,8 @@ class TeslaMateApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // 首屏缓存预热：与 Compose 初始化并行读 SharedPreferences。
+        StatusCache.prewarm(this)
         // 异步加载 token；DataStore 一旦有值就刷到 bearerToken
         scope.launch {
             this@TeslaMateApp.settingsFlow().collect {

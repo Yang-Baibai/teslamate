@@ -1703,7 +1703,7 @@ fun SocRing(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                "$shown%",
+                socRingLabel(soc, shown),
                 fontSize = ringTextSp.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-1.5).sp,
@@ -1944,7 +1944,7 @@ fun EnergyBar(
             .fillMaxWidth()
             .semantics {
                 contentDescription = buildString {
-                    append("电量 ${soc ?: "未知"}%")
+                    append(energyBarSocLabel(soc))
                     if (charging) append("，正在充电")
                     targetSoc?.let { append("，目标电量 $it%") }
                 }

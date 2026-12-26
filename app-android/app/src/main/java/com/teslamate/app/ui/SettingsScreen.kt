@@ -262,6 +262,10 @@ fun SettingsScreen(
     // 后者会把没提到的字段重置成默认值（token 变空、基准归零）。
     /** 只写服务器地址 / 令牌。保养基准与 perCar 原样带回。 */
     fun saveServer() {
+        // 写点即清：换服务器地址或令牌 ⇒ 旧缓存立刻作废（不只靠内存态）。
+        if (url != settings.serverUrl || token != settings.token) {
+            com.teslamate.app.StatusCache(ctx).clearAll()
+        }
         scope.launch {
             ctx.saveSettings(
                 settings.copy(

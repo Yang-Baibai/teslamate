@@ -11,7 +11,8 @@ import com.teslamate.app.Drive
 import com.teslamate.app.FullChargeRange
 import com.teslamate.app.UserFacingException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /**
  * 记录页的数据仓库（**App 级**）。
@@ -136,6 +137,12 @@ class RecordsStore {
     /** 已经拉过数据的 (carId, api 地址) —— 用来避免重复拉取。 */
     private var loadedFor: Pair<Int, String>? = null
 
+    /** 正在加载的那一轮的 key（null = 空闲）—— 同一 (车, 服务器) 不叠加请求。 */
+    private var activeKey: Pair<Int, String>? = null
+
+    /** clear() / 切车时 +1 ⇒ 上一台车迟到的结果整个丢弃。 */
+    private var generation = 0
+
     /**
      * 拉数据。
      *
@@ -156,72 +163,80 @@ class RecordsStore {
             loading = false
             return
         }
+        // 单飞：同一 (车, 服务器) 已有一轮在加载 ⇒ 直接复用，不叠加请求。
+        if (activeKey == key) return
+        val gen = ++generation
+        activeKey = key
         loading = drives.isEmpty()
         refreshing = !loading
-        // ① 行程（时间轴的主干）
-        runCatching {
-            withContext(Dispatchers.IO) { api.drives(carId, 500) }
-        }.onSuccess {
-            drives = it
-            error = null
-            loadedFor = key
-        }.onFailure {
-            error = it as? UserFacingException
-                ?: UserFacingException(it.message ?: "出错了")
+        try {
+            // 6 个请求互不依赖 ⇒ 并行（原来串行，本机回环实测合计约 7.7 s；并行瓶颈 ≈ 最慢那一个）。
+            // ⚠️ routePlans 的映射要用到 charges ⇒ 等两个都回来再映射。
+            coroutineScope {
+                val drivesJob = async(Dispatchers.IO) { runCatchingCancellable { api.drives(carId, 500) } }
+                val chargesJob = async(Dispatchers.IO) { runCatchingCancellable { api.charges(carId, 300) } }
+                val chargeStatsJob = async(Dispatchers.IO) { runCatchingCancellable { api.chargeStats(carId) } }
+                val fullChargeRangeJob = async(Dispatchers.IO) { runCatchingCancellable { api.fullChargeRange(carId) } }
+                val routePlansJob = async(Dispatchers.IO) { runCatchingCancellable { api.routePlans(carId) } }
+                val stationStatsJob = async(Dispatchers.IO) { runCatchingCancellable { api.stationStats(carId) } }
+
+                val drivesResult = drivesJob.await()
+                val chargesResult = chargesJob.await()
+                val chargeStatsResult = chargeStatsJob.await()
+                val fullChargeRangeResult = fullChargeRangeJob.await()
+                val routePlansResult = routePlansJob.await()
+                val stationStatsResult = stationStatsJob.await()
+
+                // 等结果期间切车（clear）⇒ 这台车的结果整个丢弃（不写进下一台车）。
+                if (gen != generation) return@coroutineScope
+
+                // ① 行程（时间轴的主干）
+                drivesResult.onSuccess {
+                    drives = it
+                    error = null
+                    loadedFor = key
+                }.onFailure {
+                    error = it as? UserFacingException
+                        ?: UserFacingException(it.message ?: "出错了")
+                }
+                // ② 充电（时间轴的次要成分 + 线路余量表的数据源）
+                chargesResult.onSuccess {
+                    charges = it
+                    chargeError = null
+                }.onFailure {
+                    chargeError = it as? UserFacingException
+                        ?: UserFacingException(it.message ?: "出错了")
+                }
+                // ③ 充电统计的三个区间（v0.108.0，用户反馈 #27）
+                // ⚠️ 失败不阻塞记录页 ⇒ 只把统计清成 null（卡片显示「统计没加载出来」+ 重试）。
+                chargeStatsResult.onSuccess { chargeStats = it }.onFailure { chargeStats = null }
+                // ④ 实测满电续航（v0.174.0，服务端算的结论）
+                // ⚠️ 失败不阻塞记录页 ⇒ 只把结论清成 null，卡片就不显示。
+                fullChargeRangeResult.onSuccess { fullChargeRange = it }.onFailure { fullChargeRange = null }
+                // ⑤ 长途线路清单 + 沿途站（v0.181.0，服务端算的结论）
+                // ⚠️ 映射要用本地那份充电列表（按 charge_id 找显示名）⇒ 等 charges 已落地再映射。
+                routePlansResult.onSuccess { dtos ->
+                    routeTemplates = routeTemplatesFromServer(dtos, charges)
+                }.onFailure {
+                    routeTemplates = emptyList()
+                }
+                // ⑥ 按站画像（v0.182.0，服务端算的结论）
+                stationStatsResult.onSuccess { resp ->
+                    stationStats = stationStatsFromServer(resp)
+                    stationStatsCapacity = if (resp.stations.isEmpty()) null else resp.capacity_kwh
+                }.onFailure {
+                    stationStats = emptyMap()
+                    stationStatsCapacity = null
+                }
+            }
+        } finally {
+            // ⚠️ 只有「本代次」才复位 —— clear() 之后复位会盖掉新车那一轮的状态。
+            if (gen == generation) {
+                if (activeKey == key) activeKey = null
+                loading = false
+                refreshing = false
+            }
         }
-        // ② 充电（时间轴的次要成分 + 线路余量表的数据源）
-        runCatching {
-            withContext(Dispatchers.IO) { api.charges(carId, 300) }
-        }.onSuccess {
-            charges = it
-            chargeError = null
-        }.onFailure {
-            chargeError = it as? UserFacingException
-                ?: UserFacingException(it.message ?: "出错了")
-        }
-        // ③ 充电统计的三个区间（v0.108.0，用户反馈 #27）
-        //
-        // ⚠️ 失败**不阻塞**记录页（下面的充电列表照常用）⇒ 只把统计清成 null，
-        // 卡片会显示「统计没加载出来」+ 重试。
-        runCatching {
-            withContext(Dispatchers.IO) { api.chargeStats(carId) }
-        }.onSuccess {
-            chargeStats = it
-        }.onFailure {
-            chargeStats = null
-        }
-        // ④ 实测满电续航（v0.174.0，服务端算的结论）
-        //
-        // ⚠️ 失败**不阻塞**记录页 ⇒ 只把结论清成 null，卡片就不显示。
-        runCatching {
-            withContext(Dispatchers.IO) { api.fullChargeRange(carId) }
-        }.onSuccess {
-            fullChargeRange = it
-        }.onFailure {
-            fullChargeRange = null
-        }
-        // ⑤ 长途线路清单 + 沿途站（v0.181.0，服务端算的结论）
-        //
-        // ⚠️ 映射要用**本地那份充电列表**（按 charge_id 找显示名）⇒ 放在②之后。
-        runCatching {
-            withContext(Dispatchers.IO) { api.routePlans(carId) }
-        }.onSuccess { dtos ->
-            routeTemplates = routeTemplatesFromServer(dtos, charges)
-        }.onFailure {
-            routeTemplates = emptyList()
-        }
-        // ⑥ 按站画像（v0.182.0，服务端算的结论）
-        runCatching {
-            withContext(Dispatchers.IO) { api.stationStats(carId) }
-        }.onSuccess { resp ->
-            stationStats = stationStatsFromServer(resp)
-            stationStatsCapacity = if (resp.stations.isEmpty()) null else resp.capacity_kwh
-        }.onFailure {
-            stationStats = emptyMap()
-            stationStatsCapacity = null
-        }
-        loading = false
-        refreshing = false
     }
 
     /** 切车时清掉数据（否则标题换了、数据还是上一台车的）。 */
@@ -236,6 +251,9 @@ class RecordsStore {
         stationStats = emptyMap()
         stationStatsCapacity = null
         loading = true
+        refreshing = false
         loadedFor = null
+        activeKey = null
+        generation++
     }
 }

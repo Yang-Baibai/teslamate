@@ -480,6 +480,11 @@ data class CarStatus(
     val car_id: Int,
     @Serializable(with = InstantSer::class) val updated_at: Instant,
     val state: String? = null,
+    /**
+     * ⚠️ 2026-12-27：车此刻在动吗 —— 服务端唯一判定（`moving_now`：true 在动 / false 停着 / null 不知道）。
+     * 车况页的辅助数据（行程样本 / 能耗模型）据此决定「停车后补拉一次」，客户端不自己判。
+     */
+    val moving_now: Boolean? = null,
     @Serializable(with = InstantSer::class) val state_since: Instant? = null,
     val battery_level: Int? = null,
     val usable_battery_level: Int? = null,
@@ -531,7 +536,7 @@ data class CarStatus(
     val tpms_rl: Double? = null,
     val tpms_rr: Double? = null,
     // 服务端算好的告警判定（唯一事实源，App 不再自己算阈值）
-    val tpms_alert: Boolean = false,
+    val tpms_alert: Boolean? = null,
     val tpms_alert_wheels: List<String> = emptyList(),
     val tpms_alert_detail: String = "",
     val tpms_min_bar: Double = 2.5,
@@ -654,7 +659,7 @@ data class CarStatus(
      *
      * 只有「两个版本号都拿到且不相等」才为 true（服务端判定）。
      */
-    val update_pending: Boolean = false,
+    val update_pending: Boolean? = null,
     /**
      * ⚠️ v0.21.0：**车端里程表**（**km**，来源 Tesla Fleet API 的 `vehicle_state.odometer`）。
      *
@@ -744,7 +749,7 @@ data class CarStatus(
     /** 接近阈值的轮次（Tesla 的软告警），如 `["右前"]` */
     val tpms_live_warn_wheels: List<String> = emptyList(),
     val data_age_hours: Int = 0,
-    val data_stale: Boolean = false,
+    val data_stale: Boolean? = null,
     /**
      * 数据已超过「注意」阈值但还没过期（服务端 6 小时）。
      *
@@ -752,7 +757,7 @@ data class CarStatus(
      * 而服务端 `DataStaleHours=24` 才是唯一事实源 —— 两边各写一份，改一边就打架。
      * 现在两档都在服务端算（`DataWarnHours` / `DataStaleHours`），App 只读结果。
      */
-    val data_warn: Boolean = false,
+    val data_warn: Boolean? = null,
     /**
      * Tesla Fleet API 后台轮询失败的原因（空 = 正常）。
      *
