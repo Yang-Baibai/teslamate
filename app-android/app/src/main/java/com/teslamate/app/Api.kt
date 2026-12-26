@@ -2512,11 +2512,18 @@ class Api private constructor(private val base: String, private val token: Strin
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
+        /** 连接超时（秒）：公网入口跨境握手实测 1–6 秒且偶发超 6 秒（v0.247.0）。 */
+        internal const val CONNECT_TIMEOUT_SECONDS = 15L
+        /** 读取超时（秒）。 */
+        internal const val READ_TIMEOUT_SECONDS = 30L
+        /** GET 最多尝试次数（首次 + 1 次重试）。 */
+        internal const val GET_ATTEMPTS = 2
+
         /** 全局共享的 HTTP 客户端（连接池 / 线程池都共享）。 */
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
+                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .build()
         }
 
@@ -2552,78 +2559,81 @@ class Api private constructor(private val base: String, private val token: Strin
             .url(base + path)
             .header("Authorization", "Bearer $token")
             .build()
-        try {
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    // 服务端返回的业务错误（Go 那边全是中文）优先沿用；
-                    // 只有服务端没给出可读文案时才按状态码兜底。
-                    val parsed = runCatching { json.decodeFromString<ApiError>(body) }.getOrNull()
-                    val serverMsg = parsed?.error?.takeIf { it.isNotBlank() }
-                    val errCode = parsed?.error_code
-                    // ⚠️ v0.9.0：错误**分级**。
-                    //   401/403 → 令牌问题（界面要给出「去设置」的出口）
-                    //   404 + no_data → 这台车还没数据（**正常状态**，走空状态引导）
-                    //   5xx → 服务端问题（可重试）
-                    // ⚠️ v0.22.0（自托管运维评审 P0-4 + P1-3）：
-                    // ① `no_car` 也要给「前往设置」——
-                    //    服务端对「这台车在库里不存在」返回 404 + error_code=no_car，
-                    //    但客户端只认 `no_data`，于是落到 OTHER → 给的是**「重试」**。
-                    //    而重试永远不会成功（车号不对，重试一万次也没用）——
-                    //    用户按提示去设置页，按钮却不给他路。
-                    // ② 5xx **不用**服务端的原始错误 ——
-                    //    `writeErr(w, 500, err.Error())` 会把
-                    //    `ERROR: relation "…" does not exist (SQLSTATE 42P01)`
-                    //    这种数据库内部信息原样回给客户端。
-                    val kind = when {
-                        resp.code == 401 || resp.code == 403 -> ApiErrorKind.AUTH
-                        resp.code == 404 && errCode == "no_car" -> ApiErrorKind.AUTH
-                        resp.code == 404 && errCode == "no_data" -> ApiErrorKind.NO_DATA
-                        resp.code in 500..599 -> ApiErrorKind.SERVER
-                        else -> ApiErrorKind.OTHER
+        // GET 幂等：公网入口跨境握手偶发超时（v0.247.0），失败后再试一次，仍失败才报错。
+        for (attempt in 1..GET_ATTEMPTS) {
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        // 服务端返回的业务错误（Go 那边全是中文）优先沿用；
+                        // 只有服务端没给出可读文案时才按状态码兜底。
+                        val parsed = runCatching { json.decodeFromString<ApiError>(body) }.getOrNull()
+                        val serverMsg = parsed?.error?.takeIf { it.isNotBlank() }
+                        val errCode = parsed?.error_code
+                        // ⚠️ v0.9.0：错误**分级**。
+                        //   401/403 → 令牌问题（界面要给出「去设置」的出口）
+                        //   404 + no_data → 这台车还没数据（**正常状态**，走空状态引导）
+                        //   5xx → 服务端问题（可重试）
+                        // ⚠️ v0.22.0（自托管运维评审 P0-4 + P1-3）：
+                        // ① `no_car` 也要给「前往设置」—— 服务端对「这台车在库里不存在」返回 404 + error_code=no_car，
+                        //    但客户端只认 `no_data`，于是落到 OTHER → 给的是**「重试」**。
+                        //    而重试永远不会成功（车号不对，重试一万次也没用）——
+                        //    用户按提示去设置页，按钮却不给他路。
+                        // ② 5xx **不用**服务端的原始错误 ——
+                        //    `writeErr(w, 500, err.Error())` 会把
+                        //    `ERROR: relation "…" does not exist (SQLSTATE 42P01)`
+                        //    这种数据库内部信息原样回给客户端。
+                        val kind = when {
+                            resp.code == 401 || resp.code == 403 -> ApiErrorKind.AUTH
+                            resp.code == 404 && errCode == "no_car" -> ApiErrorKind.AUTH
+                            resp.code == 404 && errCode == "no_data" -> ApiErrorKind.NO_DATA
+                            resp.code in 500..599 -> ApiErrorKind.SERVER
+                            else -> ApiErrorKind.OTHER
+                        }
+                        throw UserFacingException(
+                            when (resp.code) {
+                                401 -> "访问令牌无效，请到「设置」页重新填写"
+                                403 -> "没有访问权限，请到「设置」页检查令牌"
+                                404 -> when (errCode) {
+                                    "no_car" ->
+                                        "这台车在服务器上不存在，请到「设置」页重新选择车辆"
+                                    else -> serverMsg ?: "找不到该数据"
+                                }
+                                // ⚠️ v0.22.0：5xx 一律用本地文案，不回显数据库错误。
+                                in 500..599 -> "服务器内部错误，请稍后再试"
+                                else -> serverMsg ?: "请求失败（HTTP ${resp.code}）"
+                            },
+                            kind,
+                        )
                     }
-                    throw UserFacingException(
-                        when (resp.code) {
-                            401 -> "访问令牌无效，请到「设置」页重新填写"
-                            403 -> "没有访问权限，请到「设置」页检查令牌"
-                            404 -> when (errCode) {
-                                "no_car" ->
-                                    "这台车在服务器上不存在，请到「设置」页重新选择车辆"
-                                else -> serverMsg ?: "找不到该数据"
-                            }
-                            // ⚠️ v0.22.0：5xx 一律用本地文案，不回显数据库错误。
-                            in 500..599 -> "服务器内部错误，请稍后再试"
-                            else -> serverMsg ?: "请求失败（HTTP ${resp.code}）"
-                        },
-                        kind,
-                    )
+                    // ⚠️ 显式指定类型参数：这里没有「期望类型」可推（原 `get` 靠返回值推）。
+                    return RawJson(json.decodeFromString<T>(body), body)
                 }
-                // ⚠️ 显式指定类型参数：这里没有「期望类型」可推（原 `get` 靠返回值推）。
-                return RawJson(json.decodeFromString<T>(body), body)
+            } catch (e: UserFacingException) {
+                throw e // 已经是中文文案，原样上抛
+            } catch (e: SerializationException) {
+                // ⚠️ v0.9.0：SerializationException **不是** IOException，
+                // 原来会**逃出全部 catch**，用户直接看到 Java 原文异常 ——
+                // 这违反了本文件顶部立下的「所有异常都是可直接展示的中文」契约。
+                throw UserFacingException(
+                    "服务器返回的数据格式不对，请确认服务端是最新的版本",
+                    ApiErrorKind.PARSE,
+                )
+            } catch (e: DateTimeParseException) {
+                // 时间解析同理（InstantSer 里 Instant.parse 抛的）。
+                throw UserFacingException(
+                    "服务器返回的时间格式不对，请确认服务端是最新的版本",
+                    ApiErrorKind.PARSE,
+                )
+            } catch (e: IOException) {
+                // ⚠️ v0.242.0（去 Tailscale）：网络异常 → 中文提示收进 NetworkHints.kt 单点定义，
+                // 文案不再绑定「Tailscale 没连上」这类旧部署专属措辞（方案见 docs/29）。
+                if (attempt < GET_ATTEMPTS) continue
+                throw UserFacingException(hintForNetworkFailure(e), ApiErrorKind.NETWORK)
             }
-        } catch (e: UserFacingException) {
-            throw e // 已经是中文文案，原样上抛
-        } catch (e: SerializationException) {
-            // ⚠️ v0.9.0：SerializationException **不是** IOException，
-            // 原来会**逃出全部 catch**，用户直接看到 Java 原文异常 ——
-            // 这违反了本文件顶部立下的「所有异常都是可直接展示的中文」契约。
-            throw UserFacingException(
-                "服务器返回的数据格式不对，请确认服务端是最新的版本",
-                ApiErrorKind.PARSE,
-            )
-        } catch (e: DateTimeParseException) {
-            // 时间解析同理（InstantSer 里 Instant.parse 抛的）。
-            throw UserFacingException(
-                "服务器返回的时间格式不对，请确认服务端是最新的版本",
-                ApiErrorKind.PARSE,
-            )
-        } catch (e: IOException) {
-            // ⚠️ v0.242.0（去 Tailscale）：网络异常 → 中文提示收进 NetworkHints.kt 单点定义，
-            // 文案不再绑定「Tailscale 没连上」这类旧部署专属措辞（方案见 docs/29）。
-            throw UserFacingException(hintForNetworkFailure(e), ApiErrorKind.NETWORK)
         }
+        throw UserFacingException("网络异常，请稍后重试", ApiErrorKind.NETWORK)
     }
-
     /**
      * 发一个请求并解析 JSON 响应（**所有写操作共用**）。
      *
