@@ -148,6 +148,9 @@ SPEC = [
     ("teslamate_battery_report", {}, "趋势", "报告正文里的趋势行（首末两个实测点，服务端原文）"),
     ("teslamate_battery_report", {}, "趋势点数", "趋势用了多少个满充点"),
     ("teslamate_battery_report", {}, "正文", "电池体检报告正文（服务端原文）"),
+    # ⚠️ **2026-12-28（阶段 2 · docs/38）**：电池深度分析 v1（服务端分节结论只透传）。
+    ("teslamate_battery_analysis", {}, "分节数", "电池深度分析分节数（固定 8；服务端已判定）"),
+    ("teslamate_battery_analysis", {}, "遥测待验真", "未实车验真的新遥测状态（collecting_unverified）"),
     ("teslamate_battery_report", {}, "健康度%(相对出厂可用容量)", "电池健康度"),
     ("teslamate_battery_report", {}, "近期趋势%(相对首测)", "电池相对首测趋势"),
     ("teslamate_battery_report", {}, "现在还能装(度)", "实测可用容量"),

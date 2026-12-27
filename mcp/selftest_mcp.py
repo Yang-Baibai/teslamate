@@ -24,6 +24,7 @@ print('=== ① 工具直调 ===')
 for fn, args in [
     ('teslamate_status', {}),
     ('teslamate_battery', {}),
+    ('teslamate_battery_analysis', {}),
     ('teslamate_command_catalog', {}),
     ('teslamate_stats', {'period': 'week'}),
 ]:

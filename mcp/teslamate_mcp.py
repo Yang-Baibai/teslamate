@@ -1007,6 +1007,50 @@ def teslamate_battery_report() -> dict:
 
 
 @mcp.tool(annotations=RO)
+def teslamate_battery_analysis() -> dict:
+    """查**电池深度分析 v1**（阶段 2）：服务端已判定并渲染好的 8 个分节。
+
+    **什么时候用**：用户要「电池深度分析」「电池体检的完整结论」「充电效率/温度/习惯/异常怎么样」
+    —— 要**逐项分节结论 + 状态 + 依据**时用这个。
+
+    ⚠️ 每个分节的「结论 / 副标 / 依据」都是**服务端原文**（`/battery_analysis` 渲染好的）——
+    本工具只转述，不自己算、不改写（判定只在服务端，ADR #38 / #41）。
+    ⚠️ 「状态」是服务端口径枚举：ok / low_confidence / insufficient_data / unknown。
+    ⚠️ 新遥测（砖块压差/模组温差/绝缘电阻等）**未实车验真** ⇒ 只在「遥测待验真」标
+    collecting_unverified，不给出无单位数值或结论。
+    ⚠️ 分工：逐项数字 → `teslamate_battery`；短报告 → `teslamate_battery_report`；
+    本工具 → 分节深度结论。
+    """
+    data = _get(f"/api/v1/cars/{CAR_ID}/battery_analysis")
+    if not isinstance(data, dict) or "error" in data:
+        return {"错误": "取不到电池深度分析", "详情": data}
+    sections = data.get("sections") or []
+    out = {
+        "车辆": data.get("car_name") or "",
+        "服务器时区": data.get("server_timezone") or "Asia/Shanghai",
+        "分节数": len(sections),
+        "分节": [],
+    }
+    for s in sections:
+        if not isinstance(s, dict):
+            continue
+        out["分节"].append({
+            "键": s.get("key") or "",
+            "标题": s.get("title") or "",
+            "状态": s.get("status") or "",
+            "结论": s.get("summary") or "",
+            "副标": s.get("meta") or "",
+            "依据": s.get("details") or [],
+        })
+    pending = data.get("telemetry_pending") or {}
+    out["遥测待验真"] = pending.get("status") or ""
+    out["遥测样本字段数"] = pending.get("fields_with_sample")
+    if pending.get("note"):
+        out["遥测待验真说明"] = pending.get("note")
+    return out
+
+
+@mcp.tool(annotations=RO)
 def teslamate_range_estimate(to_km: float = 0) -> dict:
     """查「**真实可达续航**」：按**你自己跑出来的实测能耗**折算的里程、区间与依据。
 
