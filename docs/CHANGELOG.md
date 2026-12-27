@@ -10,6 +10,46 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（feat 分支工作轮 · 无版本号：电池深度分析 v1（阶段 2）——服务端 /battery_analysis + App 电池详情页）
+
+> 分支：@BT@feat/auto-20261228-battery-depth-v1@BT@（工作树 @BT@.worktrees/feat-battery-depth-v1@BT@）。**未合 master、未发版、未动线上容器/数据库/遥测配置**；收口轮再合入发版。
+> 反馈分诊（第一件事）：@BT@scripts/feedback-triage.sh@BT@ 共 6 条全部「已修好」，待评估 0 条。
+> 脱敏：无 VIN / 主机名 / 内网地址 / 令牌 / 口令 / 真实车名。
+
+### 一、做了什么
+
+1. **服务端新端点** @BT@GET /api/v1/cars/{id}/battery_analysis@BT@（@BT@api/battery_analysis.go@BT@）：8 个分节（容量与健康度 / 衰减趋势与阶跃 / 满电续航 / 充电效率与损耗 / 温度影响 / 充电习惯 / 充电结局与异常 / 故障码告警），每节带状态枚举（@BT@ok@BT@ / @BT@low_confidence@BT@ / @BT@insufficient_data@BT@ / @BT@unknown@BT@）与 @BT@summary@BT@（≤44）/ @BT@meta@BT@ / @BT@details@BT@（每行 ≤96）；常驻结论句模板进 @BT@api/app_copy.go@BT@。
+2. **新遥测只标待验证**：@BT@telemetry_pending = {status:"collecting_unverified", fields_with_sample, note}@BT@；任何分节不含未核对单位的新遥测数值或结论（砖块压差 / 模组温差 / 绝缘电阻均未纳入）。
+3. **移除引导满充文案**：@BT@api/battery_measurement.go@BT@ 不再写「满充一次可刷新」，只陈述数据日期与「数据偏旧」；单测改为「不引导刻意满充」。
+4. **充电效率口径修正**：主指标改为能量加权 @BT@Σadded/Σused@BT@，辅以中位数与四分位区间；直/交流分列并标样本量；剔除场次（网侧未记录 / 数据矛盾 / 瞬断）与损耗 ≥60% 均显式计数；写明直/交流计量边界。
+5. **温度影响**：改为分箱描述统计（<15°C / 15–25°C / >25°C，每档 ≥5 个样本才展示）；不足 365 天强制 @BT@low_confidence@BT@；注明相关不是因果与低温容量锁止可恢复。
+6. **阶跃归因**：衰减分节并列 @BT@updates@BT@ 固件时间线（阶跃前 30 天内最近升级 + 天数）并写明「无法区分固件/BMS 重标定、气温变化还是实际容量变化」；能量反推容量前后中位数交叉验证。
+7. **充电结局**：只做到上限 / 没到上限 / 不知 + 瞬断分流（≤0.01 度或 <2 分钟）；明确不判定「电池异常降功率」。
+8. **App**：新增 @BT@BatteryDetailScreen.kt@BT@（电池深度分析详情页）与 @BT@BatteryAnalysisModels.kt@BT@；@BT@Api.batteryAnalysis@BT@；车况页「电池健康」卡新增「电池深度分析 ›」入口（@BT@BatteryHealthCard@BT@ 的 @BT@onOpenDetail@BT@ 参数 + @BT@StatusScreen@BT@ 状态与返回键）。客户端只渲染服务端文案，不计算任何电池指标。
+9. **文档**：新增 @BT@docs/38-电池深度分析v1.md@BT@；@BT@docs/INDEX.md@BT@ 与 @BT@docs/api-spec.md@BT@ 同步；本段。
+
+### 二、为什么
+
+- 按 @BT@docs/32@BT@ §4 阶段 2 的范围：基于现有 TeslaMate DB 与已有接口补齐单车电池深度分析与人话诊断；@BT@docs/34@BT@ 的新遥测字段尚未完成实车验真 ⇒ 本阶段明确不依赖它们。
+- 方向取舍经 Gemini 双身份评审（电池管理工程师 + 挑剔车主，任务模式 + 更深入的分析 Neon）：会话 https://gemini.google.com/app/c97594e50656ecfe 与 https://gemini.google.com/app/dd8276fe8b3af0ca（均为新建；回答原文见任务 artifacts）；采纳项见 @BT@docs/38@BT@ §1。
+
+### 三、影响
+
+- 仅新增端点与 App 详情页；既有 @BT@/battery@BT@、@BT@/battery_report@BT@ 等端点字段契约不变（唯一行为变化：超过 30 天的测量提示不再包含「满充一次可刷新」）。
+- 无数据库 schema 变更；无 .env / 版本号变更；未构建/重启线上容器。
+
+### 四、验证
+
+- Go 单测：@BT@golang:1.23-alpine@BT@ 内 @BT@go test ./...@BT@ → @BT@ok teslamate-api@BT@；@BT@gofmt -l .@BT@ 为空。
+- 服务端闸门：10 过 / 0 败（密钥扫描与 .env 格式因工作树无 .env 跳过）。
+- 客户端闸门：60 过 / 0 败（版本对齐因工作树无 .env 跳过）。
+- JVM 单测：@BT@gradle -p C:\tm-ws\.worktrees\feat-battery-depth-v1\app-android testDebugUnitTest --offline@BT@ → BUILD SUCCESSFUL。
+- 新 SQL 只读核对（生产库仅 SELECT）：已结束充电会话 105 场、updates 4 条、@BT@tm_vehicle_alerts@BT@ 0 条、@BT@tm_telemetry_series@BT@ 49 个字段存在样本。
+
+### 五、回滚
+
+- 纯代码改动（未发版、未改 schema）：@BT@git revert@BT@ 本分支提交即可；新端点可删路由单独下线；App 入口为新增可选参数，回退即恢复原电池卡。
+
 ## 2026-12-27（文档收口 · 无版本号：SakuraFrp 灰度入口文档入库与公开仓库脱敏）
 
 > 范围：只改 `docs/` 文档，未动代码、服务、容器、隧道与 App 地址；App 服务器地址未切换，Tailscale Funnel 仍是正式公网入口。

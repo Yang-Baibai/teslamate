@@ -2927,6 +2927,11 @@ class Api private constructor(private val base: String, private val token: Strin
         return get("/api/v1/cars/$carId/charge_places/$safeKey/sessions?range=$safeRange")
     }
     fun battery(carId: Int): BatteryHealth = get("/api/v1/cars/$carId/battery")
+
+    /**
+     * 电池深度分析 v1（阶段 2 · docs/38）：全部分节与文案由服务端给出，客户端只渲染。
+     */
+    fun batteryAnalysis(carId: Int): BatteryAnalysis = get("/api/v1/cars/$carId/battery_analysis")
     fun appLatest(): AppLatest = get("/api/v1/app/latest")
 
     // ── 告警阈值（阶段④第 2 轮 · ADR #152）────────────────────────────

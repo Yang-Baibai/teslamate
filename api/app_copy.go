@@ -286,6 +286,28 @@ const (
 	appCopyStallAdvice      = "看一下充电桩是否断电，或换一根线再试"
 )
 
+// ── 2026-12-28：电池深度分析 v1 的常驻结论句（服务端唯一定义处，≤ 44）──────
+//
+// 口径与取舍见 docs/38：每条都是 App 常驻印的结论句（summary），
+// 依据与不确定性进 details（每行 ≤ noteLineWidthLimit）。
+const (
+	appCopyBatteryAnalysisSohTmpl                = "健康度约 %.1f%%（续航推算）"
+	appCopyBatteryAnalysisSohNoHealthTmpl        = "现在还能装 %.1f 度（续航推算）"
+	appCopyBatteryAnalysisSohUnknown             = "没有满充记录，算不出健康度"
+	appCopyBatteryAnalysisDecayInsufficient      = "满充点不够，暂不判定衰减"
+	appCopyBatteryAnalysisRangeTmpl              = "表显满电续航 %d 公里"
+	appCopyBatteryAnalysisRangeUnknown           = "还没有满电标定续航"
+	appCopyBatteryAnalysisEfficiencyTmpl         = "约 %d%% 充进电池（%d 场）"
+	appCopyBatteryAnalysisEfficiencyInsufficient = "有效充电记录不足，算不出损耗"
+	appCopyBatteryAnalysisTempInsufficient       = "分箱样本不足，不下温度结论"
+	appCopyBatteryAnalysisTempTmpl               = "按气温分箱：%d 档有样本"
+	appCopyBatteryAnalysisUsageUnknown           = "还没有充电记录"
+	appCopyBatteryAnalysisOutcomeTmpl            = "充电结局：到上限 %d · 没到 %d · 不知 %d"
+	appCopyBatteryAnalysisOutcomeNone            = "还没有可判定的充电记录"
+	appCopyBatteryAnalysisAlertsNone             = "暂未收到告警记录"
+	appCopyBatteryAnalysisAlertsTmpl             = "收到 %d 条告警记录"
+)
+
 // copyVisualWidth 视觉宽度（与客户端 vwidth 同一口径：汉字/全角=2，半角=1，空格不计）。
 func copyVisualWidth(s string) int {
 	w := 0
