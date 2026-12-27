@@ -81,17 +81,23 @@ func TestBatteryMeasurementFreshBoundary(t *testing.T) {
 	}
 }
 
-// ⑤ 刷新建议的边界：30 天还只是「偏旧」，31 天才建议再充一次。
-func TestBatteryMeasurementRefreshBoundary(t *testing.T) {
+// ⑤ 不引导刻意满充（docs/38 · Gemini 两身份评审 2026-12-28）：
+// 超过 30 天只如实说「数据偏旧」，绝不出现「满充 / 建议 / 刷新」这类引导词。
+func TestBatteryMeasurementNeverPromptsFullCharge(t *testing.T) {
 	now := batteryMNow()
-	at30 := now.AddDate(0, 0, -30)
-	if m := batteryMeasurement(&at30, now, batteryMTestLoc); strings.Contains(m.Note, "满充一次可刷新") {
-		t.Errorf("30 天前还不该建议刷新，实际 %q", m.Note)
+	for _, age := range []int{0, 7, 30, 31, 90} {
+		at := now.AddDate(0, 0, -age)
+		m := batteryMeasurement(&at, now, batteryMTestLoc)
+		for _, bad := range []string{"满充", "建议", "刷新", "请充"} {
+			if strings.Contains(m.Note, bad) || strings.Contains(m.NoteShort, bad) {
+				t.Errorf("%d 天前的文案里出现了引导词 %q（长版 %q / 短版 %q）", age, bad, m.Note, m.NoteShort)
+			}
+		}
 	}
 	at31 := now.AddDate(0, 0, -31)
 	m31 := batteryMeasurement(&at31, now, batteryMTestLoc)
-	if !strings.Contains(m31.Note, "满充一次可刷新") {
-		t.Errorf("31 天前应当建议刷新，实际 %q", m31.Note)
+	if !strings.Contains(m31.Note, "数据偏旧") {
+		t.Errorf("31 天前必须如实说「数据偏旧」，实际 %q", m31.Note)
 	}
 }
 

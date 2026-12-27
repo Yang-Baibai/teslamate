@@ -154,6 +154,8 @@ fun StatusScreen(
     )
     var refreshing by remember { mutableStateOf(false) }
     var showMap by remember { mutableStateOf(false) }
+    // ⚠️ 2026-12-28（docs/38）：电池深度分析详情页（从车况页电池卡进入）。
+    var showBatteryDetail by remember { mutableStateOf(false) }
     // ⚠️ **v0.156.0**：原来这里有个 `controlRefresh`（车控清单的刷新信号，v0.74.0 加的）——
     // 车控搬去自己的页之后，清单的刷新归「车控」页管（见 ControlScreen.kt）⇒ 这里删掉。
 
@@ -222,6 +224,7 @@ fun StatusScreen(
 
     // ⚠️ 修正：地图展开时按返回键原本会直接退出 App（没有 BackHandler）。
     BackHandler(enabled = showMap) { showMap = false }
+    BackHandler(enabled = showBatteryDetail) { showBatteryDetail = false }
 
     suspend fun load(auxForce: Boolean = false) {
         // 单飞：自动 15 秒循环与手动刷新不叠加发重复请求（弱网下超时可能较长）。
@@ -343,6 +346,15 @@ fun StatusScreen(
         }
     }
 
+
+    if (showBatteryDetail) {
+        BatteryDetailScreen(
+            settings = settings,
+            onBack = { showBatteryDetail = false },
+            modifier = modifier,
+        )
+        return
+    }
 
     Column(modifier) {
         TopAppBar(
@@ -970,7 +982,9 @@ fun StatusScreen(
                         // 位置：**胎压之后**（两个都是「这辆车的体检」⇒ 放在一起）；
                         // ⚠️ **不挤占首屏**：电量环（44sp 主角）仍在最上面，
                         // 而这张卡是**次级档 26sp** ⇒ 首屏层级不变（v0.8.1 的首屏承诺）。
-                        store.batteryHealth?.let { BatteryHealthCard(it) }
+                        store.batteryHealth?.let {
+                            BatteryHealthCard(it, onOpenDetail = { showBatteryDetail = true })
+                        }
 
                         // ⚠️ **v0.198.0：电池状态卡**（用户要求：电池健康 **＋ 电池状态**）。
                         //

@@ -35,7 +35,9 @@ const (
 	// batteryMeasurementRefreshDays 超过这个天数，口径里**建议**再充一次刷新。
 	//
 	// ⚠️ 为什么 30 天：一个月不充电 ⇒ 那个数几乎肯定已经不代表现在的状态，
-	// 而「数据偏旧」这四个字还太轻 —— 要明说「满充一次可刷新」。
+	// ⚠️ 2026-12-28 就地订正：原来这里要求「明说满充一次可刷新」，与
+	// 「不引导刻意满充」的采纳裁决冲突（docs/38）⇒ 现在只标「数据偏旧」，
+	// 不再给任何满充引导；本常量保留但不再进入任何文案。
 	batteryMeasurementRefreshDays = 30
 )
 
@@ -104,10 +106,9 @@ func batteryMeasurement(at *time.Time, now time.Time, loc *time.Location) *Batte
 	case age <= batteryMeasurementFreshDays:
 		m.Note = fmt.Sprintf("基于 %s 那次充电实测（%d 天前）", day, age)
 	default:
+		// ⚠️ 2026-12-28（docs/38）：不再写「满充一次可刷新」——
+		// 口径采纳裁决是「不引导刻意满充」⇒ 只陈述数据日期与偏旧事实。
 		m.Note = fmt.Sprintf("基于 %s 那次充电实测（%d 天前）· 数据偏旧", day, age)
-		if age > batteryMeasurementRefreshDays {
-			m.Note += "，满充一次可刷新"
-		}
 	}
 	m.Stale = age > batteryMeasurementFreshDays
 

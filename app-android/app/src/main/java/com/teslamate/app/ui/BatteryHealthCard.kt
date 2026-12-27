@@ -1,11 +1,20 @@
 package com.teslamate.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.teslamate.app.BatteryHealth
@@ -145,7 +154,12 @@ fun batteryHealthCardData(b: BatteryHealth): BatteryHealthCardData? {
  * ③ **默认只留一个折叠入口**（v0.29.0 的规矩）⇒「相对首测」与覆盖范围折进「更多明细」。
  */
 @Composable
-fun BatteryHealthCard(b: BatteryHealth, modifier: Modifier = Modifier) {
+fun BatteryHealthCard(
+    b: BatteryHealth,
+    modifier: Modifier = Modifier,
+    /** 2026-12-28（docs/38）：进入「电池深度分析」详情页；不传即不显示入口。 */
+    onOpenDetail: (() -> Unit)? = null,
+) {
     val d = batteryHealthCardData(b) ?: return
     SectionCard(title = "电池健康", modifier = modifier) {
         d.healthPercent?.let {
@@ -293,6 +307,29 @@ fun BatteryHealthCard(b: BatteryHealth, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+            }
+        }
+        // ⚠️ 2026-12-28：详情页入口（服务端 /battery_analysis 的只读渲染）。
+        if (onOpenDetail != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenDetail)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "电池深度分析",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
