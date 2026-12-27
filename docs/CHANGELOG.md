@@ -10,6 +10,47 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（v0.249.0 · **收口发版**：电池深度分析 v1（阶段 2）合入 master —— 服务端 /battery_analysis + App 电池详情页 · App **191 / 0.183.0**）
+
+> 本轮是**收口发版轮**：@BT@feat/auto-20261228-battery-depth-v1@BT@ 以 @BT@--no-ff@BT@ 合入 master，全量闸门/单测/冒烟通过后由 @BT@scripts/release.sh@BT@ 发版上线。
+> 反馈分诊（第一件事）：@BT@scripts/feedback-triage.sh@BT@ 6 条全部「已修好」，待评估 0 条 ⇒ 反馈闸门放行。
+> 数据库 / 遥测配置：**零变更**（本轮纯 Go 代码 + App + MCP 工具 + 文档；无需建表/回填/重下发遥测配置）。
+
+### 一、做了什么
+
+1. **合入功能分支**：@BT@acf7481@BT@ merge @BT@feat/auto-20261228-battery-depth-v1@BT@（@BT@--no-ff@BT@，16 文件 +1716/-16）；@BT@38bbb57@BT@ 版本号顺延到 **191 / 0.183.0**（@BT@app-android/app/build.gradle.kts@BT@）；@BT@9a6a7ea@BT@ 补 MCP 工具 @BT@teslamate_battery_analysis@BT@（Hermes 能力对账：App 能看的 Hermes 也要能取；字段契约进 @BT@mcp/check_tool_fields.py@BT@）。
+2. **上线内容**：@BT@GET /api/v1/cars/{id}/battery_analysis@BT@（8 分节 + 状态枚举 + 服务端文案；能量加权充电效率 / 温度分箱 / 充电结局 / OTA 归因 / 告警；新遥测只标 @BT@collecting_unverified@BT@）；移除「满充一次可刷新」引导；App @BT@BatteryDetailScreen@BT@（车况页电池卡新增「电池深度分析 ›」入口）。
+3. **MCP / Hermes**：@BT@mcp/teslamate_mcp.py@BT@ 新增只读工具 @BT@teslamate_battery_analysis@BT@（只透传服务端分节与状态）；@BT@mcp/check_tool_fields.py@BT@ 加 2 条契约字段；@BT@mcp/selftest_mcp.py@BT@ 直调清单补该工具；按 @BT@docs/operations.md@BT@ §11.4 重启 Hermes 网关（PID 11356）使新工具在活进程生效。
+4. **文档**：@BT@docs/38-电池深度分析v1.md@BT@、@BT@docs/INDEX.md@BT@、@BT@docs/api-spec.md@BT@ 及上一段「feat 分支工作轮」记录（保留为过程留痕）。
+
+### 二、为什么
+
+- 按 @BT@docs/32@BT@ §4 阶段 2：基于现有 TeslaMate DB 与已有接口交付电池深度分析 v1，方向经 Gemini 双身份评审（@BT@docs/38@BT@ §1）。
+- 收口轮合入 master 并一次性完成闸门、发版、线上回读与文档对齐。
+
+### 三、影响
+
+- 服务端新增只读端点 @BT@/battery_analysis@BT@（既有端点契约不变；超过 30 天测量提示不再含「满充一次可刷新」）。
+- App 版本 **191 / 0.183.0**（可覆盖安装；新增电池详情页与入口）。
+- MCP 工具数增加 1（只读）；飞书网关已重启加载新工具。未改 .env 之外的服务配置；未改服务器地址/SakuraFrp 入口/其他容器。
+
+### 四、验证与发版回读
+
+- **闸门 / 单测**：反馈闸门放行；服务端闸门 **10 过 / 0 败**（含 .env 格式/密钥扫描）；客户端闸门 **60 过 / 0 败**（发版后版本对齐通过；发版前瞬时 59/1 仅因线上仍通告 190）；Hermes 闸门 **30 过 / 0 败**；Go 单测 @BT@golang:1.23-alpine@BT@ → @BT@ok teslamate-api@BT@；JVM 单测 @BT@BUILD SUCCESSFUL@BT@；冒烟 **61 过 / 0 败**（含 MCP 契约自检全绿）。
+- **发版**：@BT@bash scripts/release.sh "收口发版：电池深度分析 v1（/battery_analysis + App 电池详情页）"@BT@ 全流程通过；APK **19,270,126 bytes**，SHA-256 @BT@a851a5d84740c7f4fd4dce744d2e4b80405691d7bcd55a7a121189ed918975a3@BT@；api 容器重建于 2026-12-27T21:12:05Z（CST 05:12:05）。
+- **线上回读**：@BT@/api/v1/app/latest@BT@ → @BT@version_code=191@BT@、@BT@version_name=0.183.0@BT@、@BT@apk_url@BT@ 带签名（exp+sig）；@BT@GET /api/v1/cars/1/battery_analysis@BT@ → **HTTP 200**，8 分节：soh(low_confidence 健康度约 83.9%) / decay(low_confidence 连续衰减：检不出趋势) / full_charge_range(low_confidence 表显满电续航 451 公里) / charging_efficiency(low_confidence 约 93% 充进电池（88 场），能量加权 2405.7÷2582.1=93.2%，中位数 92.6%，直流 93.4%（80 场）/交流 88.6%（8 场，样本少不下对比），瞬断 15 场、数据矛盾 2 场) / temperature(low_confidence 2 档有样本) / usage(ok 平均从 34% 开始充) / charge_outcome(ok 到上限 23 · 没到 2 · 不知 65) / alerts(low_confidence 暂未收到告警记录)；@BT@telemetry_pending@BT@ = collecting_unverified，@BT@fields_with_sample=49@BT@，说明「已收到新遥测原始样本；单位与工况未实车验真，暂不纳入结论」。
+- **健康检查**：@BT@/healthz@BT@ → @BT@{"status":"ok"}@BT@；12 个容器状态正常（api Up；database healthy 42h；sakurafrp-frpc 等容器未动）；api 启动日志「遥测数据表就绪 / API 服务就绪 / 遥测订阅就绪」。
+- **飞书网关**：Hermes-Gateway 重启成功（05:17:15 拉起 PID 11356），@BT@gateway.log@BT@ 05:17:38 @BT@✓ feishu connected@BT@；新 MCP 子进程已加载新源码。
+- **发版前旧镜像**：已打回滚标签 @BT@teslamate-api:rollback-pre-v0.249.0@BT@。
+
+### 五、回滚
+
+- **代码**：@BT@git reset --hard c9c5b29@BT@（或 revert @BT@acf7481@BT@ 合并提交 + @BT@38bbb57@BT@ + @BT@9a6a7ea@BT@ + 本轮文档提交）后 @BT@docker compose build api && docker compose up -d --force-recreate api@BT@。
+- **镜像**：@BT@docker tag teslamate-api:rollback-pre-v0.249.0 teslamate-api:latest && docker compose up -d --force-recreate api@BT@。
+- **数据库 / 遥测配置**：本轮无变更，无需回滚。
+- **App**：不能降 versionCode ⇒ 回退只能发更高版本号。
+- **MCP**：回退 @BT@mcp/teslamate_mcp.py@BT@ 后需再次重启 Hermes 网关。
+
 ## 2026-12-28（feat 分支工作轮 · 无版本号：电池深度分析 v1（阶段 2）——服务端 /battery_analysis + App 电池详情页）
 
 > 分支：@BT@feat/auto-20261228-battery-depth-v1@BT@（工作树 @BT@.worktrees/feat-battery-depth-v1@BT@）。**未合 master、未发版、未动线上容器/数据库/遥测配置**；收口轮再合入发版。
