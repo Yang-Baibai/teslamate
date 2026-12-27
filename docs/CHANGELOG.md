@@ -10,6 +10,29 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-27（文档收口 · 无版本号：SakuraFrp 灰度入口文档入库与公开仓库脱敏）
+
+> 范围：只改 `docs/` 文档，未动代码、服务、容器、隧道与 App 地址；App 服务器地址未切换，Tailscale Funnel 仍是正式公网入口。
+> 仓库 `Yang-Baibai/teslamate` 为 **PUBLIC** ⇒ 新增文档按公开仓库脱敏规则处理。
+
+### 一、做了什么
+
+1. `docs/36-SakuraFrp免费档可行性核实.md`、`docs/37-SakuraFrp隧道接入与验证.md` 纳入版本管理；`docs/INDEX.md` 文档清单补 `docs/37`，并同步远程访问口径。
+2. 入口口径一致化：`docs/29` 顶部与 §13 标注 **Tailscale Funnel = 现行正式公网入口**，新增 §13.7 说明 SakuraFrp 免费档为**灰度测试入口**（`sakurafrp-frpc` 容器运行中，App 服务器地址未切，Funnel 保留作回滚与遥测/公钥）；`docs/36` 顶部补后续进展说明。
+3. 脱敏：`docs/37` 的远程端口、隧道 ID、隧道名称、节点域名与解析 IP、Tailscale IP、真机 adb 序列号全部改为占位符；文档内无访问密钥/令牌/口令/账号（访问密钥只在仓库外 `%LOCALAPPDATA%\SakuraFrp\.env`，不回显）。
+
+### 二、为什么
+
+- 定时巡检发现文档漂移：`docs/INDEX.md` 未提交改动只加了 `docs/36`、漏 `docs/37`；`docs/29` 仍只写 Funnel，未同步 SakuraFrp 灰度进展；`docs/37` 含真实远程端口/隧道 ID/Tailscale IP，公开仓库会暴露。
+
+### 三、影响
+
+- 仅文档：不改变任何运行时行为、端口、容器、DNS、App 服务器地址与版本号。
+- `artifacts/`、`.evidence-20261226-realdevice/` 等未跟踪目录不纳入提交。
+
+### 四、回滚方式
+
+- `git revert <本次提交>`（纯文档改动，无运行时影响）。
 ## 2026-12-27（v0.248.0 · **收口发版**：三条分支合入 master——遥测扩面 16 字段 + `tm_telemetry_series` 时序落盘 + `/telemetry_history` ／ App 弱网离线快照 P0 + 记录页并行去重 ／ Funnel 公网入口运维记录 · App **190 / 0.182.0**）
 
 > 本轮是**收口发版轮**：`feat/funnel-public-entry-20261226`、`feat/app-offline-snapshot-20261226`（工作树内未提交改动已先核对并提交为 `106a716`）、`feat/auto-20261227-098a469e` 三条分支合入 master，全量闸门/单测/构建通过后一次发版上线，并按 `docs/34` §7 做收口轮实车验真能做的部分。
