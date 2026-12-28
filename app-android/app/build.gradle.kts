@@ -51,8 +51,8 @@ android {
         //    ⇒ 仍然**没有跳号**。
         // ⚠️ **v0.252.0**：接着 191 之后是 **192**（App 零功能改动，只发新版本号 + 更新说明：并入 v1.1 高电量静置与遥测时间戳/陈旧口径修复）
         //    ⇒ 仍然**没有跳号**。
-        versionCode = 192
-        versionName = "0.184.0"
+        versionCode = 193
+        versionName = "0.185.0"
     }
 
     buildTypes {
