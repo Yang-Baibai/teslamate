@@ -10,6 +10,44 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（v0.252.0 · **App 发版**：更新说明并入「电池深度分析 v1.1 高电量静置」与「遥测时间戳 / 陈旧口径修复」· App **192 / 0.184.0**）
+
+> 本轮是 **App 版本号发版轮**（零功能改动）：仅顺延 versionCode 191 → 192 / versionName 0.183.0 → 0.184.0，并把 v0.250.0 / v0.251.0 两次纯服务端发布的用户可见变化并入更新说明。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 6 条全部「已修好」，待评估 0 条 ⇒ 反馈闸门放行。
+> 清理：三个已合并工作树与分支（电池深度分析 v1 / v1.1 / 遥测 retained 修复）逐个确认无 master 外提交、工作树干净后删除；仓库根未跟踪目录 `artifacts/`、`.evidence-20261226-realdevice/` 未删，且未被 `.gitignore` 覆盖。
+> 数据库 / 遥测配置：**零变更**；未动其他容器（database / fleet-telemetry / grafana / mosquitto / teslamate / command-proxy）、未改服务器地址与 SakuraFrp 状态。
+
+### 一、做了什么
+
+1. **App 版本号顺延（零功能改动）**：`app-android/app/build.gradle.kts` versionCode 191 → 192、versionName 0.183.0 → 0.184.0（`a517b96`）；`.env` 同步 `APP_VERSION_CODE=192` / `APP_VERSION_NAME=0.184.0`。App 源码零改动。
+2. **更新说明并入两项服务端变更**：面向车主写明「电池深度分析新增高电量静置（充到 90% 以上后停了多久 / 累计多少小时）」与「遥测时间修复（车辆离线后各项数据如实标注「上次已知」，不再误显示为最新）」。原文只存 `.env` 的 `APP_RELEASE_NOTES`，此处不逐字抄录。
+3. **清理遗留工作树与分支**：`.worktrees/feat-battery-depth-v1` + `feat/auto-20261228-battery-depth-v1`（`de35aa9`，随 `2caa20f` 合入）、`.worktrees/feat-battery-v11-high-soc` + `feat/auto-20261228-battery-v11-high-soc`（`64d5e69`，随 `3ce573a` 合入）、`.worktrees/feat-telemetry-retained-fix` + `feat/auto-20261228-telemetry-retained-fix`（`b17bfde`，随 `e1b63a4` 合入）—— 逐个确认 `git log master..<branch>` 为 0 条、`git merge-base --is-ancestor` 为真、工作树 `git status --short` 为空后执行 `git worktree remove` + `git branch -d`。
+4. **发版与回滚标签**：发版前旧镜像打 `teslamate-api:rollback-pre-v0.252.0`（`f805c407273b`）；`bash scripts/release.sh` 全流程通过 → 新镜像 `14b016030e5d`，api 容器 StartedAt `2026-12-28T12:44:22Z`（CST 20:44:22）。
+
+### 二、为什么
+
+- v0.250.0（电池深度分析 v1.1 高电量静置）与 v0.251.0（遥测 retained 时间戳污染修复 + 离线 stale 语义订正）都是纯服务端发布、App 号未动 ⇒ 手机端停在 191 的用户看不到那两次更新说明（App 更新提示按 versionCode 比较）⇒ 借本次动 App 号把两项变化写进更新说明。
+
+### 三、影响
+
+- App 版本 **192 / 0.184.0**；无 App 功能 / 界面改动；无服务端代码改动；无 schema / 遥测配置变更；`.env` 仅 `APP_VERSION_CODE` / `APP_VERSION_NAME` / `APP_RELEASE_NOTES` 三行改写。
+- 仓库根未跟踪目录 `artifacts/`、`.evidence-20261226-realdevice/` 保留在工作区（未纳入版本库、未被 `.gitignore` 覆盖）。
+
+### 四、验证与发版回读
+
+- **反馈分诊**：`scripts/feedback-triage.sh` → 6 条全部「已修好」，待评估 0 条 ⇒ `release-feedback-gate.sh` 放行。
+- **闸门（发版前）**：服务端闸门 **10 过 / 0 败**；客户端闸门 **60 过 / 0 败**；Hermes 闸门 **30 过 / 0 败**；MCP 字段自检 **0 项不合规**。
+- **release.sh（exit 0）**：构建产物 `v0.184.0 (code 192)`（BUILD SUCCESSFUL）；APK `19270126` bytes、SHA-256 `fee1726c9a835baa3bb40eee07e4291a3e8bc5703a7074d5aa7e250540b289ac`（仓库 `apk/teslamate-app.apk` 与构建目录产物尺寸一致）；`docker compose build api` + `up -d --force-recreate api`；`verify-release.sh` 版本回读一致、3 个关键端点正常；冒烟 **61 过 / 0 败**（含客户端 JVM 单测、服务端闸门、MCP 契约自检）。
+- **线上回读（发版后）**：`/healthz` → `{"status":"ok"}`；`GET /api/v1/app/latest` → `version_code=192` / `version_name=0.184.0` / `mandatory=false`，`release_notes` 为本轮更新说明（含高电量静置与遥测时间修复）；`/api/v1/cars/1/status`、`/api/v1/cars/1/charge_stats`、`/api/v1/cars/1/charge_brief?period=30d` 均正常。
+- **容器**：`teslamate-api-1` Up（镜像 `14b016030e5d`，StartedAt `2026-12-28T12:44:22Z`）；其余容器未动。
+- **真机 / 模拟器复核**：未做（本轮 App 零功能改动，仅版本号与更新说明；更新说明已在 `/api/v1/app/latest` 回读确认）。
+
+### 五、回滚
+
+- **App 版本**：`git revert a517b96`，并把 `.env` 改回 `APP_VERSION_CODE=191` / `APP_VERSION_NAME=0.183.0` 与旧更新说明，重建 api 容器。⚠️ 已升级到 192 的手机不会因此降级（App 只认 remote > local）。
+- **镜像**：`docker tag teslamate-api:rollback-pre-v0.252.0 teslamate-api:latest && docker compose up -d --force-recreate api`（回到 v0.251.0 服务端行为）。
+- **数据库 / 遥测配置**：无变更，无需回滚。
+
 ## 2026-12-28（v0.251.0 · **收口发版**：遥测 retained 时间戳污染修复 + 离线 stale 语义订正 + PackVoltage / LifetimeEnergyGainedRegen 核查 · **App 零改动，191 / 0.183.0 不变**）
 
 > 本轮是**收口发版轮**：`feat/auto-20261228-telemetry-retained-fix` 以 `--no-ff` 合入 master（merge `e1b63a4`），全量闸门/单测/冒烟通过后由 `scripts/release.sh` 发版上线。

@@ -5,7 +5,7 @@
 > 上面架一层**自研 Go API** 与**自研 Android 客户端**，再把全部车辆数据、诊断与控车能力
 > 接到 **Hermes / 飞书**（自然语言查询 + 主动通知）。
 >
-> **当前版本**：App 0.183.0（versionCode 191）· 服务端 v0.251.0 · 最后更新 2026-12-28
+> **当前版本**：App 0.184.0（versionCode 192）· 服务端 v0.252.0 · 最后更新 2026-12-28
 
 一句话：**一个车主、一台车**的自托管车况系统 —— 数据不出家门，但手机上像原生 App 一样好用，
 飞书里也能直接问「今天充了多少电」「胎压正常吗」「车里还热不热」。
@@ -159,7 +159,7 @@ Gradle 在此构建会锁死。
 | [docs/adr.md](docs/adr.md) | 76 条架构决策索引（含**被否决的方案与原因**） |
 | [docs/operations.md](docs/operations.md) | 运维手册（启停/备份/升级/发版/排查） |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | **开发约定**（改代码前必读） |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.251.0，每条含根因/回滚） |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.252.0，每条含根因/回滚） |
 | [docs/手机客户端使用说明.md](docs/手机客户端使用说明.md) | 端用户手册（给家人看的） |
 | [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | 独立远程访问方案与实测（历史：零成本 IPv6 直连；2026-12-26 起现行公网入口 = Tailscale Funnel §13，SakuraFrp 灰度见 docs/37，IPv6 直连未启用） |
 | [docs/30-TeslaApp对标与迭代清单.md](docs/30-TeslaApp对标与迭代清单.md) | **对标 Tesla App 的差距清单与后续迭代计划** |
