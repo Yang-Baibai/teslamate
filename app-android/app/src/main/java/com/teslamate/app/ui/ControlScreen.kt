@@ -167,48 +167,6 @@ fun ControlScreen(
                     onSelect = onCarChange,
                 )
                 Spacer(Modifier.width(4.dp))
-                // ⚠️ v0.9.2 / v0.14.0：刷新按钮要有**动效反馈**（转圈 + 触感），
-                // 否则点完屏幕上什么变化都看不到。
-                val spin = remember { Animatable(0f) }
-                LaunchedEffect(refreshing) {
-                    if (refreshing) {
-                        spin.snapTo(spin.value % 360f)
-                        while (true) {
-                            spin.animateTo(
-                                targetValue = spin.value + 360f,
-                                animationSpec = tween(
-                                    Motion.RefreshSpin,
-                                    easing = androidx.compose.animation.core.LinearEasing,
-                                ),
-                            )
-                        }
-                    } else if (spin.value != 0f) {
-                        spin.animateTo(
-                            targetValue = 360f - (spin.value % 360f),
-                            animationSpec = tween(Motion.RefreshSettle, easing = Motion.EaseOut),
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        Haptics.tick(ctx)
-                        // 并发防护：不禁用按钮，就在这里挡。
-                        if (!refreshing) refresh()
-                    },
-                ) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = "刷新",
-                        tint = if (refreshing) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.graphicsLayer {
-                            rotationZ = spin.value
-                        },
-                    )
-                }
                 // ⚠️ v0.157.0：设置在**顶栏**（和刷新并排）⇒ 底栏只剩 4 项，不挤了。
                 SettingsIconButton(onClick = onOpenSettingsRoot)
             },

@@ -185,49 +185,7 @@ fun Modifier.cardDepth(
     shape: Shape = RoundedCornerShape(20.dp),
     ambient: Float = 0.10f,
     spot: Float = 0.26f,
-): Modifier {
-    val accents = LocalAccentColors.current
-    return this
-        .shadow(
-            elevation = elevation.dp,
-            shape = shape,
-            clip = false,
-            ambientColor = accents.shadowAmbient,
-            spotColor = accents.shadowKey,
-        )
-        .drawWithCache {
-            // 静止的对角高光，模拟玻璃受光。成本 = 一次 drawRect，几乎为零。
-            val sheen = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.07f),
-                    Color.Transparent,
-                    Color.White.copy(alpha = 0.03f),
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(size.width, size.height),
-            )
-            onDrawBehind { drawRect(sheen) }
-        }
-        .border(
-            // ⚠️ v0.14.0（iOS 动效专项评审 P1-1）：**1dp → 0.5dp（发丝线）**。
-            //
-            // 1dp 在 2.75x 密度下是 2.75px，在 20dp 圆角上读作「描了个边」，
-            // 不读作「材质边界」。iOS grouped 卡片用的是 0.5pt 发丝线。
-            //
-            // 参照样板是同一文件里的 [InfoTile] —— 它本来就是 0.5dp，
-            // 「层次靠材质不靠描边」的正确示范。
-            //
-            // ⚠️ 例外（不要一刀切）：选中/焦点态用 2dp 主色 ring（灰描边加粗不是「选中」）；
-            // 分段控件选中胶囊无描边；输入框改填充式。
-            width = 0.5.dp,
-            brush = Brush.linearGradient(
-                colors = listOf(accents.cardStroke, accents.cardStrokeEnd),
-                start = Offset.Zero,
-                end = Offset(1000f, 1000f),
-            ),
-            shape = shape,
-        )
-}
+): Modifier = this
 
 private fun Color.luminanceIsDark(): Boolean =
     (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f
@@ -1439,7 +1397,7 @@ fun InfoTile(title: String, value: String, modifier: Modifier = Modifier) {
  * 但**不能**说它「与 28sp 环一致」。
  */
 @Composable
-fun BigStat(value: String, label: String, hero: Boolean = false, mid: Boolean = false) {
+fun BigStat(value: String, label: String, hero: Boolean = false, mid: Boolean = false, prefix: String? = null) {
     val sizeSp = when {
         hero -> 44.sp
         mid -> 26.sp
@@ -1451,6 +1409,15 @@ fun BigStat(value: String, label: String, hero: Boolean = false, mid: Boolean = 
         else -> 40.sp
     }
     Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (prefix != null) {
+            Text(
+                prefix,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 2.dp),
+            )
+        }
         Text(
             value,
             fontSize = sizeSp,
@@ -1467,6 +1434,7 @@ fun BigStat(value: String, label: String, hero: Boolean = false, mid: Boolean = 
             // 正常情况下根本走不到这里。
             overflow = TextOverflow.Ellipsis,
         )
+        }
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -1637,64 +1605,6 @@ fun SocRing(
                     topLeft = Offset(inset, inset),
                     size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-            }
-            // ⚠️ v0.17.0（iOS 动效与材质专项评审 · 3D 规格表）：
-            // **电量环不给几何旋转** —— 数字会跟着转，看起来像渲染错误。
-            // 「3D 感」改用 **2D 伪 3D** 实现：
-            //   · 10 点钟 → 2 点钟方向一道**弧形高光**（白 @18%，2dp）—— 模拟凸玻璃受光；
-            //   · 4~5 点钟方向一道**暗弧**（黑 @10%）—— 模拟背光面的暗部。
-            // 两笔都是**静态**细节：「静态细节比动画更能提升高级感」。
-            val hlR = arcSize.width / 2f
-            val hlTopLeft = Offset(size.width / 2 - hlR, size.height / 2 - hlR)
-            val hlSize = Size(hlR * 2, hlR * 2)
-            val hlStroke = 2.dp.toPx()
-            drawArc(
-                color = Color.White.copy(alpha = 0.18f),
-                startAngle = -60f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = hlTopLeft,
-                size = hlSize,
-                style = Stroke(width = hlStroke, cap = StrokeCap.Round),
-            )
-            drawArc(
-                color = Color.Black.copy(alpha = 0.10f),
-                startAngle = 120f,
-                sweepAngle = 30f,
-                useCenter = false,
-                topLeft = hlTopLeft,
-                size = hlSize,
-                style = Stroke(width = hlStroke, cap = StrokeCap.Round),
-            )
-            // 静态刻度：10 格，每格 10%
-            //
-            // ⚠️ **v0.7.1 修正两处**：
-            //  1. 角度原来写成 `135 + i * 22.5 + 90` —— 那个 `+90` 是多余的，
-            //     导致整个刻度盘相对圆弧**偏转 90°**，看上去像"刻度乱转"。
-            //     圆弧起点 135°、跨度 270°，10 格就该每格 27°，起点与弧对齐。
-            //  2. 12 格 × 22.5° 与"每格 10%"自相矛盾（12 格只能表达 120%），
-            //     亮起判定 `shown / 10` 于是和格数错位 —— 98% 只亮 9 格。
-            //     现在统一成 10 格 / 27°，亮起判定 `shown > i * 10`，
-            //     于是 50% 亮 5 格、98% 亮 10 格，与圆弧读数一致。
-            val r = size.minDimension / 2 - stroke - 2.dp.toPx()
-            val c = Offset(size.width / 2, size.height / 2)
-            for (i in 0 until 10) {
-                val ang = Math.toRadians((135f + i * 27f).toDouble())
-                val inner = r - 5.dp.toPx()
-                val outer = r
-                drawLine(
-                    color = if (shown > i * 10) color.copy(alpha = 0.85f) else track,
-                    start = Offset(
-                        c.x + (inner * kotlin.math.cos(ang)).toFloat(),
-                        c.y + (inner * kotlin.math.sin(ang)).toFloat(),
-                    ),
-                    end = Offset(
-                        c.x + (outer * kotlin.math.cos(ang)).toFloat(),
-                        c.y + (outer * kotlin.math.sin(ang)).toFloat(),
-                    ),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
                 )
             }
         }

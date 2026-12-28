@@ -129,8 +129,6 @@ object Motion {
      */
 
     /** 刷新图标：700ms/圈匀速；结束后 200ms 平滑回正。 */
-    const val RefreshSpin = 700
-    const val RefreshSettle = 200
 
     /** 胎压呼吸：2400ms 线性往复（原来 1600ms 是「喘气」不是「呼吸」）。 */
     const val TpmsPulse = 2400

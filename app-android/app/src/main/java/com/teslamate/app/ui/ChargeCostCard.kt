@@ -129,22 +129,16 @@ fun ChargeCostCard(
         }
         // 摘要句（**服务端原文**）⇒ 「这段时间充了多少度 · 花了多少钱」。
         if (bill.summary.isNotBlank()) {
+            val empty = bill.sessions == 0
             Text(
                 bill.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = if (empty) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                fontWeight = if (empty) FontWeight.Normal else FontWeight.SemiBold,
+                color = if (empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
         }
         // ⚠️ **空窗口**：服务端说「本周没有充电记录」⇒ 一个 0 都不显示，也不列场次。
         if (bill.sessions == 0) {
-            if (bill.note.isNotBlank()) {
-                InfoNote(
-                    text = bill.note,
-                    label = "这个数怎么算的",
-                    a11yLabel = "充电成本的口径",
-                )
-            }
             return@SectionCard
         }
         // caveat（**服务端原文**）：有多少场**算不出度数**（不许默默少算）。

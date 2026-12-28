@@ -322,9 +322,9 @@ private val LightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFE1DE),
     onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFF2F2F7),        // iOS systemGroupedBackground
+    background = Color(0xFFF5F5F7),        // 苹果官网浅灰底
     onBackground = Color(0xFF1C1C1E),
-    surface = Color(0xFFF2F2F7),
+    surface = Color(0xFFF5F5F7),
     onSurface = Color(0xFF1C1C1E),
     surfaceVariant = Color(0xFFEBEBEE),
     // ⚠️ v0.14.0（苹果 HIG P1）：#6B6B70 → **#63636A**。

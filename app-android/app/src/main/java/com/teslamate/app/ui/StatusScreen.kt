@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -348,61 +350,6 @@ fun StatusScreen(
                     onSelect = onCarChange,
                 )
                 Spacer(Modifier.width(4.dp))
-                // ⚠️ v0.9.2（iOS 交互评审 P1-7）：刷新按钮原来点了**零反馈** ——
-                // 图标不转、按钮不禁用（刷新中再点会并发再发一次请求）、也没有触感。
-                // 用户点完刷新，屏幕上什么变化都看不到。
-                //
-                // ⚠️ v0.14.0（iOS 动效专项评审 P0-2）：修三个缺陷。
-                //
-                // ① **角度跳变**：原来 `angle` 由**常驻** infinite transition 驱动，
-                //    点刷新的瞬间 `rotationZ` 从 0 **跳到当前角度**（可能是 347°）——
-                //    肉眼可见地「咔」一下。现在进入刷新时先 `snapTo` 当前角度。
-                // ② **结束硬切**：`rotationZ` 直接回到 0，像被拽回去。
-                //    现在结束时长 200ms 平滑转回 0°。
-                // ③ **禁用变灰**：刷新中 `enabled = false` 让 M3 把图标染成 38% 透明灰，
-                //    图标在「变灰」和「在转」两个通道里打架。
-                //    现在**不禁用**（并发防护靠函数内的 `if (refreshing) return`），
-                //    只把 tint 换成 onSurfaceVariant。
-                val spin = remember { Animatable(0f) }
-                LaunchedEffect(refreshing) {
-                    if (refreshing) {
-                        // 先对齐到当前角度，消除跳变
-                        spin.snapTo(spin.value % 360f)
-                        // 每圈 700ms 匀速续跑
-                        while (true) {
-                            spin.animateTo(
-                                targetValue = spin.value + 360f,
-                                animationSpec = tween(Motion.RefreshSpin, easing = androidx.compose.animation.core.LinearEasing),
-                            )
-                        }
-                    } else if (spin.value != 0f) {
-                        // 平滑回正，而不是瞬移
-                        spin.animateTo(
-                            targetValue = 360f - (spin.value % 360f),
-                            animationSpec = tween(Motion.RefreshSettle, easing = Motion.EaseOut),
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        Haptics.tick(ctx)
-                        // 并发防护：不禁用按钮，就在这里挡
-                        if (!refreshing) refresh()
-                    },
-                ) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = "刷新",
-                        tint = if (refreshing) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.graphicsLayer {
-                            rotationZ = spin.value
-                        },
-                    )
-                }
                 // ⚠️ v0.157.0：设置在**顶栏**（和刷新并排）⇒ 底栏只剩 4 项，不挤了。
                 SettingsIconButton(onClick = onOpenSettingsRoot)
             },
@@ -461,11 +408,6 @@ fun StatusScreen(
                         val snapshotAt = store.cachedAt ?: if (error != null) store.lastSuccessAt else null
                         val snapshotAgo = snapshotAt?.relTime()
                         val staleHours = st.data_age_hours
-                        val anySafetyStale =
-                            st.locked_stale == true ||
-                                st.open_windows_stale == true ||
-                                st.open_doors_stale == true ||
-                                st.sentry_stale == true
                         val topNote = buildString {
                             val days = staleHours / 24
                             if (st.data_stale == true) {
@@ -505,7 +447,6 @@ fun StatusScreen(
                             TopStatusLine(
                                 st = st,
                                 cachedAgo = snapshotAgo,
-                                anySafetyStale = anySafetyStale,
                                 note = topNote,
                             )
                             updatePendingHeadline(st.update_pending == true, st.software_update_version)?.let { line ->
@@ -593,7 +534,10 @@ fun StatusScreen(
                             serverSevere = st.low_battery_severe,
                         )
 
-                        // ── 主角卡：电量环 ＋ 续航结论 ＋ 能量条 ──
+                        // ── 主角卡：电量环 ＋ 续航 ＋ 保底；口径细节收进 ⓘ ──
+                        var heroNoteOpen by remember { mutableStateOf(false) }
+                        val heroAccents = LocalAccentColors.current
+                        val heroCaveat = rangeModel.tempCaveat != null
                         SectionCard {
                             BoxWithConstraints(Modifier.fillMaxWidth()) {
                                 val arrangement = heroArrangement(
@@ -621,41 +565,56 @@ fun StatusScreen(
                                                     )
                                                     Spacer(Modifier.height(10.dp))
                                                 }
-                                                HeroBlock.HERO -> RangeHero(rangeModel, Modifier.fillMaxWidth())
-                                                HeroBlock.CONCLUSIONS -> RangeConclusions(
+                                                HeroBlock.HERO -> RangeHero(
                                                     rangeModel,
-                                                    leadWithCaveat = true,
+                                                    Modifier.fillMaxWidth(),
+                                                    approximate = heroCaveat,
                                                 )
+                                                HeroBlock.CONCLUSIONS -> Unit
                                             }
                                         }
                                     }
-                                    HeroArrangement.SIDE_BY_SIDE -> Column(
-                                        Modifier
+                                    HeroArrangement.SIDE_BY_SIDE -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 4.dp),
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            SocRing(
-                                                st.battery_level,
-                                                charging = st.chargingNow(),
-                                                lowBattery = lowBattery,
-                                                baseSizeDp = SOC_RING_MIN_DP,
-                                            )
-                                            Spacer(Modifier.width(HERO_RING_GAP_DP.dp))
-                                            RangeHero(rangeModel, Modifier.weight(1f))
-                                        }
-                                        RangeConclusions(rangeModel)
+                                        SocRing(
+                                            st.battery_level,
+                                            charging = st.chargingNow(),
+                                            lowBattery = lowBattery,
+                                            baseSizeDp = SOC_RING_MIN_DP,
+                                        )
+                                        Spacer(Modifier.width(HERO_RING_GAP_DP.dp))
+                                        RangeHero(
+                                            rangeModel,
+                                            Modifier.weight(1f),
+                                            approximate = heroCaveat,
+                                        )
                                     }
                                 }
                             }
-                            EnergyBar(
-                                soc = st.battery_level,
-                                charging = st.chargingNow(),
-                                lowBattery = lowBattery,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (rangeModel.floorKm != null && rangeModel.trueRange != null) {
+                                    RangeFloorLine(rangeModel, Modifier.weight(1f))
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                InfoBadge(
+                                    expanded = heroNoteOpen,
+                                    onToggle = { heroNoteOpen = !heroNoteOpen },
+                                    tint = if (heroCaveat) heroAccents.warnAmberText else null,
+                                    a11yLabel = "续航口径与估算方法",
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = heroNoteOpen,
+                                enter = fadeIn(Motion.FadeIn) + expandVertically(Motion.ExpandSize),
+                                exit = fadeOut(tween(Motion.ExpandFadeOut)) + shrinkVertically(Motion.ExpandSize),
+                            ) {
+                                RangeConclusions(rangeModel)
+                            }
                             st.charge_status?.let { cs -> ChargeStateLine(cs) }
                         }
 
@@ -667,7 +626,7 @@ fun StatusScreen(
                         st.charge_outcome?.takeIf { it.worthShowing() }?.let { ChargeOutcomeCard(it) }
                         st.active_drive?.let { DriveNowCard(it, st) }
 
-                        // ── 当下车况 2×2 紧凑状态格 ──
+                        // ── 当下车况：一张白卡 + 0.5dp 十字线 ──
                         val tpms = remember(st) { tpmsSummary(st) }
                         val hasLoc = (st.map_lat ?: st.lat) != null && (st.map_lng ?: st.lng) != null
                         val climateText = when (st.is_climate_on) {
@@ -675,48 +634,62 @@ fun StatusScreen(
                             false -> "关闭"
                             null -> "未知"
                         }
-                        val insideSub = st.inside_temp?.let { "车内 ${it.fmt(1, "°C")}" }
-                            ?: st.inside_temp_last?.let { "上次 ${it.fmt(1, "°C")}" }
                         val batteryData = store.batteryHealth?.let { batteryHealthCardData(it) }
                         val accents = LocalAccentColors.current
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                HomeTile(
-                                    label = "位置",
-                                    value = if (hasLoc) locationShortPlace(st) else "暂无位置数据",
-                                    sub = if (hasLoc) st.updated_at.relTime() else null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = if (hasLoc) ({ showMap = !showMap }) else null,
+                        SectionCard {
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.height(IntrinsicSize.Min)) {
+                                    HomeTile(
+                                        label = "位置",
+                                        value = if (hasLoc) locationShortPlace(st) else "暂无位置数据",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = if (hasLoc) ({ showMap = !showMap }) else null,
+                                    )
+                                    Box(
+                                        Modifier
+                                            .width(0.5.dp)
+                                            .fillMaxHeight()
+                                            .background(MaterialTheme.colorScheme.outlineVariant),
+                                    )
+                                    HomeTile(
+                                        label = "空调",
+                                        value = climateText,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(0.5.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant),
                                 )
-                                HomeTile(
-                                    label = "空调",
-                                    value = climateText,
-                                    sub = insideSub,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                HomeTile(
-                                    label = "胎压",
-                                    value = tpms?.tileValue ?: "暂无数据",
-                                    sub = tpms?.tileSub,
-                                    accent = when {
-                                        tpms?.alerting == true -> MaterialTheme.colorScheme.error
-                                        tpms?.warning == true -> accents.warnAmber
-                                        else -> null
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    onClick = if (tpms != null) ({ showTpms = !showTpms }) else null,
-                                )
-                                HomeTile(
-                                    label = "电池健康",
-                                    value = batteryData?.healthPercent?.let { "${it.fmt(1)}%" }
-                                        ?: batteryData?.capacityKwh?.let { "${it.fmt(1)} 度" }
-                                        ?: "—",
-                                    sub = if (batteryData != null) "深度分析 ›" else null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = if (batteryData != null) ({ showBatteryDetail = true }) else null,
-                                )
+                                Row(Modifier.height(IntrinsicSize.Min)) {
+                                    HomeTile(
+                                        label = "胎压",
+                                        value = tpms?.tileValue?.removePrefix("胎压") ?: "暂无数据",
+                                        accent = when {
+                                            tpms?.alerting == true -> MaterialTheme.colorScheme.error
+                                            tpms?.warning == true -> accents.warnAmber
+                                            else -> null
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        onClick = if (tpms != null) ({ showTpms = !showTpms }) else null,
+                                    )
+                                    Box(
+                                        Modifier
+                                            .width(0.5.dp)
+                                            .fillMaxHeight()
+                                            .background(MaterialTheme.colorScheme.outlineVariant),
+                                    )
+                                    HomeTile(
+                                        label = "电池健康",
+                                        value = batteryData?.healthPercent?.let { "${it.fmt(1)}%" }
+                                            ?: batteryData?.capacityKwh?.let { "${it.fmt(1)} 度" }
+                                            ?: "—",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = if (batteryData != null) ({ showBatteryDetail = true }) else null,
+                                    )
+                                }
                             }
                         }
                         // 座舱闷热（服务端结论，只有闷热才出现）
@@ -751,16 +724,14 @@ fun StatusScreen(
                             )
                         }
 
-                        // ── 页脚：里程表 ＋ 今日出行（轻量一行，点按进记录页）──
-                        val usageSummary = remember(drives) { computeUsageSummary(drives) }
+                        // ── 页脚：里程表（轻量一行，点按进记录页）──
                         val odoNum = odometerParts(
                             st.odometer,
                             st.odometer_vehicle,
                             st.odometer_note,
                         ).first
-                        val todayText = todayLineFor(usageSummary, known = drivesLoaded).joined
                         Text(
-                            "$odoNum · $todayText",
+                            odoNum,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -787,23 +758,13 @@ fun StatusScreen(
  * 现在窄栏只负责**主角**（一屏一焦点），结论区由 [RangeConclusions] 整宽渲染。
  */
 @Composable
-private fun RangeHero(model: RangeModel, modifier: Modifier = Modifier) {
+private fun RangeHero(model: RangeModel, modifier: Modifier = Modifier, approximate: Boolean = false) {
     Column(modifier) {
         BigStat(
-            // ⚠️ **v0.120.0**：数字与标签都从**唯一事实源**取
-            // （`ui/RangeArrangement.kt`）⇒ 排布判定用的宽度
-            // 与**真正渲染出来**的字永远是同一份 ⇒ 两边不会漂。
             rangeHeroValue(model),
-            // ⚠️ v0.9.0（新手车主复核）：「真实可达 (km)」是术语。
-            // 车主原话：「'可达'太书面」「我真正要的是一句话：
-            // '现在能开 206 公里，高速算的，够你回家'」。
-            // 大数字 + 这行小字，读起来就是「现在能开 206 公里」。
-            // ⚠️ **v0.26.0（第 17 轮通勤车主 P0-2）：低温样本不足时要说清为什么退回标称。**
-            // 原来只写「官方标称（公里）」，用户会以为 App 出故障了。
-            rangeHeroLabel(model),
-            // ⚠️ **v0.14.0（苹果 HIG P0-1）：**主角级** —— 44sp。
-            // 34sp 和页面标题「车况」同级，主角就不成立（每屏要有唯一视觉锚点）。
+            "公里",
             hero = true,
+            prefix = if (approximate) "约" else null,
         )
     }
 }
@@ -832,6 +793,20 @@ private fun RangeHero(model: RangeModel, modifier: Modifier = Modifier) {
  *
  * ⚠️ 这个函数**故意不接 modifier** —— 结构上就不可能再把结论区塞回窄栏。
  */
+@Composable
+private fun RangeFloorLine(model: RangeModel, modifier: Modifier = Modifier) {
+    if (model.floorKm != null && model.trueRange != null) {
+        Text(
+            "留 20% 保底还能开 ${model.floorKm.fmt(0)} 公里" +
+                (model.floorBand?.let { (lo, hi) -> "（约 $lo ~ $hi 公里）" } ?: ""),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = modifier,
+        )
+    }
+}
+
 @Composable
 private fun RangeConclusions(
     model: RangeModel,
@@ -904,18 +879,7 @@ private fun RangeConclusions(
                 }
             }
         }
-        if (model.floorKm != null && model.trueRange != null) {
-            Text(
-                "留 20% 保底还能开 ${model.floorKm.fmt(0)} 公里" +
-                    (model.floorBand?.let { (lo, hi) -> "（约 $lo ~ $hi 公里）" } ?: ""),
-                style = MaterialTheme.typography.labelMedium,
-                // ⚠️ **v0.86.0（真机复核）**：这行是**「我能到哪」的另一个答案** ⇒
-                // 提为**半粗 + 正文色**。原来和其它小字一样是灰的 ⇒
-                // 主角 217 下面没有一句「结论」，只有一排同权重的说明文字。
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        RangeFloorLine(model)
         // ⚠️ **v0.26.0（第 17 轮新手车主 P0-2）：来源与温度可信度常驻显示。**
         // ⚠️ v0.86.0：「来源」已并进上面的区间脚注 ⇒ 这里只在**没有区间**时单独出现。
         if (model.scopeLine != null && model.band == null) {
@@ -1131,7 +1095,6 @@ private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: 
 private fun TopStatusLine(
     st: CarStatus,
     cachedAgo: String?,
-    anySafetyStale: Boolean = false,
     note: String? = null,
 ) {
     // ⚠️ **时间诚实**：这行上**最旧**的那份数据有多旧？
@@ -1158,7 +1121,7 @@ private fun TopStatusLine(
     // 「这是上次读到的」—— 一个会撒谎的缓存比没有缓存更糟。
     val timeText = when {
         cachedAgo != null -> "上次读到 · $cachedAgo"
-        lineAge != null -> "车况 · ${lineAge.relTime()}"
+        lineAge != null -> lineAge.relTime()
         else -> null
     }
 
@@ -1196,10 +1159,7 @@ private fun TopStatusLine(
                     )
                 }
             }
-            val rightText = listOfNotNull(
-                timeText,
-                if (anySafetyStale) "上次已知" else null,
-            ).joinToString(" · ")
+            val rightText = timeText.orEmpty()
             if (rightText.isNotBlank()) {
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -1271,7 +1231,6 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
     val facts = mutableListOf<StatusFact>()
     val win = openState(st.open_windows, st.open_windows_source)
     val door = openState(st.open_doors, st.doors_source)
-    val anyOpen = win == OpenState.OPEN || door == OpenState.OPEN
 
     // ⚠️ **v0.194.0**：**陈旧的车窗结论不当现状** ——
     // 车离线时遥测给的是「断线前的最后已知值」⇒ 用户后来关了窗，
@@ -1294,25 +1253,6 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
             if (doorStale) SafetyTone.NORMAL else SafetyTone.WARN,
         )
     }
-    if (!anyOpen) {
-        when {
-            win == OpenState.CLOSED && door == OpenState.CLOSED ->
-                facts += StatusFact(
-                    "车窗车门已关",
-                    SafetyTone.NORMAL,
-                )
-            win == OpenState.CLOSED ->
-                facts += StatusFact(
-                    "车窗已关",
-                    SafetyTone.NORMAL,
-                )
-            door == OpenState.CLOSED ->
-                facts += StatusFact(
-                    "车门已关",
-                    SafetyTone.NORMAL,
-                )
-        }
-    }
     // ⚠️ 哨兵：只看**归一化状态词**（服务端给的），不猜。
     // ⚠️ **v0.195.0**：**陈旧的哨兵结论不当现状**（与锁车 / 车窗 / 车门同一族规矩）。
     //
@@ -1324,10 +1264,6 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
             sentryPrefix + "哨兵" + st.sentry_text.ifBlank { "警报触发" },
             SafetyTone.DANGER,
         )
-        "armed", "aware", "on" ->
-            st.sentry_text.takeIf { it.isNotBlank() }?.let {
-                facts += StatusFact(sentryPrefix + "哨兵$it", SafetyTone.NORMAL)
-            }
     }
     return facts
 }
@@ -1389,49 +1325,34 @@ private fun locationShortPlace(st: CarStatus): String {
 private fun HomeTile(
     label: String,
     value: String,
-    sub: String?,
     modifier: Modifier = Modifier,
     accent: Color? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val accents = LocalAccentColors.current
     val clickable = if (onClick != null) {
         Modifier.pressable(onClick = onClick, scaleDown = 0.98f)
     } else {
         Modifier
     }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = accents.cardSurface,
-        modifier = modifier.then(clickable),
+    Column(
+        modifier
+            .then(clickable)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Column(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = accent ?: MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (sub != null) {
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = accent ?: MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

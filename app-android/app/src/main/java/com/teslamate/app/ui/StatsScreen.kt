@@ -285,22 +285,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                 SettingsIconButton(onClick = onOpenSettingsRoot)
             },
         )
-        // ⚠️ v0.9.0（新手车主复核）：加一行副标题说清这一页装什么。
-        // 车主原话：「『记录』和『用量』两个 Tab，我第一次点进去不知道哪个是'历史'
-        // 哪个是'统计'，试了两遍才明白」。
-        // 「记录」页下面就是「充电 | 行程」分段控件，本身已经自解释；
-        // 而「用量」这个词本身不直观 —— 补一行说明就够了。
-        //
-        // ⚠️ v0.14.0（新手车主 P0-4 + 长途自驾党 P2-1）：**不再承诺「费用」**。
-        // 原来写「里程 · 能耗 · 费用」，但服务端的 `cp.cost` 全库 NULL，
-        // 汇总卡里只能给出「未记录」—— 副标题承诺了却交白卷。
-        // 现在只列**一定有**的三项；费用在真有数时自己出现在汇总卡里。
-        Text(
-            if (rates.configured) "里程 · 能耗 · 充入电量 · 成本" else "里程 · 能耗 · 充入电量",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp),
-        )
         // ⚠️ v0.9.0：加下拉刷新（原来失败后只能切 Tab 重试）。
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -317,7 +301,7 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
             Modifier.fillMaxSize(),
             // ⚠️ v0.7.1：原来只有 bottom padding，SectionCard 又是 fillMaxWidth
             // → 卡片左右**贴边 0dp**，而同页分段按钮留了 16dp，加载完还会左右跳一下。
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -375,25 +359,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
             //
             // ⚠️ **v0.29.0**：现在 App 已经**统一以服务端时区**显示
             // （`Fmt.ServerZone`），所以这句话要改成说明「全 App 的时间口径」。
-            val serverTz = s.server_timezone
-            if (!serverTz.isNullOrBlank() && serverTz != java.time.ZoneId.systemDefault().id) {
-                item {
-                        // ⚠️ **v0.65.0（第 32 轮「减啰嗦」）**：时区口径折进 ⓘ。
-                        //
-                        // 「全 App 的时间与分日都按服务端时区」是**口径**⇒ 折。
-                        InfoNote(
-                            text = "全 App 的时间与分日都按服务端时区 $serverTz",
-                            // ⚠️ **v0.151.0**：给出**可见标签** ⇒ 不再是一枚没有主体的孤儿徽标。
-                            //
-                            // InfoNote 自己的文档写着：label 给 null 时「只剩一个 ⓘ 徽标」，
-                            // **适合挂在已经有明确标题的地方** —— 而这里**恰恰没有标题**
-                            // （上一行是分段控件，下面是覆盖度说明）⇒ 用户看到的是一枚
-                            // 不知道在解释什么的圆点（实测它还贴在屏幕最左缘 x=0）。
-                            label = "时区口径",
-                            a11yLabel = "时区口径",
-                        )
-                }
-            }
 
             // ⚠️ **v0.27.0（第 17 轮通勤车主 P0-3）：「1 年」其实只覆盖 23%。**
             //
@@ -606,22 +571,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                         note = "这段时间没有充电记录",
                                     )
                                 }
-                            } else {
-                                // ⚠️ v0.17.0：说明文字**拆到下一行** ——
-                                // 原来把它塞进值里（「未记录 —— 在 TeslaMate 网页端手填单价后才有」），
-                                // 值太长会换行成两行、右对齐还顶到边角，很难读。
-                                //
-                                // ⚠️ **v0.31.0**：那句「在 TeslaMate 网页端手填单价」**已经过时** ——
-                                // 电价是在**本 App 的设置页**填的（v0.25.0 起），
-                                // TeslaMate 那边的 `tou_rates` 是另一套东西（且至今 0 行）。
-                                //
-                                // ⚠️ **v0.93.0**：ⓘ 挂在**标签旁**（`KV` 的 note 参数）——
-                                // 原来它是**一个没有主题的孤儿 ⓘ**，收起来就是一列裸 ⓘ。
-                                KV(
-                                    "充电费用",
-                                    "未记录",
-                                    note = "在「设置 → 电价与成本」填上电价后，这里就能估算",
-                                )
                             }
                         }
                         // ⚠️ v0.9.0（新手车主复核）：补「每公里花多少钱」。

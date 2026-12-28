@@ -81,7 +81,7 @@ fun RangeSegmentsCard(
             // ⚠️ **v0.41.0（第 25 轮 HIG 复审 P1-1）：删掉重复的「实测满电续航」。**
             // 卡标题（`SectionCard(title = "实测满电续航")`）已经说了，
             // 副标题再说一遍 —— 同一个词在同一张卡里出现两次。
-            "公里 · 中位（折算值）",
+            "公里",
             mid = true,
         )
         Spacer(Modifier.height(2.dp))
@@ -91,21 +91,8 @@ fun RangeSegmentsCard(
         // 低于阈值的结论应该是琥珀（`warnAmberText`，对比度 6.39:1 / 8.39:1 ✅）。
         // ⚠️ **不用特斯拉红**：`Theme.kt` 写明红 = 强调/危险/品牌点缀，
         // **不用于表达健康电量** —— 这里是标称口径差，不是电量告警。
-        val accents = LocalAccentColors.current
         Text(
-            buildAnnotatedString {
-                // ⚠️ **v0.174.0**：这一句是**服务端下发的原文**（note）——
-                // 「基于 N 段实测 · 官方标称 X 公里，实测低 Y%」**整句**由服务端拼好。
-                //
-                // ⚠️ 客户端**一个字都不许自己拼**（ADR #41：文案只有一份）——
-                // 啰嗦棘轮（客户端闸门 5）当场抓到过客户端自己拼的那半句。
-                //
-                // ⚠️ **v0.40.0（第 24 轮对抗性审计 ①）**：百分比方向曾经反过。
-                // 详见服务端 fullChargeVsOfficialPercent 的说明 ——
-                // 旧算法 `round(median/official*100)` 恒 ≥ 0，
-                // 于是「实测高 77%」这个**假恭维**活了 12 个版本。
-                append(data.note)
-            },
+            "${segments.size} 段实测 · 官方标称 ${official?.let { "${it.roundToInt()}" } ?: "—"} 公里",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -128,6 +115,11 @@ fun RangeSegmentsCard(
         // 其余说明全部进折叠区（原来默认态有 4 段灰字 + 主角 = 5 段文字，违反「简洁」）。
         CollapsibleSection("看 ${segments.size} 段明细") {
             Column {
+                Text(
+                    data.note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 // ⚠️ **v0.29.0（HIG P0-4）：官方标称不能写死。**
                 // 原来这里硬编码「官方标称 448 公里」，而上面那行是**动态算**出来的 ——
                 // 车端标称一变，两处自相矛盾。
