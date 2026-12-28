@@ -221,6 +221,8 @@ fun RecordsScreen(
      * 来自 [StatusStore] —— 官方标称比实测乐观 50%，不能用标称算。
      */
     consumption: com.teslamate.app.ConsumptionModel? = null,
+    /** 2026-12-28：驾驶画像 / 常驻点从车况页迁到记录页，复用 App 级 store。 */
+    statusStore: StatusStore? = null,
 ) {
     val api = remember(settings) { settings.api() }
     val scope = rememberCoroutineScope()
@@ -424,6 +426,26 @@ fun RecordsScreen(
         store.load(api, settings.carId)
     }
 
+    // 2026-12-28：驾驶画像 / 常驻点从车况页迁到记录页 ⇒ 由记录页触发加载（同一份 App 级 store）。
+    LaunchedEffect(api, settings.carId, statusStore) {
+        val ss = statusStore ?: return@LaunchedEffect
+        if (api == null) return@LaunchedEffect
+        if (ss.driveProfileLoadedFor != settings.carId) {
+            ss.startDriveProfile()
+            runCatching {
+                withContext(Dispatchers.IO) { api.drivingProfile(settings.carId, 30) }
+            }.onSuccess { ss.updateDriveProfile(it, settings.carId) }
+                .onFailure { ss.failDriveProfile() }
+        }
+        if (ss.stayPointsLoadedFor != settings.carId) {
+            ss.startStayPoints()
+            runCatching {
+                withContext(Dispatchers.IO) { api.stayPoints(settings.carId, 3.0) }
+            }.onSuccess { ss.updateStayPoints(it, settings.carId) }
+                .onFailure { ss.failStayPoints() }
+        }
+    }
+
     // ⚠️ **v0.71.0（苹果设计总监复审）**：边缘投影**只在转场期间**出现。
     //
     // 原来它是 `AnimatedContent` 内容里的**常驻**节点 ⇒ 转场结束后那条
@@ -510,6 +532,10 @@ fun RecordsScreen(
                                 )
                                 RecordTimeline(
                     records, stationStats, routePlanState, routeHistoryMap,
+                    driveProfile = statusStore?.driveProfile,
+                    driveProfileLoading = statusStore?.driveProfileLoading == true,
+                    stayPoints = statusStore?.stayPoints,
+                    stayPointsLoading = statusStore?.stayPointsLoading == true,
                     routeTemplates = routeTemplates,
                     selectedRouteKey = selectedRouteKey,
                     onSelectRouteKey = { selectedRouteKey = it },
@@ -550,6 +576,10 @@ fun RecordsScreen(
                             }
                             else -> RecordTimeline(
                                 records, stationStats, routePlanState, routeHistoryMap,
+                                driveProfile = statusStore?.driveProfile,
+                                driveProfileLoading = statusStore?.driveProfileLoading == true,
+                                stayPoints = statusStore?.stayPoints,
+                                stayPointsLoading = statusStore?.stayPointsLoading == true,
                                 fullChargeRange = store.fullChargeRange,
                                 routeTemplates = routeTemplates,
                                 selectedRouteKey = selectedRouteKey,
@@ -684,6 +714,11 @@ private fun RecordTimeline(
     onSelectChargeCostWindow: (String) -> Unit = {},
     /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
     onSelectChargeCostSession: (Int) -> Unit = {},
+    /** 2026-12-28：驾驶画像 / 常驻点（从车况页迁来）。 */
+    driveProfile: com.teslamate.app.DrivingProfile? = null,
+    driveProfileLoading: Boolean = false,
+    stayPoints: com.teslamate.app.StayPoints? = null,
+    stayPointsLoading: Boolean = false,
 ) {
     TimelineList(
         records = records,
@@ -704,6 +739,10 @@ private fun RecordTimeline(
         chargeCostWindow = chargeCostWindow,
         onSelectChargeCostWindow = onSelectChargeCostWindow,
         onSelectChargeCostSession = onSelectChargeCostSession,
+        driveProfile = driveProfile,
+        driveProfileLoading = driveProfileLoading,
+        stayPoints = stayPoints,
+        stayPointsLoading = stayPointsLoading,
         onSelect = onSelect,
     )
 }
@@ -793,6 +832,11 @@ private fun TimelineList(
     onSelectChargeCostWindow: (String) -> Unit = {},
     /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
     onSelectChargeCostSession: (Int) -> Unit = {},
+    /** 2026-12-28：驾驶画像 / 常驻点（从车况页迁来）。 */
+    driveProfile: com.teslamate.app.DrivingProfile? = null,
+    driveProfileLoading: Boolean = false,
+    stayPoints: com.teslamate.app.StayPoints? = null,
+    stayPointsLoading: Boolean = false,
     onSelect: (RecordItem) -> Unit,
 ) {
     // 按月份分组，但保持整体的时间倒序
@@ -940,6 +984,17 @@ private fun TimelineList(
         if (latestDrive != null) {
             item(key = "recent-drive") {
                 RecentDriveCard(latestDrive, Modifier.animateItem())
+            }
+        }
+        // 2026-12-28：驾驶画像 / 常驻点从车况页迁来（回顾型数据归记录页）。
+        if (driveProfile != null || driveProfileLoading) {
+            item(key = "drive-profile") {
+                DriveScoreCard(driveProfile, driveProfileLoading, Modifier.animateItem())
+            }
+        }
+        if (stayPoints != null || stayPointsLoading) {
+            item(key = "stay-points") {
+                StayPointsCard(stayPoints, stayPointsLoading, Modifier.animateItem())
             }
         }
         groups.forEach { (month, itemsInMonth) ->

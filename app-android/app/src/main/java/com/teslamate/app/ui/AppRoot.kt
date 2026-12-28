@@ -573,6 +573,7 @@ private fun MainScaffold(
                         onOpenSettingsRoot = onOpenSettingsRoot,
                         // ⚠️ v0.20.0：保养卡 → 保养二级页（原来两者共用同一个出口）。
                         onOpenMaintenance = { openSettingsRoute(SettingsRoute.Maintenance) },
+                        onOpenRecords = { onTabChange(Tab.RECORDS) },
                         // ⚠️ v0.16.0：顶栏车切换芯片
                         cars = cars,
                         onCarChange = onCarChange,
@@ -618,6 +619,7 @@ private fun MainScaffold(
                         // ⚠️ v0.25.0：「到下一站剩多少电」要用本车实测能耗模型
                         // 与可用容量（官方标称比实测乐观 50%）。
                         consumption = statusStore.consumption,
+                        statusStore = statusStore,
                     )
                     Tab.USAGE -> StatsScreen(
                         settings,

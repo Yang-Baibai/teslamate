@@ -134,6 +134,8 @@ fun StatusScreen(
     // 要落在屏幕底部）—— 车控独立成页后，那个宿主跟着车控走（见 ControlScreen.kt）。
     // 阶段⑦-A：位置卡的复制/外跳反馈也走同一个全局宿主（未传时退回卡片内提示）。
     snackbarHostState: SnackbarHostState? = null,
+    /** 2026-12-28：页脚（里程表 · 今日）⇒ 进记录页。 */
+    onOpenRecords: () -> Unit = {},
 ) {
     val api = remember(settings) { settings.api() }
     val scope = rememberCoroutineScope()
@@ -154,6 +156,8 @@ fun StatusScreen(
     )
     var refreshing by remember { mutableStateOf(false) }
     var showMap by remember { mutableStateOf(false) }
+    // 2026-12-28：胎压格点开后的明细展开态。
+    var showTpms by remember { mutableStateOf(false) }
     // ⚠️ 2026-12-28（docs/38）：电池深度分析详情页（从车况页电池卡进入）。
     var showBatteryDetail by remember { mutableStateOf(false) }
     // ⚠️ **v0.156.0**：原来这里有个 `controlRefresh`（车控清单的刷新信号，v0.74.0 加的）——
@@ -165,33 +169,6 @@ fun StatusScreen(
         store.loadAux(api, settings.carId, store.status)
     }
 
-    // ⚠️ **v0.27.0：驾驶画像**（官方 Tesla App 没有的能力）。
-    //
-    // 服务端要从 `positions` 的 162 万个采样点算（实测 30 趟几百毫秒），
-    // 所以**每辆车只算一次**，结果放 App 级 store —— 切 Tab 回来不重算。
-    LaunchedEffect(api, settings.carId) {
-        if (api == null) return@LaunchedEffect
-        if (store.driveProfileLoadedFor == settings.carId) return@LaunchedEffect
-        store.startDriveProfile()
-        runCatching {
-            withContext(Dispatchers.IO) { api.drivingProfile(settings.carId, 30) }
-        }.onSuccess { store.updateDriveProfile(it, settings.carId) }
-            .onFailure { store.failDriveProfile() }
-    }
-    // ⚠️ **v0.28.0：常驻点**（官方 App 只能告诉你「车现在在哪」）。
-    //
-    // 服务端从**相邻行程的时间间隙**推断停留时长 ——
-    // 车睡着后 TeslaMate 不记位置，所以这是「推断停留」不是实时停车时长。
-    // 每辆车只算一次，结果放 App 级 store。
-    LaunchedEffect(api, settings.carId) {
-        if (api == null) return@LaunchedEffect
-        if (store.stayPointsLoadedFor == settings.carId) return@LaunchedEffect
-        store.startStayPoints()
-        runCatching {
-            withContext(Dispatchers.IO) { api.stayPoints(settings.carId, 3.0) }
-        }.onSuccess { store.updateStayPoints(it, settings.carId) }
-            .onFailure { store.failStayPoints() }
-    }
     // ⚠️ **v0.189.0：电池健康**（服务端算的结论 ⇒ 车况页直接可见）。
     //
     // ⚠️ **慢变量 ⇒ 单独拉一次，不跟 15 秒轮询**：
@@ -480,36 +457,57 @@ fun StatusScreen(
                     }
 
                     else -> {
-                        // ⚠️ **v0.92.0**：页首状态区**收敛成一行**。
-                        //
-                        // 「锁没锁」「窗关没关」「门关没关」「哨兵开着没」是**同一个问题簇** ——
-                        // 用户每天第一个念头就是这一簇。
-                        // 它们**全是状态、不是数字** ⇒ 不跟电量环抢视觉锚点
-                        // （「一屏一个主角数字」仍然成立）。
-                        //
-                        // 为什么不用卡片：卡片会把主角数字环往下推 130dp，
-                        // 而这些**零滚动**就该看见 ⇒ 放在页首。
-                        //
-                        // ⚠️ **v0.92.0**：原来这里是**两行**（外加一行固件更新）：
-                        //   ① `🔒 已上锁 11 小时前`              `车况 · 11 小时前`
-                        //   ② `车窗 全关 · 车门 全关 · 哨兵 未开启 · 11 小时前`
-                        // ⇒ 同一个「11 小时前」出现**三次**，
-                        //    而 ② 报的三项**全是「没事」**（全关 / 未开启）。
-                        // 现在：**一行**、**一个**时间戳、**只报值得报的事**。
+                        // ── 页首：一行状态 ＋ ⓘ（久未上报与陈旧项统一收在这里）──
                         val snapshotAt = store.cachedAt ?: if (error != null) store.lastSuccessAt else null
                         val snapshotAgo = snapshotAt?.relTime()
+                        val staleHours = st.data_age_hours
+                        val anySafetyStale =
+                            st.locked_stale == true ||
+                                st.open_windows_stale == true ||
+                                st.open_doors_stale == true ||
+                                st.sentry_stale == true
+                        val topNote = buildString {
+                            val days = staleHours / 24
+                            if (st.data_stale == true) {
+                                if (days >= 1) {
+                                    append("车已经 $days 天没上报数据了 —— 停着不动时属正常。")
+                                    append("若你人在外地，也可能是网络不通。\n")
+                                } else {
+                                    append("车已经 $staleHours 小时没上报数据了 —— 停着不动时属正常。\n")
+                                }
+                            } else if (st.data_warn == true) {
+                                append("车 $staleHours 小时没上报数据了 —— 停着不动时属正常。\n")
+                            }
+                            val staleItems = buildList {
+                                if (st.locked_stale == true) add("锁车")
+                                if (st.open_windows_stale == true || st.open_doors_stale == true) add("车窗车门")
+                                if (st.sentry_stale == true) add("哨兵")
+                            }
+                            if (staleItems.isNotEmpty()) {
+                                append("上次已知：${staleItems.joinToString("、")}。\n")
+                            }
+                            lastReadNote(
+                                label = "车内温度",
+                                current = st.inside_temp,
+                                last = st.inside_temp_last,
+                                atText = st.inside_temp_at?.fmtDate(),
+                            )?.let { append(it + "\n") }
+                            lastReadNote(
+                                label = "车外温度",
+                                current = st.outside_temp,
+                                last = st.outside_temp_last,
+                                atText = st.outside_temp_at?.fmtDate(),
+                            )?.let { append(it + "\n") }
+                            odometerParts(st.odometer, st.odometer_vehicle, st.odometer_note)
+                                .second.takeIf { it.isNotBlank() }?.let { append("里程表$it") }
+                        }.trim()
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TopStatusLine(st, snapshotAgo)
-                            // ⚠️ **v0.84.0**：有可安装的新固件时**多一行**。
-                            //
-                            // 「装饰宁删勿留」⇒ **没有更新就不出现这一行**。
-                            //
-                            // ⚠️ 它不是紧急情况 ⇒ **不上红**（红色留给哨兵警报触发）。
-                            //   但它是一件「可做的事」⇒ 用正文次级色，不用灰到看不见。
-                            //
-                            // ⚠️ 只有 `update_pending` 为真且拿得到待装版本才显示 —— 服务端判据是
-                            //   「两个版本号都拿到且不相等」；缺版本号就不显示，不自己编。
-                            //   口径与「怎么安装」折进 ⓘ（本 App 暂不能远程安排安装）。
+                            TopStatusLine(
+                                st = st,
+                                cachedAgo = snapshotAgo,
+                                anySafetyStale = anySafetyStale,
+                                note = topNote,
+                            )
                             updatePendingHeadline(st.update_pending == true, st.software_update_version)?.let { line ->
                                 TextWithNote(
                                     text = line,
@@ -519,17 +517,7 @@ fun StatusScreen(
                             }
                         }
 
-                        // ⚠️ v0.13.0（iOS 交互评审 P1-12）：**告警排在中性提示之前**。
-                        //
-                        // 原来顺序是「锁车未知（中性横幅）」→「车没上报（中性横幅）」→「保养超期（红色告警）」——
-                        // 唯一的红色告警排第三，用户第一眼扫到的是两条中性信息，
-                        // 主角数字（电量环）被推到第三屏。
-                        //
-                        // iOS 惯例：告警类信息最靠近拇指、排在最前；中性信息后置或降级为行内文字。
-                        //
-                        // ⚠️ v0.9.0：保养 / 换胎提醒。
-                        // 只有**需要行动**时（超期或 2000 km 内到期）才挂横幅 ——
-                        // 信号优先，平时不制造噪音。完整数字在页面底部的卡片里。
+                        // 保养 / 换胎提醒（只有需要行动时才挂横幅）
                         val reminders = remember(st.odometer, st.odometer_vehicle, settings, serverMaintenance) {
                             // ⚠️ **v0.123.0：判定与文案都在服务端**（ADR #38 / #41）——
                             // 服务端有结论就用它（飞书与 App 必然同一个数、同一句话）；
@@ -556,116 +544,19 @@ fun StatusScreen(
                             )
                         }
                         reminders.firstOrNull { it.needsAction }?.let { r ->
-                            // ⚠️ v0.20.0（车主 P1-1）：**保养超期不再用红色** ——
-                            //
-                            // 车主原话：「每天早上打开 App，先撞上一条红色
-                            // 「保养 超期 2455 公里」，而这红条在我做完保养之前
-                            // 会**连着亮几个月**，真正每天变的电量被它压在下面。」
-                            //
-                            // 告警的排序依据应该是「**多久会变**」，而不是「有多红」：
-                            // 保养/换胎是**数月不变**的事，胎压异常、电量 <10%
-                            // 才是**今天就会变**的事。红色只留给后者，
-                            // 「红色 = 立刻要处理」的信噪比才立得住。
-                            //
-                            // 现在：中性横幅 + **可点**（直达保养基准页）——
-                            // 该做的事一件没少，但不再长期霸占告警位。
-                            //
-                            // ⚠️ v0.20.0（P2-5）：横幅里删掉「现在 101,455 公里」——
-                            // 同一个数在同一屏下方「里程表 101,455 公里」已经有了，
-                            // 一字不差地出现两次只会让人以为是两个数。
                             NoticeBanner(
                                 r.bannerText(st.odometer),
                                 onClick = onOpenMaintenance,
                             )
                         }
 
-                        // 数据新鲜度：让「车睡着了（正常）」和「连不上服务器」不再长得一样。
-                        // 连不上服务器的情况由上面的 ErrorBanner 负责（那是请求失败）；
-                        // 这里说明的是「请求成功了，但车本身很久没上报」——多半是车停着不动。
-                        //
-                        // ⚠️ v0.9.0：阈值改用**服务端**的 data_warn / data_stale。
-                        // 原来 App 自己写 6 小时 / 24 小时两档，而服务端 DataStaleHours=24
-                        // 才是唯一事实源 —— 两边各写一份，改一边就打架。
-                        //
-                        // ⚠️ v0.9.0（新手车主复核）：措辞改成「车没上报」而不是「数据未更新」。
-                        // 车主原话：「车停着不动是常态，这句话像系统在报警。」
-                        val staleHours = st.data_age_hours
-                        // ⚠️ v0.22.0（自托管运维评审 P0-1）：
-                        // **「车没上报」只在本次请求成功时才说。**
-                        //
-                        // 原来这条横幅**无条件**渲染 —— 只要缓存里的
-                        // `data_warn` 为真就出现。于是服务器连不上时，
-                        // 屏幕上同时挂着：
-                        //   红条：「连不上服务器…」
-                        //   灰条：「车 6 小时没上报数据了 —— 停着不动时属正常。」
-                        //
-                        // 用户读到第二条会以为**车有问题**、车被拖走了、
-                        // 或者 TeslaMate 挂了 —— 实际是 App 自己够不着服务器。
-                        //
-                        // 这是**最坏的一种误导**：把「看不见」说成「车不动了」。
-                        // （与 v0.9.0「正常状态被渲染成错误」是同一类错误的镜像。）
-                        //
-                        // 现在：缓存态（`cachedAt != null`，说明这次没连上）
-                        // 改说「这是上次读到的数据，服务器现在连不上」，
-                        // **不再断言车没动**。
+                        // 缓存 / 离线横幅（服务器连不上时仍要诚实说明）
                         noteSnapshotBanner(snapshotState, snapshotAgo ?: "—")?.let { text ->
                             NoticeBanner(text)
                         }
-                        // 车端「久未上报」是服务端结论，缓存态也不隐藏（与手机离线是两件事）。
-                        if (st.data_stale == true) {
-                            val days = staleHours / 24
-                            NoticeBanner(
-                                if (days >= 1) {
-                                    "车已经 $days 天没上报数据了 —— 停着不动时属正常。" +
-                                        "若你人在外地，也可能是网络不通。"
-                                } else {
-                                    "车已经 $staleHours 小时没上报数据了 —— 停着不动时属正常。"
-                                }
-                            )
-                        } else if (st.data_warn == true) {
-                            NoticeBanner("车 $staleHours 小时没上报数据了 —— 停着不动时属正常。")
-                        }
 
-                        // ⚠️ v0.9.0：Fleet API 出问题时**说清原因**。
-                        // 服务端现在**保留**上次已知的锁车状态（不再清成 null），
-                        // 所以这里显示的可能是一个**旧值** —— 必须告诉用户它有多旧、为什么旧。
-                        //
-                        // 而「锁车状态未知」本身会让人焦虑（新手车主原话：
-                        // 「到底锁没锁？？能锁吗？」），所以要先给一句宽心话：
-                        // **没取到，不等于没锁。**
-                        //
-                        // ⚠️ v0.14.0（新手车主评审 + 苹果 HIG P0-1）：
-                        // ① **横幅不再重复状态本身**；
-                        // ② **这条中性横幅下沉到主角数字之后**。
-                        //
-                        // 原来横幅写「暂时没取到锁车状态 —— 不代表车没锁。」，
-                        // 而页面顶部那行小字已经写着「锁车状态未知」——
-                        // 同一个事实说了两遍，两块灰横幅把主角数字（电量环）挤到第三屏。
-                        //
-                        // 现在分工明确：
-                        //   · 顶部那行 = **状态标签**（三态之一，和「已上锁/未上锁」同一套语言）
-                        //   · 横幅     = **宽心话 + 原因 + 这个值有多旧**（顶部那行没有的信息）
-                        //
-                        // 而它的**位置**也按 iOS 惯例调了：
-                        // 红色告警排第一（要动手的事最靠前），**中性信息后置** ——
-                        // HIG「Deference」：每屏唯一视觉锚点，其余信息让位。
-                        // ⚠️ v0.21.0：**区分「没装这个功能」与「这会儿读不到」**。
-                        //
-                        // 车主原话：「每天早上第一眼看到「锁车状态未知」，
-                        // 下面一条灰横幅说「没读到车机的锁车状态」，
-                        // 于是我以为是车机或网络出了故障，刷新两次、怀疑车没锁；
-                        // 其实这台服务器压根没配 Fleet API 凭据，
-                        // 这个状态**永远**不会变。」
-                        //
-                        // 服务端现在显式下发 `fleet_enabled`：
-                        //   false → 「这台车没连实时状态源」—— 原因说准，且它**不会变**
-                        //   true  → 「这会儿没取到」—— 原因另说（fleet_error）
-
-                        // ⚠️ **v0.171.0**：横幅的**文案与判据**都搬进纯函数
-                        // [fleetNotice]（`ui/FleetNotice.kt`）⇒ 单测钉得住。
-                        //
-                        // ⚠️ 原来的 `remember` key **漏了 `st.locked_at`** ⇒
-                        // 「这个值有多旧」变了、横幅却不刷新 ⇒ 现在补上。
+                        // 运维类横幅（授权过期 / 云端连不上）仍然置顶；
+                        // 「锁车状态是旧值」已并入页首的「上次已知」＋ ⓘ，不再重复整条横幅。
                         val notice = remember(
                             st.locked,
                             st.locked_at,
@@ -681,45 +572,11 @@ fun StatusScreen(
                                 fleetState = st.fleet_state,
                             )
                         }
+                        notice?.takeUnless { it.headline == "锁车状态是旧值" }?.let {
+                            FleetNoticeBanner(it)
+                        }
 
-                        // ⚠️ v0.9.0：**弹性首屏** —— 大字号时电量环与续航**上下排**，
-                        // 而不是硬挤在一行。
-                        //
-                        // 之前 AppRoot 把 fontScale 封在 1.30，理由是
-                        // 「车况页是仪表盘布局，2.0 倍时纵向会挤爆」——
-                        // 现在解封了 fontScale（WCAG 1.4.4 要求 200% 可用），
-                        // 这条遗留项必须一起解掉，否则等于「解封了一半」。
-                        //
-                        // ⚠️ **v0.120.0（本轮手术点）**：**排布不再由「拍一个字号阈值」决定，
-                        // 改由「实际可用宽度」决定**（`heroArrangement`，`ui/RangeArrangement.kt`）。
-                        //
-                        // 原来这里写死的是 1.35（v0.30.0 从 1.5 改下来的），推导是**手算**的：
-                        // 「主角「204」在 44sp 下宽 73.9sp」—— 那个数**不是** App 估算器给的
-                        // （估算器给 **81.84dp**），而且**没有任何单测钉住**它
-                        // ⇒ 同 ADR #43 / #44 的老教训：**拍死的阈值迟早过期**。
-                        //
-                        // 实际代价（这一轮量出来的）：
-                        // 393dp 屏的内容区 361dp，扣掉环（140dp）与 28dp 间距 ⇒ 窄栏 193dp；
-                        // 而窄栏要装的是**主角数字 + 它的标签**：
-                        //   「204」@44sp = **81.84dp**、「现在能开（公里）」@13sp = **104.00dp**
-                        //   （口径：`estimateTextWidthDpWithNbsp`，乐观口径）
-                        // ⇒ 真正的**绑定项是标签**，不是数字；
-                        // ⇒ fs=1.35 时窄栏余量 **52.6dp**、fs=1.6 时余量 **14.3dp**
-                        //   （判定要求 ≥ 4dp 安全垫）⇒ **都放得下**
-                        // ⇒ 旧阈值却已经切了竖排 ⇒ **白丢「环 + 主角并排」的首屏构图**
-                        // （主角独占一行、环被挤到下面 ⇒ 首屏纵向多占一屏）。
-                        //
-                        // ⇒ 现在：**量出宽度再决定**（`BoxWithConstraints` ⇒ 每台机器按自己的
-                        // 实际宽度判断），放得下就并排，放不下就竖排（主角独占整行，绝不会被裁）。
                         val fontScale = LocalDensity.current.fontScale
-                        // ⚠️ **v0.95.0（本轮手术点）**：续航的**主角**与**结论区**分开渲染。
-                        //
-                        // 原来两者都在 `RangeBlock` 里，而它整个渲染在电量环右侧的**窄栏**
-                        // （真机实测约 171dp）⇒ 结论行放不下 ⇒ 被折成「88 条实」+「测」。
-                        // 现在：**窄栏只放主角**（一屏一焦点），**结论区整宽**。
-                        // ⚠️ **v0.119.0**：结论区的**判定在服务端**（ADR #38 / #47）
-                        // ⇒ 有服务端结论就用它（飞书与 App 必然同一个数）；
-                        //   服务端取不到才退回本地模型兜底（服务器挂掉不退化成乐观标称）。
                         val rangeModel = buildRangeModel(
                             resolveRangeFacts(
                                 serverRange = serverRange,
@@ -729,178 +586,140 @@ fun StatusScreen(
                                 fallbackSpeedKph = fallbackSpeed,
                             )
                         )
-                        // ⚠️ **v0.162.0**：「低电量」的结论**读服务端**（ADR #38 / #41）。
-                        //
-                        // 原来 App 自己按「soc < 20」/「soc < 10」判（Widgets.kt 三处）
-                        // ⇒ 阈值写死在客户端，而飞书那边一条低电量提醒都没有 ⇒ 两端口径不一样。
-                        // 现在判定只在服务端做一次；老服务端 / 旧缓存才走本地兜底（ui/LowBattery.kt）。
                         val lowBattery = resolveLowBattery(
                             soc = st.battery_level,
                             charging = st.chargingNow(),
                             serverLow = st.low_battery,
                             serverSevere = st.low_battery_severe,
                         )
-                        // ⚠️ **v0.120.0**：排布由**宽度预算**决定（不是拍一个字号阈值）。
-                        //
-                        // `maxWidth` 是**运行时量出来的** ⇒ 360dp 窄屏 / 393dp / 412dp /
-                        // 折叠屏各按各的实际宽度判断（同 ADR #43 / #44 的做法）。
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val arrangement = heroArrangement(
-                                contentDp = maxWidth.value,
-                                // ⚠️ 预算里的环宽必须**等于画出来的**环宽
-                                // ⇒ 两者用同一个常量（客户端闸门 27 核对）。
-                                ringDp = socRingDiameterDp(SOC_RING_MIN_DP, fontScale),
-                                heroText = rangeHeroValue(rangeModel),
-                                heroLabel = rangeHeroLabel(rangeModel),
-                                fontScale = fontScale,
-                            )
-                            when (arrangement) {
-                                HeroArrangement.STACKED -> Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    // ⚠️ **v0.148.0（本轮手术点）**：按 [heroBlockOrder] 渲染
-                                    // ⇒ **电量环排在结论区之前**。
-                                    //
-                                    // 原来这里是「主角 → 结论区 → 环」⇒ 200% 字号下
-                                    // 结论区自己就吃掉 200dp+ ⇒ **电量环整个掉出首屏**
-                                    // （v0.145.0 真机发现一；2026-11-12 模拟器复现：
-                                    // 200% 首屏里连「电量」节点都没有）⇒ 破了 v0.8.1 的首屏承诺。
-                                    //
-                                    // 顺序来自**纯函数**（`ui/RangeArrangement.kt`）
-                                    // ⇒ 单测钉得住：想改顺序就必须改那个函数 ⇒ 顺序不会漂。
-                                    heroBlockOrder().forEach { block ->
-                                        when (block) {
-                                            HeroBlock.RING -> {
-                                                // ⚠️ v0.30.0：两种布局用**同一个**环尺寸，
-                                                // 否则切布局时环会「跳」一下。
-                                                SocRing(
-                                                    st.battery_level,
-                                                    charging = st.chargingNow(),
-                                                    lowBattery = lowBattery,
-                                                    baseSizeDp = SOC_RING_MIN_DP,
+
+                        // ── 主角卡：电量环 ＋ 续航结论 ＋ 能量条 ──
+                        SectionCard {
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val arrangement = heroArrangement(
+                                    contentDp = maxWidth.value,
+                                    ringDp = socRingDiameterDp(SOC_RING_MIN_DP, fontScale),
+                                    heroText = rangeHeroValue(rangeModel),
+                                    heroLabel = rangeHeroLabel(rangeModel),
+                                    fontScale = fontScale,
+                                )
+                                when (arrangement) {
+                                    HeroArrangement.STACKED -> Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        heroBlockOrder().forEach { block ->
+                                            when (block) {
+                                                HeroBlock.RING -> {
+                                                    SocRing(
+                                                        st.battery_level,
+                                                        charging = st.chargingNow(),
+                                                        lowBattery = lowBattery,
+                                                        baseSizeDp = SOC_RING_MIN_DP,
+                                                    )
+                                                    Spacer(Modifier.height(10.dp))
+                                                }
+                                                HeroBlock.HERO -> RangeHero(rangeModel, Modifier.fillMaxWidth())
+                                                HeroBlock.CONCLUSIONS -> RangeConclusions(
+                                                    rangeModel,
+                                                    leadWithCaveat = true,
                                                 )
-                                                Spacer(Modifier.height(14.dp))
                                             }
-                                            HeroBlock.HERO -> RangeHero(rangeModel, Modifier.fillMaxWidth())
-                                            HeroBlock.CONCLUSIONS -> RangeConclusions(
-                                                rangeModel,
-                                                // ⚠️ v0.148.0：口径警告要**紧跟主角数字**
-                                                // ⇒ 竖排时提到结论区最前（见 [RangeConclusions]）。
-                                                leadWithCaveat = true,
-                                            )
                                         }
                                     }
-                                }
-                                HeroArrangement.SIDE_BY_SIDE -> Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth(),
+                                    HeroArrangement.SIDE_BY_SIDE -> Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
                                     ) {
-                                        SocRing(
-                                            st.battery_level,
-                                            charging = st.chargingNow(),
-                                            lowBattery = lowBattery,
-                                            baseSizeDp = SOC_RING_MIN_DP,
-                                        )
-                                        Spacer(Modifier.width(HERO_RING_GAP_DP.dp))
-                                        RangeHero(rangeModel, Modifier.weight(1f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            SocRing(
+                                                st.battery_level,
+                                                charging = st.chargingNow(),
+                                                lowBattery = lowBattery,
+                                                baseSizeDp = SOC_RING_MIN_DP,
+                                            )
+                                            Spacer(Modifier.width(HERO_RING_GAP_DP.dp))
+                                            RangeHero(rangeModel, Modifier.weight(1f))
+                                        }
+                                        RangeConclusions(rangeModel)
                                     }
-                                    // ⚠️ **v0.95.0**：结论区**整宽**（原来在上面的窄栏里）。
-                                    RangeConclusions(rangeModel)
                                 }
                             }
+                            EnergyBar(
+                                soc = st.battery_level,
+                                charging = st.chargingNow(),
+                                lowBattery = lowBattery,
+                            )
+                            st.charge_status?.let { cs -> ChargeStateLine(cs) }
                         }
-                        // ⚠️ **v0.94.0**：里程表那一行**整宽**渲染（原来在右侧窄栏里）。
-                        //
-                        // 真机实测（v0.92.0 记下、v0.93.0 顺延到本轮）：横排时右栏只有约 171dp，
-                        // 而「里程表 101,537 公里（GPS 估算）」需要约 168dp ——
-                        // **差 2dp** ⇒ 贪心折行把限定语劈成「（GPS 估」+「算）」，
-                        // 看起来像渲染坏了（v0.85.0 的老规矩：宁可不说，也不说半句）。
-                        //
-                        // 现在它**整宽**（约 320dp），且限定语是**独立 Text 节点**
-                        // ⇒ 任何字号下都**不可能**再被劈开。
-                        OdometerLine(st)
 
-                        // ⚠️ v0.14.0：中性横幅**下沉到主角数字之后**。
-                        // 红色告警在第一（该动手的事最靠前），中性信息让位给主角。
-                        notice?.let { FleetNoticeBanner(it) }
+                        // ── 异常 / 进行中的状态卡（平时不出现）──
+                        TelemetrySection(st.telemetry)
+                        st.chargeStallInfo()?.let { stall ->
+                            ChargeStallCard(stall, st.active_charge)
+                        } ?: st.active_charge?.let { ChargeNowCard(it) }
+                        st.charge_outcome?.takeIf { it.worthShowing() }?.let { ChargeOutcomeCard(it) }
+                        st.active_drive?.let { DriveNowCard(it, st) }
 
-                        // ⚠️ **v0.47.0（第 28 轮通勤车主评审 P0-1）**：「今天 / 本周」这一行。
-                        //
-                        // 车况页原来**只有静态车况**（电量 / 续航 / 锁车 / 空调 / 胎压），
-                        // 没有任何「今天 / 本周」的信息 ——
-                        // 而通勤者每天早上的第二个问题永远是
-                        // 「这车今天开没开、这周怎么用的」。
-                        //
-                        // **零新增网络请求**：`drives` 已经在内存里（`store.drives`），
-                        // 今天 / 本周的公里数、分钟数、行驶天数**纯客户端现算**。
-                        //
-                        // 放在主角正下方、`LocationCard` 之前 ——
-                        // 主角回答「电够不够到公司」，这一行回答「今天开没开」。
-                        val usageSummary = remember(drives) { computeUsageSummary(drives) }
-                        // ⚠️ **v0.232.0（阶段②减法）**：这里只留**「今天开没开」**。
-                        //   原来还有一行「近 7 天 N 公里 · N 天有行程」⇒ 那是**回顾型**数据，
-                        //   而回顾型结论**归记录页**（能耗排行 ＋ 「这段时间开得费不费电」）
-                        //   ⇒ 同一件事不许在两页各说一半（ADR #146）。
-                        TodayRow(usageSummary, known = drivesLoaded)
-
-                        // ═══ 首屏重排 ═══
-                        // ⚠️ v0.8.1：原来顺序是「电量 → 能量条 → 充电卡 → 位置 → 6 个信息块」，
-                        // 按 393×873dp 的机型算，**胎压和第三行信息块都在折叠线以下**，
-                        // 而折叠线以下的东西 = 用户看不到 = 等于没有。
-                        //
-                        // 效率型车主的实测诉求：首屏要能同时看到
-                        // 「电量 + 续航 + 位置 + 空调 + 车内温度」，**零滚动**。
-                        // 现在把「位置」「空调 / 车内温度」提到电量环之后，
-                        // 能量条与状态卡（充电中 / 行驶中）留在它们之后 ——
-                        // **信息一点没删，只是把高频答案提前了**。
-                        LocationCard(st, settings, showMap, snackbarHostState) { showMap = !showMap }
-
-                        // ⚠️ **v0.115.0**：这两格原来**并排写死**（两个 `weight(1f)`）
-                        // ⇒ 200% 下「31.5°C」要 **138.38dp**，而每格文字区只有 **130dp**
-                        // ⇒ 放不下 ⇒ `maxLines=2` + `Ellipsis` 把**读数裁掉**。
-                        // ⇒ 现在**列数由宽度预算决定**（`InfoTileRow`）：放得下并排，放不下单列。
+                        // ── 当下车况 2×2 紧凑状态格 ──
+                        val tpms = remember(st) { tpmsSummary(st) }
+                        val hasLoc = (st.map_lat ?: st.lat) != null && (st.map_lng ?: st.lng) != null
                         val climateText = when (st.is_climate_on) {
-                            // 车没上报时是 null，显示"关闭"会骗人 —— 必须区分「未知」
                             true -> "开启"
                             false -> "关闭"
                             null -> "未知"
                         }
-                        InfoTileRow(
-                            listOf(
-                                "空调" to climateText,
-                                "车内温度" to (st.inside_temp?.fmt(1, "°C") ?: "—"),
-                            ),
-                        )
-                        // ⚠️ **v0.149.0（本轮手术点）**：车内温度也要说得出「上次读到多少、什么时候」。
-                        // 服务端早就给了 `inside_temp_last` / `inside_temp_at`（ADR #68：
-                        // 车外/车内是**同一个读数问题的两个字段**）⇒ 之前 App 没声明这两个字段，
-                        // 车里睡着时界面上只剩一个「—」⇒ 与 v0.146.0 车外温度那次**同型的缺口**。
-                        // ⚠️ 这一行**紧跟**它限定的那一格（ADR #72：口径不许被隔开）。
-                        lastReadNote(
-                            label = "车内温度",
-                            current = st.inside_temp,
-                            last = st.inside_temp_last,
-                            atText = st.inside_temp_at?.fmtDate(),
-                        )?.let { note ->
-                            Text(
-                                note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        val insideSub = st.inside_temp?.let { "车内 ${it.fmt(1, "°C")}" }
+                            ?: st.inside_temp_last?.let { "上次 ${it.fmt(1, "°C")}" }
+                        val batteryData = store.batteryHealth?.let { batteryHealthCardData(it) }
+                        val accents = LocalAccentColors.current
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                HomeTile(
+                                    label = "位置",
+                                    value = if (hasLoc) locationShortPlace(st) else "暂无位置数据",
+                                    sub = if (hasLoc) st.updated_at.relTime() else null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = if (hasLoc) ({ showMap = !showMap }) else null,
+                                )
+                                HomeTile(
+                                    label = "空调",
+                                    value = climateText,
+                                    sub = insideSub,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                HomeTile(
+                                    label = "胎压",
+                                    value = tpms?.tileValue ?: "暂无数据",
+                                    sub = tpms?.tileSub,
+                                    accent = when {
+                                        tpms?.alerting == true -> MaterialTheme.colorScheme.error
+                                        tpms?.warning == true -> accents.warnAmber
+                                        else -> null
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    onClick = if (tpms != null) ({ showTpms = !showTpms }) else null,
+                                )
+                                HomeTile(
+                                    label = "电池健康",
+                                    value = batteryData?.healthPercent?.let { "${it.fmt(1)}%" }
+                                        ?: batteryData?.capacityKwh?.let { "${it.fmt(1)} 度" }
+                                        ?: "—",
+                                    sub = if (batteryData != null) "深度分析 ›" else null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = if (batteryData != null) ({ showBatteryDetail = true }) else null,
+                                )
+                            }
                         }
-
-                        // ⚠️ **v0.129.0**：座舱闷热（暴晒后车内能到 60℃）。
-                        //
-                        // 阈值与中文文案都在**服务端**（ADR #38 / #41）⇒ 这里只透传。
-                        // ⚠️ 只在「闷热」时出现；不闷热时**什么都不显示**（装饰宁删勿留）。
+                        // 座舱闷热（服务端结论，只有闷热才出现）
                         st.cabin_heat?.let { ch ->
                             if (ch.hot) {
                                 Text(
@@ -910,99 +729,20 @@ fun StatusScreen(
                                 )
                             }
                         }
-
-                        // 能量条 —— 特斯拉最易识别的视觉母题，充电中转绿
-                        EnergyBar(
-                            soc = st.battery_level,
-                            charging = st.chargingNow(),
-                            lowBattery = lowBattery,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
-
-                        // ⚠️ **v0.79.0：故障码**（Fleet Telemetry）。
-                        //
-                        // 位置在能量条之后、状态卡之前 —— **活跃故障比「正在充电」更该先看到**。
-                        // 平时（遥测正常、无故障）这张卡**不出现**，首屏布局一点不变。
-                        TelemetrySection(st.telemetry)
-
-                        // ⚠️ **v0.222.0**：车端说停了（服务端判定的「充电停住了」）
-                        //   ⇒ 印**琥珀**那张卡，**不许**再印绿色的「充电中」
-                        //   （那已经是假现状 —— 车端早就不充了）。
-                        st.chargeStallInfo()?.let { stall ->
-                            ChargeStallCard(stall, st.active_charge)
-                        } ?: st.active_charge?.let { ChargeNowCard(it) }
-                        // ⚠️ **v0.78.0**：不充电时，把「上次那次到底怎么了」说出来 ——
-                        //    位置与「充电中」卡同一个格（状态卡的槽位），不额外占屏。
-                        //    只在有话可说时出现（见 worthShowing）。
-                        st.charge_outcome?.takeIf { it.worthShowing() }?.let { ChargeOutcomeCard(it) }
-                        st.active_drive?.let { DriveNowCard(it, st) }
-
-                        // ⚠️ v0.14.0（新手车主 P2-2）：**功率为 0 时整格隐藏**。
-                        //
-                        // 车停着的时候功率恒为 0，这一格没有任何信息量，
-                        // 却占掉半个信息块的位置。
-                        //
-                        // ⚠️ 判据用「功率值就是 0」而不是「速度为空」——
-                        // TeslaMate 停着时记的是 `speed = 0`（不是 null），
-                        // 所以按 speed 判会漏掉（实测「功率 0 kW」照样显示）。
-                        // 但「功率未知（null）」要显示「—」，不能一起藏掉。
-                        val powerIdle = st.power != null && st.power == 0
-                        // ⚠️ **v0.115.0**：同上面那一行 —— 列数由宽度预算决定（`InfoTileRow`）。
-                        val outdoorTiles = mutableListOf(
-                            "车外温度" to (st.outside_temp?.fmt(1, "°C") ?: "—"),
-                        )
-                        if (!powerIdle) {
-                            outdoorTiles += "功率" to infoTileKwValue(st.power)
+                        // 位置操作胶囊与地图（点开位置格才出现）
+                        AnimatedVisibility(
+                            visible = showMap && hasLoc,
+                            enter = fadeIn(Motion.FadeIn) + expandVertically(Motion.ExpandSize),
+                            exit = fadeOut(tween(Motion.ExpandFadeOut)) + shrinkVertically(Motion.ExpandSize),
+                        ) {
+                            Column {
+                                LocationDetails(st, settings, snackbarHostState)
+                            }
                         }
-                        InfoTileRow(outdoorTiles)
-                        // ⚠️ **v0.146.0**：当前读不到车外温度时，把「上次读到多少、什么时候」说出来。
-                        // ⚠️ **v0.149.0**：这行与下面「车内温度」那行是**同一件事**
-                        // ⇒ 走**同一个函数**（`ui/LastReadNote.kt`）⇒ 两处不许漂。
-                        lastReadNote(
-                            label = "车外温度",
-                            current = st.outside_temp,
-                            last = st.outside_temp_last,
-                            atText = st.outside_temp_at?.fmtDate(),
-                        )?.let { note ->
-                            Text(
-                                note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        // ⚠️ v0.8.5（效率车主复核）删掉「海拔 | 可用电量」两块：
-                        //  · 海拔一年用一次，且 data-dictionary 自己写着「深圳平原常为 null」
-                        //  · 「可用电量」和电量环是同一个数的两半（battery_level vs
-                        //    usable_battery_level），本车实测 100/100 恒等 —— 纯重复
-                        // 省下 74dp，胎压卡就能完整露出首屏（现在要滑 170dp 才看得到四个胎压值）。
-                        TpmsCard(st)
-
-                        // ⚠️ **v0.189.0：电池健康卡**（用户要求：车况页要能看到电池健康）。
-                        //
-                        // 位置：**胎压之后**（两个都是「这辆车的体检」⇒ 放在一起）；
-                        // ⚠️ **不挤占首屏**：电量环（44sp 主角）仍在最上面，
-                        // 而这张卡是**次级档 26sp** ⇒ 首屏层级不变（v0.8.1 的首屏承诺）。
-                        store.batteryHealth?.let {
-                            BatteryHealthCard(it, onOpenDetail = { showBatteryDetail = true })
+                        if (tpms != null && (tpms.alerting || tpms.warning || showTpms)) {
+                            TpmsDetailCard(tpms)
                         }
 
-                        // ⚠️ **v0.198.0：电池状态卡**（用户要求：电池健康 **＋ 电池状态**）。
-                        //
-                        // 位置：**电池健康之后**（两张都是「电池」⇒ 放一起）；
-                        // ⚠️ 这张卡**自己就薄**（一句结论 ＋ 一行数字）⇒ 不挤占首屏。
-                        st.charge_status?.let { BatteryStateCard(it) }
-
-                        // ⚠️ **v0.156.0（用户反馈 #153）：车辆控制搬去「车控」页了。**
-                        //
-                        // 原来车控是**车况页里的一张卡**（位置：胎压之后 —— 胎压与车控都是
-                        // 「当下」这辆车的状态与动作）。用户原话：
-                        // 「现在集成在车况页面中，会显得车况页面特别啰嗦冗长。」
-                        // ⇒ 整块搬去**独立的「车控」Tab**（见 ControlScreen.kt），
-                        //   车况页不再有它 ⇒ 这一页短了一截。
-                        // ⚠️ 保留痕迹：「位置：胎压之后」那条排布理由（v0.66.0）现在
-                        //   属于「车控」页，不再属于车况页。
-
-                        // 保养 / 轮胎卡片（配过基准才出现）
                         if (reminders.isNotEmpty()) {
                             MaintenanceCard(
                                 reminders = reminders,
@@ -1011,49 +751,24 @@ fun StatusScreen(
                             )
                         }
 
-                        // ⚠️ **v0.46.0（第 27 轮复审）：把「最近 30 天」接回车况页。**
-                        //
-                        // ⚠️ **这张卡从 v0.8.5 起就没在任何人眼前出现过** ——
-                        // ~~`RecentSummaryCard` 只被 `ChargesScreen` / `DrivesScreen`
-                        // 这两个**死屏**调用（顶层 Composable 从未被调用），
-                        // 而 `ChargeListPage`（活的）又没接它。~~
-                        // ⇒ **v0.170.0 就地订正**：这条**已被 v0.46.0 证伪** —— 下面那行
-                        //   `RecentSummaryCard(...)` **就是这张卡**，它现在**在车况页上渲染**。
-                        //   （当时那句说的是「v0.8.5 ~ v0.46.0 之间没人渲染它」；
-                        //     v0.170.0 又把那两个死屏删了 ⇒ 旧文件名也一并失效。）
-                        //
-                        // 它给的六个数（行驶里程 / 充入 / 充电次数 / 行程次数 /
-                        // 平均能耗 / 快充占比）恰恰是「我最近到底怎么用车」的答案 ——
-                        // 第 27 轮通勤车主复审把它点名为**通勤者最想看的那张卡**，
-                        // 而它「写好了却没人调用」。
-                        //
-                        // 位置：胎压/保养之后、驾驶画像之前 ——
-                        // 胎压与保养是「**当下**的车况」，
-                        // 「最近 30 天」是「**回顾**」，驾驶画像/常驻点也是回顾。
-                        // 回顾里最有用的那张排最前。
-                        RecentSummaryCard(
-                            settings = settings,
-                            fallback = { },
-                            // ⚠️ **v0.47.0（第 28 轮通勤车主评审 P0-3）**：
-                            // 「行程次数 214 次」对通勤者读不懂（一天 9.7 段），
-                            // 换成「行驶天数 22 天」。详见 [driveDaysInWindow]。
-                            driveDays = remember(drives) { driveDaysInWindow(drives) },
+                        // ── 页脚：里程表 ＋ 今日出行（轻量一行，点按进记录页）──
+                        val usageSummary = remember(drives) { computeUsageSummary(drives) }
+                        val odoNum = odometerParts(
+                            st.odometer,
+                            st.odometer_vehicle,
+                            st.odometer_note,
+                        ).first
+                        val todayText = todayLineFor(usageSummary, known = drivesLoaded).joined
+                        Text(
+                            "$odoNum · $todayText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressable(onClick = onOpenRecords)
+                                .padding(vertical = 8.dp),
                         )
 
-                        // ⚠️ **v0.27.0：驾驶画像卡片**。
-                        //
-                        // 放在胎压/保养**之后** —— 它是「回顾」，
-                        // 不该跟「现在能不能开」「胎压正不正常」这些**当下**的答案抢首屏。
-                        DriveScoreCard(
-                            profile = store.driveProfile,
-                            loading = store.driveProfileLoading,
-                        )
-
-                        // ⚠️ **v0.28.0：常驻点卡片**（这台车平时停哪）。
-                        StayPointsCard(
-                            points = store.stayPoints,
-                            loading = store.stayPointsLoading,
-                        )
                     }
                 }
             }
@@ -1259,67 +974,6 @@ private fun RangeTempCaveat(model: RangeModel) {
 }
 
 /**
- * 里程表那一行（**整宽**）。
- *
- * ⚠️ **v0.94.0**：它原来渲染在 [RangeBlock] 里 ⇒ 落在电量环右侧**窄栏**，
- * 那儿只够放下「里程表 101,537 公里（GPS 估」——
- * **限定语被折行劈成两半**（v0.92.0 真机实测记下，v0.93.0 顺延到本轮）。
- *
- * ## 为什么限定语必须**独立成节点**
- *
- * CJK 的折行规则允许在**任意两个汉字之间**断行 ⇒ 只要限定语和数字在**同一个段落**里，
- * 它就可能被劈开（「估算」→「估」+「算」）。
- * 唯一的结构性解法：**限定语单独一个 Text**（独立段落 ⇒ 只有整体换行，没有内部断点）。
- *
- * ⚠️ 数字那半用 `weight(1f, fill = false)`：
- * 放得下就贴着限定语（视觉上与原来一模一样），
- * 放不下时**数字**自己换行，限定语仍然整体不动。
- */
-@Composable
-private fun OdometerLine(st: CarStatus) {
-    val (numText, qualifier) = odometerParts(st.odometer, st.odometer_vehicle, st.odometer_note)
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            numText,
-            // ⚠️ v0.14.0（单位审校 P0-3）：**「km」→「公里」**。
-            // 同一屏里保养横幅写「99000 公里」「101455 公里」，
-            // 这行却写「101,455 km」—— 两种单位 + 两种数字格式，
-            // 用户会以为是两个数。
-            //
-            // ⚠️ v0.21.0：**把 GPS 里程表与车端里程表分开说** ——
-            // 车主原话：「我拿 App 的里程表和特斯拉 App 对，两个数差着几百公里，
-            // 于是我怀疑车被人动了、或者 App 在瞎报。」
-            //
-            // 两个数都不是错的，只是**来源不同**：
-            //   st.odometer          = TeslaMate 按 GPS 点累计（估算）
-            //   st.odometer_vehicle  = 车辆自己记的（真值）
-            // 说清楚来源，比只给一个数更让人放心。
-            //
-            // ⚠️ **v0.127.0 订正**：「里程表」= 仪表盘上那个数 = 车端。
-            // 口径与理由见 [odometerParts]（Fmt.kt）：
-            // 官方那个字段的原始单位是**英里**，服务端已换算成公里
-            // （v0.127.0 之前这里给的是英里却当公里 ⇒ 差了 38,412 公里）。
-            // TeslaMate 那份带采样噪声（单日跨度到过 1,143 公里）⇒ 只能算「估算」。
-            //
-            // 原来是把两个数并列（GPS 估算 + 车端 + 差 N 公里），
-            // 那恰恰会制造 v0.21.0 想消灭的怀疑：「我拿 App 的里程表和特斯拉 App 对，
-            // 于是我怀疑车被人动了」。
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Text(
-            qualifier,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/**
  * 锁车状态标签。
  *
  * 三态，且**不靠颜色单独表达**（WCAG 1.4.1）：
@@ -1355,7 +1009,7 @@ private fun OdometerLine(st: CarStatus) {
 // ⚠️ **v0.170.0**：`Icons.Filled.HelpOutline` 在 material-icons-extended 1.7.6 里
 // **没有** AutoMirrored 变体（废弃提示指向的那个符号**不存在**）⇒ 只能继续用它。
 @Suppress("DEPRECATION")
-private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: String? = null) {
+private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: String? = null, showStalePrefix: Boolean = true) {
     val accents = LocalAccentColors.current
     val icon: androidx.compose.ui.graphics.vector.ImageVector
     val text: String
@@ -1381,7 +1035,7 @@ private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: 
         // ⇒ 车况页与车控页说**同一句话**（以前两页各写各的 ⇒ 同一事实两个说法）。
         locked != null -> {
             icon = if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen
-            text = lockedPhrase(locked, stale == true) ?: ""
+            text = lockedPhrase(locked, stale == true && showStalePrefix) ?: ""
             // ⚠️ 陈旧的值**不当现状、也不当告警**（v0.193.0 的规矩）；
             //   当前状态是「未锁」⇒ 琥珀（提醒该锁上）。
             tint = if (stale == true) {
@@ -1474,7 +1128,12 @@ private fun LockStateChip(locked: Boolean?, stale: Boolean? = null, fleetState: 
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun TopStatusLine(st: CarStatus, cachedAgo: String?) {
+private fun TopStatusLine(
+    st: CarStatus,
+    cachedAgo: String?,
+    anySafetyStale: Boolean = false,
+    note: String? = null,
+) {
     // ⚠️ **时间诚实**：这行上**最旧**的那份数据有多旧？
     //
     // 只取 `locked_at`（锁车结论的时刻）与 `vehicle_safety_at`
@@ -1505,41 +1164,61 @@ private fun TopStatusLine(st: CarStatus, cachedAgo: String?) {
 
     // ⚠️ **顶对齐**：左边的词条多到要换行时，时间戳要跟**第一行**齐 ——
     // 居中的话它会浮在两行中间，两行都对不齐（实测看着像飘着的）。
-    Row(verticalAlignment = Alignment.Top) {
-        // ⚠️ **FlowRow**：放不下就**换行**，绝不省略号截断
-        // （v0.85.0 在 ChargesScreen / DrivesScreen / 这里连踩三处的坑）。
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // 锁车词条自带**后置**分隔符 —— 这样换行时不会在行首凭空多一个点。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LockStateChip(st.locked, st.locked_stale, st.fleet_state)
-                if (facts.isNotEmpty()) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "·",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    var noteOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.Top) {
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LockStateChip(
+                        st.locked,
+                        st.locked_stale,
+                        st.fleet_state,
+                        showStalePrefix = false,
+                    )
+                    if (facts.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "·",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                facts.forEachIndexed { idx, f ->
+                    StatusFactRow(
+                        text = f.text,
+                        tone = f.tone,
+                        withSeparator = idx < facts.size - 1,
                     )
                 }
             }
-            facts.forEachIndexed { idx, f ->
-                StatusFactRow(
-                    text = f.text,
-                    tone = f.tone,
-                    withSeparator = idx < facts.size - 1,
+            val rightText = listOfNotNull(
+                timeText,
+                if (anySafetyStale) "上次已知" else null,
+            ).joinToString(" · ")
+            if (rightText.isNotBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    rightText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!note.isNullOrBlank()) {
+                Spacer(Modifier.width(2.dp))
+                InfoBadge(
+                    expanded = noteOpen,
+                    onToggle = { noteOpen = !noteOpen },
+                    a11yLabel = "上次已知与数据新鲜度的说明",
                 )
             }
         }
-        if (timeText != null) {
-            Spacer(Modifier.width(10.dp))
-            Text(
-                timeText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (!note.isNullOrBlank()) {
+            NoteBody(text = note, visible = noteOpen)
         }
     }
 }
@@ -1602,7 +1281,7 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
     if (win == OpenState.OPEN) {
         val text = openPhrase(st.open_windows!!, "扇", "窗")
         facts += StatusFact(
-            if (winStale) "上次已知：" + text else text,
+            text,
             if (winStale) SafetyTone.NORMAL else SafetyTone.WARN,
         )
     }
@@ -1611,7 +1290,7 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
     if (door == OpenState.OPEN) {
         val text = openPhrase(st.open_doors!!, "个", "门")
         facts += StatusFact(
-            if (doorStale) "上次已知：" + text else text,
+            text,
             if (doorStale) SafetyTone.NORMAL else SafetyTone.WARN,
         )
     }
@@ -1619,17 +1298,17 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
         when {
             win == OpenState.CLOSED && door == OpenState.CLOSED ->
                 facts += StatusFact(
-                    if (winStale || doorStale) "上次已知：车窗车门已关" else "车窗车门已关",
+                    "车窗车门已关",
                     SafetyTone.NORMAL,
                 )
             win == OpenState.CLOSED ->
                 facts += StatusFact(
-                    if (winStale) "上次已知：车窗已关" else "车窗已关",
+                    "车窗已关",
                     SafetyTone.NORMAL,
                 )
             door == OpenState.CLOSED ->
                 facts += StatusFact(
-                    if (doorStale) "上次已知：车门已关" else "车门已关",
+                    "车门已关",
                     SafetyTone.NORMAL,
                 )
         }
@@ -1639,7 +1318,7 @@ private fun topStatusFacts(st: CarStatus): List<StatusFact> {
     //
     // ⚠️ 「警报触发」即使陈旧**也要报**（它发生过 ⇒ 用户该知道）⇒ 只是标明是旧值。
     val sentryStale = st.sentry_stale == true
-    val sentryPrefix = if (sentryStale) "上次已知：" else ""
+    val sentryPrefix = ""
     when (st.sentry_state) {
         "panic" -> facts += StatusFact(
             sentryPrefix + "哨兵" + st.sentry_text.ifBlank { "警报触发" },
@@ -1693,45 +1372,106 @@ private fun openState(open: List<String>?, source: String): OpenState = when {
 private fun openPhrase(names: List<String>, unit: String, noun: String): String =
     if (names.size == 1) "${names[0]}开着" else "${names.size} $unit${noun}开着"
 
+/** 位置格要显示的短地名（地址第一段）。 */
+private fun locationShortPlace(st: CarStatus): String {
+    val fullPlace = st.location_name ?: "未命名地点"
+    return fullPlace
+        .substringBefore('，')
+        .substringBefore(',')
+        .trim()
+        .ifBlank { fullPlace }
+}
+
 /**
- * 位置卡：地点名 + 点击展开地图。
- *
- * v0.8.1 从 StatusScreen 里抽出来 —— 首屏重排时它被提到电量环之后，
- * 内联在页面里会让那个 Composable 长到 500 行，读不动。
+ * 首页 2×2 状态格里的一个格子：小标签 + 一个核心值 + 可选副行。
+ */
+@Composable
+private fun HomeTile(
+    label: String,
+    value: String,
+    sub: String?,
+    modifier: Modifier = Modifier,
+    accent: Color? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val accents = LocalAccentColors.current
+    val clickable = if (onClick != null) {
+        Modifier.pressable(onClick = onClick, scaleDown = 0.98f)
+    } else {
+        Modifier
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = accents.cardSurface,
+        modifier = modifier.then(clickable),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = accent ?: MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (sub != null) {
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 主角卡里的一行电池状态结论（可读时保留，读不到时由页首「上次已知」说明）。 */
+@Composable
+private fun ChargeStateLine(cs: com.teslamate.app.ChargeStatus) {
+    val d = batteryStateCardData(cs) ?: return
+    if (!d.available && !d.stale) return
+    Text(
+        if (d.stale) "上次已知：" + d.conclusion else d.conclusion,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (d.stale) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+    )
+    if (d.available && d.detail != null) {
+        Text(
+            d.detail,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 位置操作区：导航 / 复制坐标 / 复制地点 ＋ 地图。
+ * 默认收起；点开首页「位置」格后才出现（首屏不再常驻三个胶囊）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LocationCard(
+private fun LocationDetails(
     st: CarStatus,
     settings: AppSettings,
-    showMap: Boolean,
     snackbarHostState: SnackbarHostState? = null,
-    onToggle: () -> Unit,
 ) {
     val lat = st.map_lat ?: st.lat
     val lng = st.map_lng ?: st.lng
-    if (lat == null || lng == null) {
-        // ⚠️ v0.9.0：没有位置时**不再整卡消失**（原来直接 return）。
-        // 「少了位置」和「车在地下车库」看起来一样，用户无从判断。
-        // 给一行灰字说明，比凭空消失诚实。
-        SectionCard(title = "位置") {
-            // ⚠️ **v0.71.0（减啰嗦深挖）**：**主句常驻 + 解释折进 ⓘ**。
-            //
-            // 原来是一句 24 字的长句：「暂无位置数据。车辆位置需要 TeslaMate 采集到定位信息后才会出现。」
-            // —— 空态的**主句**用户要马上知道，**原因**是补充说明。
-            Text(
-                "暂无位置数据。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            InfoNote(
-                text = "车辆位置需要 TeslaMate 采集到定位信息后才会出现。",
-                label = "为什么没有？",
-                a11yLabel = "为什么没有位置数据",
-            )
-        }
-        return
-    }
+    if (lat == null || lng == null) return
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var inlineMsg by remember { mutableStateOf<String?>(null) }
@@ -1753,19 +1493,7 @@ private fun LocationCard(
             if (r == SnackbarResult.ActionPerformed && retry != null) retry()
         }
     }
-    // 地点名是完整邮编地址（"龙山九路, 西区街道, 惠州大亚湾…, 516083, 中国"），
-    // 占两行且没有信息增量 —— 主标题只取**第一段**。
-    //
-    // ⚠️ v0.14.0（新手车主 P2-2）：副行也**不再写整条地址** ——
-    // 原来写「新湖路, 永丰社区, 西乡街道, 宝安区, 深圳市, 广东省, 518100, 中国」，
-    // 一整行都是废话。现在只留行政区层级「宝安区 深圳市」。
-    val fullPlace = st.location_name ?: "未命名地点"
-    val shortPlace = fullPlace
-        .substringBefore('，')
-        .substringBefore(',')
-        .trim()
-        .ifBlank { fullPlace }
-    val districtLine = fullPlace.districtCity()
+    val shortPlace = locationShortPlace(st)
     val coordText = coordinateTextToCopy(st.lat, st.lng, st.map_lat, st.map_lng)
     val placeText = placeTextToCopy(st.location_name)
     val amapTarget = amapPoint(st.lat, st.lng, st.map_lat, st.map_lng)
@@ -1785,107 +1513,44 @@ private fun LocationCard(
             announce(failMsg, true) { copyText(label, text, okMsg, failMsg) }
         }
     }
-    val accents = LocalAccentColors.current
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = accents.cardSurface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .cardDepth()
-            .pressable(onClick = onToggle),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "位置",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                // ⚠️ v0.7.1：箭头原来孤零零吊在地点名**下方左对齐**，
-                // 看着像掉下来的图标。移进标题行右端，与标题垂直居中。
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = if (showMap) "收起地图" else "展开地图",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+    SectionCard(title = "位置与操作") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (amapUri != null && geoUri != null) {
+                LocationActionChip("导航到车", primary = true, onClick = { startNavigation() })
             }
-            Text(
-                shortPlace,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (districtLine != null) {
-                Text(
-                    districtLine,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (coordText != null) {
+                LocationActionChip("复制坐标", onClick = {
+                    copyText("车辆坐标", coordText, "已复制坐标", "复制坐标失败")
+                })
             }
-            // 位置来自服务端最新一条定位（updated_at）；过期与否看这行时间，不假装实时。
-            Text(
-                locationReadingLine(st.updated_at.relTime()),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (amapUri != null && geoUri != null) {
-                    LocationActionChip("导航到车", primary = true, onClick = { startNavigation() })
-                }
-                if (coordText != null) {
-                    LocationActionChip("复制坐标", onClick = {
-                        copyText("车辆坐标", coordText, "已复制坐标", "复制坐标失败")
-                    })
-                }
-                if (placeText != null) {
-                    LocationActionChip("复制地点", onClick = {
-                        copyText("车辆地点", placeText, "已复制地点", "复制地点失败")
-                    })
-                }
-            }
-            if (snackbarHostState == null) {
-                inlineMsg?.let { msg ->
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (inlineBad) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = showMap,
-                // ⚠️ **v0.49.0（第 28 轮 HIG 评审 P1-2）**：补上规格 ——
-                // 原来**完全没传 animationSpec** ⇒ 高度走框架默认 spring(400)、
-                // 淡入走默认 tween(150) —— 与别处的「展开」不是同一个动作。
-                // 现在三处「展开」**逐字相同**。
-                enter = fadeIn(Motion.FadeIn) + expandVertically(Motion.ExpandSize),
-                exit = fadeOut(tween(Motion.ExpandFadeOut)) + shrinkVertically(Motion.ExpandSize),
-            ) {
-                Column {
-                    Spacer(Modifier.height(10.dp))
-                    TrackMap(
-                        points = listOf(GeoPt(lat, lng)),
-                        drawLine = false,
-                        pointTitle = "车辆位置：$shortPlace",
-                        settings = settings,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                    )
-                }
+            if (placeText != null) {
+                LocationActionChip("复制地点", onClick = {
+                    copyText("车辆地点", placeText, "已复制地点", "复制地点失败")
+                })
             }
         }
+        if (snackbarHostState == null) {
+            inlineMsg?.let { msg ->
+                Text(
+                    msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (inlineBad) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        TrackMap(
+            points = listOf(GeoPt(lat, lng)),
+            drawLine = false,
+            pointTitle = "车辆位置：$shortPlace",
+            settings = settings,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp),
+        )
     }
 }
 
@@ -1916,64 +1581,41 @@ private fun LocationActionChip(
     }
 }
 
-/**
- * 胎压卡：俯视车辆 + 一个结论。
- *
- * 俯视图是本 App **唯一能超越官方 Tesla App** 的地方（官方不展示四轮胎压）——
- * 它留着；但**四个读数不再与它并排铺开**。
- *
- * ⚠️ **v0.91.0（Apple CDO 轮）**：原来「胎压正常时」也把四个数一字排开，
- * 还常驻一句阈值科普 —— 正是使命书 §2.1 点名的反面教材
- * （胎压正常时不需要四个轮胎飙绿字刷存在感）。
- * 现在：
- * - **正常** ⇒ 表层只给一个结论「胎压正常」+ 一行实测区间；
- *   逐轮数值与阈值说明折进「更多明细」。
- * - **异常 / 接近阈值** ⇒ 结论升级成告警行（红 / 琥珀），
- *   逐轮数值**留在表层** —— 车主要靠它分清「一胎漏气」还是「四胎都低」。
- *
- * ⚠️ **本轮修的口径不一致（真问题）**：标题、告警文案、轮子颜色以前各读各的字段 ——
- * 标题读旧源 `tpms_alert`、告警文案读旧源 `tpms_alert_detail`
- * （实时源的 `tpms_live_alert_detail` **从来没被读过**）、颜色读「实时 + 旧」的合并结果。
- * ⇒ 实时源报警而 TeslaMate 恰好没采样时，
- * **轮子会变红、标题却还是「轮胎胎压」、告警文案一片空白**。
- * 现在三者统一走 `reading.isAlerting` / `reading.isNear` ——
- * 与服务端 `api/alerts.go` 同一套阈值、同一套口径。
- */
-@Composable
-private fun TpmsCard(st: CarStatus) {
-    val accents = LocalAccentColors.current
-    // ⚠️ v0.8.5：优先用 **Fleet API 的实时胎压**（车醒着时每 2 分钟一条，明显比
-    // TeslaMate 的稀疏采样新鲜），没有才回退 TeslaMate 的值。
+private class TpmsSummary(
+    val fl: Double?,
+    val fr: Double?,
+    val rl: Double?,
+    val rr: Double?,
+    val reading: TpmsReadingUi,
+    val alerting: Boolean,
+    val warning: Boolean,
+    val alertText: String,
+    val warnText: String,
+    val rangeLabel: String,
+    val rangeHint: String,
+) {
+    val tileValue: String
+        get() = when {
+            alerting -> "胎压异常"
+            warning -> "接近阈值"
+            else -> "胎压正常"
+        }
+
+    val tileSub: String
+        get() = when {
+            alerting -> alertText
+            warning -> warnText
+            else -> rangeLabel
+        }
+}
+
+/** 胎压读数摘要（纯逻辑，读不到返回 null）。 */
+private fun tpmsSummary(st: CarStatus): TpmsSummary? {
     val fl = st.tpms_live_fl ?: st.tpms_fl
     val fr = st.tpms_live_fr ?: st.tpms_fr
     val rl = st.tpms_live_rl ?: st.tpms_rl
     val rr = st.tpms_live_rr ?: st.tpms_rr
-
-    // ⚠️ v0.9.0：四轮全空时**不再整卡消失**。
-    // 原来直接 `return`，用户看到的是「少了一块」—— 不知道是坏了、没配、
-    // 还是本来就没数据。改成显示一行灰字说明，数据照常占位。
-    if (fl == null && fr == null && rl == null && rr == null) {
-        SectionCard(title = "轮胎胎压") {
-            // ⚠️ **v0.71.0（减啰嗦深挖）**：**主句常驻 + 解释折进 ⓘ**。
-            //
-            // 原来是一句 36 字的长句 —— 空态的**主句**用户要马上知道，
-            // 「实时胎压要配 Fleet API / 未配置时是稀疏采样」是**补充说明**。
-            Text(
-                "暂无胎压数据。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            InfoNote(
-                text = "实时胎压需要配置 Tesla Fleet API；" +
-                    "未配置时显示的是 TeslaMate 的稀疏采样（车开动或充电时才记）。",
-                label = "为什么没有？",
-                a11yLabel = "为什么没有胎压数据",
-            )
-        }
-        return
-    }
-
-    // 告警轮次：实时源的判定（Tesla 自己的 hard/soft warning）优先
+    if (fl == null && fr == null && rl == null && rr == null) return null
     val alertWheels = (st.tpms_live_alert_wheels + st.tpms_alert_wheels).toSet()
     val warnWheels = st.tpms_live_warn_wheels.toSet()
     val reading = TpmsReadingUi(
@@ -1981,120 +1623,71 @@ private fun TpmsCard(st: CarStatus) {
         alertWheels = alertWheels,
         warnWheels = warnWheels,
     )
-
-    // ⚠️ **v0.91.0：标题 / 告警文案 / 轮子颜色必须是同一个口径。**
-    // 三者统一问 `reading`：这个轮到底算不算异常 / 算不算接近阈值 ——
-    // 与服务端 `api/alerts.go` 用的是同一套阈值。
     val wheels = listOf("左前" to fl, "右前" to fr, "左后" to rl, "右后" to rr)
     val badWheels = wheels.filter { (label, v) -> reading.isAlerting(v, label) }
     val nearWheels = wheels.filter { (label, v) -> reading.isNear(v, label) }
     val alerting = badWheels.isNotEmpty()
     val warning = !alerting && nearWheels.isNotEmpty()
-
-    // 告警文案：**实时源优先**（跟「实时数值优先」同一条规则），旧源兜底，
-    // 最后本地拼 —— 取第一个非空。
     val alertText = st.tpms_live_alert_detail.takeIf { it.isNotBlank() }
         ?: st.tpms_alert_detail.takeIf { it.isNotBlank() }
         ?: badWheels.joinToString("  ") { (label, v) -> "$label ${v.fmt(2)} bar" }
-    // 接近阈值：服务端只给轮名，数值从**同一批读数**里取（不另算）。
     val warnText = nearWheels.joinToString("  ") { (label, v) -> "$label ${v.fmt(2)} bar" }
-
-    // 实测区间：只统计**真的有数**的轮 —— 说「四轮」就得真的有四轮。
     val measured = wheels.mapNotNull { (_, v) -> v }
     val loS = measured.minOrNull()?.fmt(2).orEmpty()
     val hiS = measured.maxOrNull()?.fmt(2).orEmpty()
-    // ⚠️ 比较**格式化之后**的字符串 —— 2.900000043 与 2.9 会显示成同一个「2.90」，
-    // 按原值比会印出「2.90–2.90 bar」这种一眼假的区间。
     val rangeText = if (loS == hiS) "$loS bar" else "$loS–$hiS bar"
-    val rangeLabel = if (measured.size == 4) {
-        "四轮 $rangeText"
-    } else {
-        "仅测到 ${measured.size} 轮 · $rangeText"
+    val rangeLabel = when {
+        measured.size == 4 -> "四轮 $rangeText"
+        else -> "仅测到 ${measured.size} 轮 · $rangeText"
     }
-
-    // ⚠️ **v0.91.0**：阈值说明在**正常时**是「规则」而不是「当下」⇒ 折进二级；
-    // 有异常时它就是**行动依据** ⇒ 留在表层。
     val rangeHint = "冷胎标准 ${st.tpms_min_bar}–${st.tpms_max_bar} bar · 超出这个范围需要检查"
+    return TpmsSummary(
+        fl, fr, rl, rr, reading, alerting, warning, alertText, warnText, rangeLabel, rangeHint,
+    )
+}
 
-    SectionCard(
-        title = when {
-            alerting -> "轮胎胎压 · 建议检查"
-            warning -> "轮胎胎压 · 接近阈值"
-            else -> "轮胎胎压"
-        },
-    ) {
-        // ⚠️ **v0.105.0（用户反馈 #24「胎压这一块不需要显示这个图标」）**：
-        // **俯视图只在「有事」时才画。**
-        //
-        // 那张俯视图在**四轮都正常**时，四个轮子全是灰的 ⇒ 它只说明「这是一辆车」，
-        // 纯装饰，却占掉卡片近一半的宽度、把「胎压正常」挤到右边
-        // （用户原话：「很难理解」「不需要显示这个图标」）。
-        // ⇒ 正常时**整行不画** ⇒ 结论独占整宽、左对齐（卡片的左边线）。
-        //
-        // ⚠️ 告警/接近阈值时**仍然画** —— 那时它是**信息**：
-        // 它标出「哪个轮子」偏了（红/琥珀），比四行文字更快被看见。
-        if (alerting || warning) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                VehicleTopView(reading = reading, modifier = Modifier.weight(0.9f))
-                Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // ⚠️ **v0.91.0**：异常时**必须更醒目** ——
-                    // 结论升成告警行（红 / 琥珀），轮子颜色之外还有文字（WCAG 1.4.1）。
-                    val noticeColor =
-                        if (alerting) MaterialTheme.colorScheme.error else accents.warnAmber
-                    val noticeText = if (alerting) alertText else warnText
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.WarningAmber,
-                            contentDescription = null,
-                            tint = noticeColor,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            noticeText,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = noticeColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        rangeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+/** 胎压展开区：异常时带结论与四轮读数，正常时只给明细与阈值。 */
+@Composable
+private fun TpmsDetailCard(t: TpmsSummary) {
+    val accents = LocalAccentColors.current
+    val title = when {
+        t.alerting -> "轮胎胎压 · 建议检查"
+        t.warning -> "轮胎胎压 · 接近阈值"
+        else -> "轮胎胎压"
+    }
+    SectionCard(title = title) {
+        if (t.alerting || t.warning) {
+            val noticeColor = if (t.alerting) MaterialTheme.colorScheme.error else accents.warnAmber
+            val noticeText = if (t.alerting) t.alertText else t.warnText
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.WarningAmber,
+                    contentDescription = null,
+                    tint = noticeColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    noticeText,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = noticeColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        } else {
-            // ⚠️ **v0.91.0**：没事就安静 —— 一个结论 + 一行实测区间。
-            // 四个读数与阈值说明折进下面的「更多明细」。
-            // ⚠️ **v0.105.0**：这里**不再**与俯视图并排 ⇒ 独占整宽。
-            BigStat("胎压正常", rangeLabel, mid = true)
-        }
-        if (alerting || warning) {
-            // 有事时明细**留在表层**（不折）—— 车主要靠它分清「一胎漏气」还是「四胎都低」。
-            TpmsDetailGrid(fl, fr, rl, rr, reading)
             Text(
-                rangeHint,
-                style = MaterialTheme.typography.labelSmall,
+                t.rangeLabel,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            CollapsibleSection(label = "更多明细") {
-                // ⚠️ **AnimatedVisibility 的内容 lambda 不是 ColumnScope** ——
-                // 多个 composable 直接并列会**全部叠在同一位置**（只看得见最后一行）。
-                // 必须自己包一层 Column。
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TpmsDetailGrid(fl, fr, rl, rr, reading)
-                    Text(
-                        rangeHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
+        TpmsDetailGrid(t.fl, t.fr, t.rl, t.rr, t.reading)
+        Text(
+            t.rangeHint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
