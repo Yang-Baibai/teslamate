@@ -1008,7 +1008,7 @@ def teslamate_battery_report() -> dict:
 
 @mcp.tool(annotations=RO)
 def teslamate_battery_analysis() -> dict:
-    """查**电池深度分析 v1**（阶段 2）：服务端已判定并渲染好的 8 个分节。
+    """查**电池深度分析 v1**（阶段 2）：服务端已判定并渲染好的 9 个分节（v1.1 起含 high_soc_dwell 高电量静置）。
 
     **什么时候用**：用户要「电池深度分析」「电池体检的完整结论」「充电效率/温度/习惯/异常怎么样」
     —— 要**逐项分节结论 + 状态 + 依据**时用这个。

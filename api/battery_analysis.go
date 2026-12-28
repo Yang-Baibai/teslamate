@@ -110,6 +110,7 @@ type batteryAnalysisInput struct {
 	Limits    map[int]int
 	Updates   []analysisUpdate
 	RangeRows []fullChargeRow
+	HighSoc   []analysisHighSocRow
 	Alerts    analysisAlertInput
 	Pending   *BatteryAnalysisPending
 }
@@ -704,6 +705,7 @@ func buildBatteryAnalysis(in batteryAnalysisInput) BatteryAnalysis {
 			buildEfficiencySection(eff),
 			buildTemperatureSection(in.Health),
 			buildUsageSection(in.Health),
+			buildHighSocSection(in.HighSoc, in.Now),
 			buildOutcomeSection(in.Charges, in.Limits),
 			buildAlertsSection(in.Alerts, loc),
 		},
@@ -812,7 +814,10 @@ func queryTelemetryPending(ctx context.Context) *BatteryAnalysisPending {
 	if db == nil {
 		return p
 	}
-	_ = db.QueryRow(ctx, `SELECT count(DISTINCT field) FROM tm_telemetry_series`).Scan(&p.FieldsWithSample)
+	// ⚠️ 2026-12-28 修正：只数阶段 1 的 16 个新字段（原先把全表 49 个字段都数进来）。
+	_ = db.QueryRow(ctx,
+		`SELECT count(DISTINCT field) FROM tm_telemetry_series WHERE field = ANY($1)`,
+		analysisStage1BatteryFields).Scan(&p.FieldsWithSample)
 	return p
 }
 
@@ -842,6 +847,11 @@ func handleBatteryAnalysis(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	highSoc, err := queryHighSocDwellRows(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	tz := getenv("TZ_NAME", "Asia/Shanghai")
 	out := buildBatteryAnalysis(batteryAnalysisInput{
 		CarName:   carDisplayName(id),
@@ -852,6 +862,7 @@ func handleBatteryAnalysis(w http.ResponseWriter, r *http.Request) {
 		Limits:    queryChargeLimits(ctx, id),
 		Updates:   queryUpdates(ctx, id),
 		RangeRows: rangeRows,
+		HighSoc:   highSoc,
 		Alerts:    queryAnalysisAlerts(ctx, id),
 		Pending:   queryTelemetryPending(ctx),
 	})

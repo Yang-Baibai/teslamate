@@ -63,6 +63,7 @@ func anRichInput() batteryAnalysisInput {
 		},
 	}
 	from := anTime("2026-10-28")
+	nextDay := anTime("2026-10-02")
 	return batteryAnalysisInput{
 		CarName:  "测试车",
 		Timezone: "Asia/Shanghai",
@@ -84,6 +85,11 @@ func anRichInput() batteryAnalysisInput {
 		RangeRows: []fullChargeRow{
 			{StartOdoKm: anPtrF(1000), EndOdoKm: anPtrF(1200), StartSoc: anPtrI(20), EndSoc: anPtrI(100), EndRangeKm: anPtrF(448), StartDate: anTime("2026-09-01")},
 			{StartOdoKm: anPtrF(1200), EndOdoKm: anPtrF(1600), StartSoc: anPtrI(100), EndSoc: anPtrI(100), EndRangeKm: anPtrF(448), StartDate: anTime("2026-10-01")},
+		},
+		HighSoc: []analysisHighSocRow{
+			{EndDate: anTime("2026-10-01"), EndSoc: 100, OutsideTemp: anPtrF(30), NextAt: &nextDay},
+			{EndDate: anTime("2026-10-01"), EndSoc: 95, OutsideTemp: anPtrF(20), NextAt: &nextDay},
+			{EndDate: anTime("2026-10-10"), EndSoc: 92, NextAt: nil},
 		},
 		Alerts:  analysisAlertInput{Count: 0, TelemetryFrom: &from},
 		Pending: &BatteryAnalysisPending{Status: "collecting_unverified", FieldsWithSample: 22, Note: "已收到新遥测原始样本；单位与工况未实车验真，暂不纳入结论。"},
@@ -153,6 +159,7 @@ func TestBatteryAnalysisNoDataBranches(t *testing.T) {
 		"charging_efficiency": analysisStatusInsufficient,
 		"temperature":         analysisStatusInsufficient,
 		"usage":               analysisStatusUnknown,
+		"high_soc_dwell":      analysisStatusInsufficient,
 		"charge_outcome":      analysisStatusUnknown,
 		"alerts":              analysisStatusUnknown,
 	}
