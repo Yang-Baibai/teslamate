@@ -40,7 +40,7 @@
 - **release.sh（exit 0）**：构建产物 `v0.184.0 (code 192)`（BUILD SUCCESSFUL）；APK `19270126` bytes、SHA-256 `fee1726c9a835baa3bb40eee07e4291a3e8bc5703a7074d5aa7e250540b289ac`（仓库 `apk/teslamate-app.apk` 与构建目录产物尺寸一致）；`docker compose build api` + `up -d --force-recreate api`；`verify-release.sh` 版本回读一致、3 个关键端点正常；冒烟 **61 过 / 0 败**（含客户端 JVM 单测、服务端闸门、MCP 契约自检）。
 - **线上回读（发版后）**：`/healthz` → `{"status":"ok"}`；`GET /api/v1/app/latest` → `version_code=192` / `version_name=0.184.0` / `mandatory=false`，`release_notes` 为本轮更新说明（含高电量静置与遥测时间修复）；`/api/v1/cars/1/status`、`/api/v1/cars/1/charge_stats`、`/api/v1/cars/1/charge_brief?period=30d` 均正常。
 - **容器**：`teslamate-api-1` Up（镜像 `14b016030e5d`，StartedAt `2026-12-28T12:44:22Z`）；其余容器未动。
-- **真机 / 模拟器复核**：未做（本轮 App 零功能改动，仅版本号与更新说明；更新说明已在 `/api/v1/app/latest` 回读确认）。
+- **模拟器复核（1440×3200@600 · emulator-5554，升级前已装 App 191 / 0.183.0 → 服务端通告 192 / 0.184.0）**：启动 App 即弹出「发现新版本 v0.184.0」，更新内容为本轮写入的更新说明；点「稍后」后车况页首屏正常（「上次已知：已上锁」「上次已知：车窗车门已关」等陈旧标注如实显示），无崩溃。截图：任务 artifacts `emu_update_192.png` / `emu_home_192.png`。**真机复核未做**（本轮 App 零功能改动）。
 
 ### 五、回滚
 
