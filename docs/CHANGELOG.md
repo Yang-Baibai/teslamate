@@ -10,6 +10,44 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（feat 分支工作轮 · 无版本号：遥测 retained 污染修复 + stale 语义订正 + PackVoltage / LifetimeEnergyGainedRegen 核查）
+
+> 分支 `feat/auto-20261228-telemetry-retained-fix`（工作树 `.worktrees/feat-telemetry-retained-fix`，基于 master `e1eb39f`）：**未合 master、未发版、未动线上容器/数据库/遥测配置、未 push**。
+> 反馈分诊（第一件事）：`bash scripts/feedback-triage.sh` 共 6 条全部「已修好」，**待评估 0 条** ⇒ 放行。
+> Gemini 多身份评审（复用 `teslamate/系统架构师` 与 `teslamate/电池管理工程师`，任务模式 + Neon；材料包 `gemini-neon-package-telemetry-retained-20261228-1506.md`）：采纳「retained 一律不落最新值表」「车离线一律 stale」「历史不回填、只记污染窗口」「PackVoltage 不拒收不标 invalid」「Lifetime 保留订阅、不补 0」；详见 `docs/40`。
+
+### 一、做了什么
+
+1. **P0 修复：MQTT retained 重放不再污染最新值表**
+   - 根因：`api/telemetry.go` 调 `telemetryStoreField(vin, name, payload)` 未传 `retained`，broker 在容器重启订阅时重放 retained ⇒ `tm_telemetry_vehicle_data.received_at` 被 `now()` 刷成启动时刻（当前回读 2026-12-28T02:34:41.79xZ，与 v0.250.0 收口 api 容器启动 02:34:41Z 吻合；docs/39 另记录过 2026-12-27T21:12:08Z 一次）。
+   - 修复：`api/telemetry_state.go` `telemetryStoreField(vin, field, payload, retained bool)` + 纯函数 `telemetryFieldStoreDecision`（retained=true 不写）；`api/telemetry.go` 透传 `retained`。
+   - 连带订正：`telemetryFieldFreshness` 第三分支（车离线 + received_at 早于断线）`stale` 由 false 改为 true —— 否则拦截 retained 后，车离线字段会命中该分支被说成「新鲜」；断线后收到的 retained 仍取断线时刻 + stale=true。
+   - 历史污染行**不改写、不回填**；污染窗口与下游约束见 `docs/40` §4（`/telemetry_state` 对 received_at > 断线时刻的行已回退断线时刻并标 stale）。
+   - 单测：`api/telemetry_state_test.go` 订正离线条目 `wantStale=true`；新增 `TestTelemetryFieldStoreDecision`。
+2. **PackVoltage=3.5 查清**：`tm_telemetry_series` 2026-12-27T07:25:38.840083Z 唯一异常行，非 retained（经三道防线落盘）、在线、连接初始批次；同批 `BMSStateStandby`（.850726Z）、`PackCurrent=0`，9s 后 `BMSStateSupport`/`PackVoltage=391.84`。官方 proto 只有 `PackVoltage=6`、无量程/单位依据 ⇒ 不判定协议无效帧、不拒收、不标 invalid，原样留存；疑似待机/接触器未闭合瞬态（假设）；本轮无包压统计。
+3. **LifetimeEnergyGainedRegen 0 样本核对**：`telemetryFields` 51 字段含该字段（300s）；线上 GET 回读 `synced=true`、`fields_count=51`、`interval_regen=300`；官方 proto 第 144 行 `=134` 一致；`telemetryClassify` 对 `v/#` 无白名单。2026-12-27 该字段 0 条（`EstBatteryRange` 也 0 条；其余 15 个新电池字段有样本）⇒ **已订阅、车端未上报（原因不知道；官方未注明固件门槛）**；保留订阅、不补 0。
+4. **文档**：新增 `docs/40-遥测时间戳污染修复与异常样本核查.md`；`docs/34` L188/L213 就地订正、`docs/39` §1.2/§6 就地补记、`docs/INDEX.md` 文档地图、本段。`docs/api-spec.md` 无 telemetry_state 条目，未改。
+
+### 二、验证
+
+- 服务端闸门：10 过 / 0 败（Go 语法、gofmt -l 空、Go 构建+vet、CHANGELOG 顺序等全过；密钥扫描与 .env 格式因工作树无 .env 跳过）
+- 客户端闸门：60 过 / 0 败
+- Hermes 闸门：30 过 / 0 败
+- Go 单测：`golang:1.23-alpine` 容器内 `go test ./...` → `ok teslamate-api`（含新增 `TestTelemetryFieldStoreDecision` 与订正的 `TestTelemetryFieldFreshness` 离线条目）
+- 冒烟：未在工作树跑（冒烟打线上 API + 需要 .env，不验证本分支代码；留收口发版后跑）
+- MCP 字段自检 / JVM 单测：未跑（本轮只改 Go 服务端 + 文档，MCP 与 App 零改动）
+- 只读生产库核对、线上遥测配置回读（synced=true / 51 字段）与 BMSState 原文取证见 `docs/40` §5。
+
+### 三、未做 / 下一步
+
+- 未合 master、未发版、未重建线上容器、未 push、未改 schema / 遥测配置 / .env。
+- 已知边界：空库或长时间停机时最新值表停在停机前值（方案 B 加 `from_retained` 列留待未来）；`fields` 计数与 `lastSample` 保留原行为（仅诊断计数）；PackVoltage 待机假设待更多在线样本验证；LifetimeEnergyGainedRegen / EstBatteryRange 待后续上线/OTA 观察。
+- 下一步：收口轮合入 master → 重建 api → 回读 `/telemetry_state`；车联网后复测 PackVoltage 首帧与两缺失字段；候补 Gzip、阶段 3 车控、阶段 4 App 重构。
+
+### 四、回滚
+
+纯代码/文档改动（无 schema、无配置、未发版）：`git revert` 本分支提交即可。
+
 ## 2026-12-28（v0.250.0 · **收口发版**：电池深度分析 v1.1 高电量静置 + `telemetry_pending` 口径修正 · **App 零改动，191 / 0.183.0 不变**）
 
 > 本轮是**收口发版轮**：`feat/auto-20261228-battery-v11-high-soc` 以 `--no-ff` 合入 master，全量闸门/单测/冒烟通过后由 `scripts/release.sh` 发版上线。
