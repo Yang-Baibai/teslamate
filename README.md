@@ -5,7 +5,7 @@
 > 上面架一层**自研 Go API** 与**自研 Android 客户端**，再把全部车辆数据、诊断与控车能力
 > 接到 **Hermes / 飞书**（自然语言查询 + 主动通知）。
 >
-> **当前版本**：App 0.136.0（versionCode 145）· 服务端 v0.153.0 · 最后更新 2026-11-13
+> **当前版本**：App 0.183.0（versionCode 191）· 服务端 v0.249.0 · 最后更新 2026-12-28
 
 一句话：**一个车主、一台车**的自托管车况系统 —— 数据不出家门，但手机上像原生 App 一样好用，
 飞书里也能直接问「今天充了多少电」「胎压正常吗」「车里还热不热」。
@@ -32,7 +32,7 @@ docker compose ps         # 看状态
 | 服务 | 地址 | 用途 |
 |---|---|---|
 | **grafana** | http://localhost:3000 | 中文仪表盘（浏览器看车况） |
-| **api** | http://localhost:8090 | 手机客户端专用只读 API |
+| **api** | http://localhost:8090 | 自研 Go API（查询 + 车控；判定只在服务端） |
 | teslamate | http://localhost:4000 | 数据采集主程序（首次登录特斯拉账号用） |
 | database | 内部 5432 | PostgreSQL 18，**唯一数据源** |
 | mosquitto | 内部 1883 | MQTT（teslamate 内部） |
@@ -62,7 +62,7 @@ docker compose ps         # 看状态
                   | 3000 中文字幕|   | 静态图中转 / APK |  Key 只存服务端
                   +-----------+   +-------+----------+
                                           |
-                      HTTPS（现行 Tailscale／目标 IPv6 直连，见 docs/29）
+                      HTTPS（现行 Tailscale Funnel；SakuraFrp 灰度测试入口；IPv6 直连未启用，见 docs/29）
                                           |
                               +-----------v-----------+
                               | Android App（毛豆车况） |
@@ -72,12 +72,12 @@ docker compose ps         # 看状态
 
 **要点**：
 
-- 手机**从不直连数据库**，只经 API 容器；API 只做 SELECT，不写库。
+- 手机**从不直连数据库**，只经 API 容器；API 对 TeslaMate 主库只读，自研 `tm_*` 表由 API 写，车控经本机 command-proxy。
 - **判定只在服务端做**：阈值、告警、健康度口径只有一份（App / 飞书 / 推送脚本都只读服务端结果）
   ⇒ 不会出现「App 说正常、飞书说异常」这种互相矛盾。
 - 高德地图 Key、访问令牌等敏感配置只在服务端 .env，**永不出服务端**。
 - 手机端支持**启动自动检查更新**（版本号比对 → 弹窗 → 系统下载 → 跳安装）。
-- **远程访问**：现行方案仍为 Tailscale 组网；车主已选定**零成本 IPv6 直连**（免费 DuckDNS AAAA + Let's Encrypt DNS-01 + 家侧 Caddy 443 + portproxy 8443，公网仅 443/8443；App 无需装 Tailscale，但仅限支持 IPv6 的网络；Tesla 遥测纯 IPv6 支持未核实）。方案与实装见 [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md)（v0.243.0 分支已落 /apk/ 签名与 DDNS/证书脚本，线上未切换；路由器/账号/管理员操作待车主执行）。
+- **远程访问**：现行正式公网入口 = **Tailscale Funnel**（443 上路径挂载 `/api`、`/apk`、`/healthz`，手机无需装额外 App，见 [docs/29 §13](docs/29-独立远程访问方案.md)）；**SakuraFrp 免费档**为灰度测试入口（运行中，App 服务器地址未切换，见 docs/37）；IPv6 直连未启用（保留作后续可选）。
 
 ---
 
@@ -159,9 +159,9 @@ Gradle 在此构建会锁死。
 | [docs/adr.md](docs/adr.md) | 76 条架构决策索引（含**被否决的方案与原因**） |
 | [docs/operations.md](docs/operations.md) | 运维手册（启停/备份/升级/发版/排查） |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | **开发约定**（改代码前必读） |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.153.0，每条含根因/回滚） |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.249.0，每条含根因/回滚） |
 | [docs/手机客户端使用说明.md](docs/手机客户端使用说明.md) | 端用户手册（给家人看的） |
-| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | **去 Tailscale 的独立远程访问方案（零成本 IPv6 直连）**（实测现状/DDNS+证书/遥测 IPv6 评估/安全/手动清单/验收与回滚/ VPS 对照） |
+| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | 独立远程访问方案与实测（历史：零成本 IPv6 直连；2026-12-26 起现行公网入口 = Tailscale Funnel §13，SakuraFrp 灰度见 docs/37，IPv6 直连未启用） |
 | [docs/30-TeslaApp对标与迭代清单.md](docs/30-TeslaApp对标与迭代清单.md) | **对标 Tesla App 的差距清单与后续迭代计划** |
 
 ---
@@ -170,7 +170,7 @@ Gradle 在此构建会锁死。
 
 | 项 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：http://<主机名>:8090（现行 Tailscale 主机名）；迁移目标：https://<IPV6_HOST>（IPv6 直连，仅支持 IPv6 的网络，见 docs/29） |
+| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：https://<Tailscale Funnel 域名>（正式入口，见 docs/29 §13）；SakuraFrp 灰度地址见 docs/37 |
 | 访问令牌 | .env 里 API_TOKEN= 的值 |
 | 更新方式 | App 启动自动检查，有新版本弹窗点「立即更新」 |
 
@@ -191,7 +191,7 @@ Gradle 在此构建会锁死。
 - **电脑需保持开机**，服务跑在本机 Docker Desktop；关机后 App 显示离线。
 - .env / teslamate.env / 证书 / database/ / backups/ 含密钥或车辆数据，**已在 .gitignore 里挡住**，不要提交到任何公开仓库。
 - 本项目为**单用户自用**，无多租户 / 高可用设计；升级前请先 bash scripts/backup-db.sh。
-- 服务端**只读**数据库；所有写入都来自 TeslaMate 自身。
+- 服务端对 **TeslaMate 主库只读**（`tm_*` 自研表由 API 写入；车控经本机 command-proxy 下发）。
 - 部分判定在遥测数据接上之前会返回「不知道」而不是猜一个数 —— 这是刻意的（见 ADR #38 / #41）。
 
 ---

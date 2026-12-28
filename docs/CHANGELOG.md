@@ -10,6 +10,42 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（feat 分支工作轮 · 无版本号：电池深度分析 v1.1 —— 高电量静置分节 + telemetry_pending 统计口径修正 + 文档对齐）
+
+> 分支：`feat/auto-20261228-battery-v11-high-soc`（工作树 `.worktrees/feat-battery-v11-high-soc`）；**未合 master、未发版、未动线上容器/数据库/遥测配置**；收口轮再合入发版。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 6 条全部「已修好」，待评估 0 条。
+> 方向：Gemini 四身份独立评审（电池管理工程师 / 挑剔车主 复用；Tesla App 产品经理 / 系统架构师 新建）——回答原文见任务 artifacts；优先级与采纳见 `docs/39`。
+> 脱敏：无 VIN / 主机名 / 内网地址 / 令牌 / 口令 / 真实车名。
+
+### 一、做了什么
+
+1. **高电量静置分节**（`api/battery_high_soc.go` 新）：`GET /api/v1/cars/{id}/battery_analysis` 增加第 9 个分节 `high_soc_dwell`（标题「高电量静置」），只在服务端计算并渲染：充电结束电量 ≥90% 的已结束充电（充入 >0.01 度）场次、其中 100% 满充场次、已匹配后续行驶/再次充电（取更早者）的场次、仍在停放场次、≥12 / ≥24 小时分档、累计与最长时长、充电期间平均气温 ≥25°C 的场次。**只陈述事实，不判断对电池的影响、不给充电建议、不预设电芯体系**；状态：无样本或仅仍在停放 ⇒ `insufficient_data`，已闭环 <5 场 ⇒ `low_confidence`，否则 `ok`。文案在 `api/app_copy.go`（summary ≤44 / details 行 ≤96）。
+2. **`telemetry_pending.fields_with_sample` 口径修正**（`api/battery_analysis.go`）：原来统计 `tm_telemetry_series` 全表 `count(DISTINCT field)`（线上回读 49）；现只统计阶段 1 新增的 16 个电池字段（`WHERE field = ANY($1)`），2026-12-27 样本为 15/16（缺 `LifetimeEnergyGainedRegen`）。字段名列表 + 契约单测见 `api/battery_high_soc.go` / `api/battery_high_soc_test.go`。
+3. **MCP**：`mcp/teslamate_mcp.py` 工具说明由「8 个分节」改「9 个分节（v1.1 起含 high_soc_dwell 高电量静置）」；`mcp/check_tool_fields.py` 描述同步为固定 9。工具无逻辑改动（透传服务端分节）。
+4. **App**：无需改动（`BatteryDetailScreen` 动态遍历 `sections` 渲染服务端文案；`versionCode` 仍 191）。
+5. **文档对齐（就地订正/补正）**：新增 `docs/39-电池深度分析v1.1-高电量静置.md`；`docs/INDEX.md`（补 39 / `battery_high_soc.go`；闸门 33→60、冒烟 59→61）；`docs/api-spec.md`（9 分节 / `high_soc_dwell` / `fields_with_sample` 口径）；`docs/38`（§1.2 高电量静置与 §5 三行的「未做/未部署」就地订正）；`docs/34` §7 第 6 项静置/时间差判据按 2026-12-27 实车样本就地订正（`BMSStateSupport` 7 次、`Standby` 仅 1 次；Max/Min 到达差 440s）、「旧 34 字段」表述补正；`docs/32` §6.7 采纳第 2 条「按月分区/死区阈值」就地订正为与 docs/34 一致；`README.md` 版本/只读 API/远程访问/只读数据库口径；`docs/architecture.md` §2.2 就地订正。
+
+### 二、为什么
+
+- Gemini 四身份评审中 3 席（电池管理工程师 P1、Tesla App 产品经理 P1、系统架构师 P2）把「高电量静置统计」列为**车离线本轮可离线闭环**的高价值电池增量；挑剔车主也认为该项离线可做，但把它排在车控之后（车控被「须真车验证 + 官方 proto 核对」阻塞）。架构师唯一的 P0 是 Gzip 中间件（离线可测，但仅 1 席首选；产品经理列 P2、电池工程师列 P3、挑剔车主认为单做感知弱），本轮不选；阶段 2 剩余遥测项（压差/温差/绝缘趋势）四席一致认为阻塞（车未醒、单位未验真、判据已被证伪）。
+- 评审同时暴露的高优先数据口径问题：① `fields_with_sample` 49 计入了全表字段 —— 本轮一并修正；② `tm_telemetry_vehicle_data.received_at` 在 api 容器重启后（2026-12-27 21:12:08Z）被 MQTT retained 重放刷新为「现在」（`telemetryStoreField` 未拦 retained），而车 13:48:19Z 已离线；`/telemetry_state` 经 `telemetryFieldFreshness` 会按断线时刻标 stale，但表内原始 `received_at` 已被污染 ⇒ 下一轮 P0；③ `PackVoltage` 最小样本 3.5（疑似无效帧/瞬态）未解释；④ `LifetimeEnergyGainedRegen` 0 条样本。
+
+### 三、影响
+
+- 只读端点 `sections` 数组多一项（App 动态渲染；旧 8 节的 key/字段不变）；`telemetry_pending.fields_with_sample` 从 49 变 15（语义修正）；无数据库 schema / `.env` / 版本号变更；未构建/重启线上容器。
+
+### 四、验证
+
+- Go：`golang:1.23-alpine` 内 `gofmt -l .` 为空、`go test ./...` → `ok teslamate-api`（新增 `api/battery_high_soc_test.go`：边界 11.9/12/24h、仍在停放、满充计数、≥25°C、状态分支、文案宽度 ≤44/≤96、无建议/伤电池措辞、16 字段契约）。
+- 只读 SQL 核对（生产库 SELECT，未写；car_id=1）：高电量（≥90% 且充入 >0.01 度）已结束充电 39 场；100% 满充 23 场；已闭环 39 场、仍在停放 0 场；≥12 小时 0 场、≥24 小时 0 场；累计 56.7 小时、最长 9.4 小时；充电期气温 ≥25°C 19 场（气温缺 0 场）。
+- 闸门 / 单测 / MCP 自检：服务端闸门 10 过 / 0 败；客户端闸门 60 过 / 0 败；Hermes 闸门 30 过 / 0 败；MCP 字段自检通过（0 项不合规，对线上 API）；JVM 单测 `testDebugUnitTest --offline` → BUILD SUCCESSFUL。冒烟打线上 API 且需 .env，本分支未跑（留收口轮）。
+- 未动线上：未 `docker compose build/up`、未重启容器、未写生产库、未下发遥测配置、未合 master、未 push。
+
+### 五、回滚
+
+- 纯代码/文档改动（未发版、未改 schema）：`git revert` 本分支提交即可；或删 `buildHighSocSection` 调用行单独下线第 9 分节；`fields_with_sample` 旧口径如需恢复改回一条 SQL。
+
+
 ## 2026-12-28（v0.249.0 · **收口发版**：电池深度分析 v1（阶段 2）合入 master —— 服务端 /battery_analysis + App 电池详情页 · App **191 / 0.183.0**）
 
 > 本轮是**收口发版轮**：@BT@feat/auto-20261228-battery-depth-v1@BT@ 以 @BT@--no-ff@BT@ 合入 master，全量闸门/单测/冒烟通过后由 @BT@scripts/release.sh@BT@ 发版上线。

@@ -306,6 +306,9 @@ const (
 	appCopyBatteryAnalysisOutcomeNone            = "还没有可判定的充电记录"
 	appCopyBatteryAnalysisAlertsNone             = "暂未收到告警记录"
 	appCopyBatteryAnalysisAlertsTmpl             = "收到 %d 条告警记录"
+	appCopyBatteryAnalysisHighSocTmpl            = "高电量停放 ≥24 小时 %d 场（共 %d 场）"
+	appCopyBatteryAnalysisHighSocNone            = "还没有充到 90% 及以上的记录"
+	appCopyBatteryAnalysisHighSocInsufficient    = "高电量充电后还没有后续记录"
 )
 
 // copyVisualWidth 视觉宽度（与客户端 vwidth 同一口径：汉字/全角=2，半角=1，空格不计）。

@@ -28,7 +28,7 @@
 | GET | /api/v1/cars/{id}/charge_cost?window=week\|last_week\|month\|last_month | **充电成本账单**（这段时间充了多少度、花了多少钱、**每次**各花了多少）。电价**固定 1 元/度**（车主 2026-12-12 定，ADR #147）；结算度数 = **桩的网侧送出**（`charge_energy_used`）；窗口与 `/energy_period` **同一套**；未知 window **400** |
 | GET | /api/v1/drives/{id}/soc_profile?step_km= | 单次行程的逐公里 SOC 剖面 |
 | GET | /api/v1/cars/{id}/battery | 电池容量趋势与健康度 |
-| GET | /api/v1/cars/{id}/battery_analysis | **电池深度分析 v1**（阶段 2）：8 个分节（SOH 口径与不确定性 / 衰减与 OTA 归因 / 满电续航 / 能量加权充电效率 / 温度分箱 / 充电习惯 / 充电结局与异常 / 故障码告警）；每节带 `status`（ok / low_confidence / insufficient_data / unknown）与 `summary` / `meta` / `details`；新遥测只在 `telemetry_pending` 标 `collecting_unverified`，不进结论 |
+| GET | /api/v1/cars/{id}/battery_analysis | **电池深度分析 v1.1**（阶段 2）：9 个分节（SOH 口径与不确定性 / 衰减与 OTA 归因 / 满电续航 / 能量加权充电效率 / 温度分箱 / 充电习惯 / 高电量静置 / 充电结局与异常 / 故障码告警）；每节带 `status`（ok / low_confidence / insufficient_data / unknown）与 `summary` / `meta` / `details`；新遥测只在 `telemetry_pending` 标 `collecting_unverified`（`fields_with_sample` 只数阶段 1 的 16 个新字段），不进结论 |
 | GET | /api/v1/cars/{id}/commands | 车控动作清单（action / description / risk / params） |
 | GET | /api/v1/cars/{id}/vehicle_data | **原样转发** Tesla 的 vehicle_data（下游归一化逻辑零改动） |
 | GET | /api/v1/cars/{id}/vehicles | 车辆元数据（display_name / state / vin） |
@@ -219,7 +219,7 @@
 `current_capacity_kwh`（最近一次估算）`max_capacity_kwh`（历史最佳）`health_percent`（相对出厂可用容量的 SOH）`factory_rated_range_km`（出厂同刻度满电标定续航）
 `series[]`：每次「充到 ≥90%」会话的 `{date, capacity_kwh, end_soc}`。
 
-### ⚠️ 2026-12-28：`/cars/{id}/battery_analysis`（电池深度分析 v1 · 阶段 2）
+### ⚠️ 2026-12-28：`/cars/{id}/battery_analysis`（电池深度分析 v1 / v1.1 · 阶段 2）
 
 只读端点；所有判定、阈值与文案在服务端一处（ADR #38 / #41），App 只渲染。响应：
 
@@ -233,15 +233,17 @@
       "summary": "健康度约 83.9%（续航推算）", "meta": "12-13 实测 · 数据偏旧 · 相对首测 98.8%",
       "details": ["…（每行 ≤96 视觉宽度）"] }
   ],
-  "telemetry_pending": { "status": "collecting_unverified", "fields_with_sample": 49,
+  "telemetry_pending": { "status": "collecting_unverified", "fields_with_sample": 15,
                          "note": "已收到新遥测原始样本；单位与工况未实车验真，暂不纳入结论。" }
 }
 ```
 
-- `sections` 固定 8 项（顺序）：`soh` / `decay` / `full_charge_range` / `charging_efficiency` / `temperature` / `usage` / `charge_outcome` / `alerts`。
+- `sections` 固定 9 项（顺序）：`soh` / `decay` / `full_charge_range` / `charging_efficiency` / `temperature` / `usage` / `high_soc_dwell` / `charge_outcome` / `alerts`。
 - `status` 枚举：`ok` · `low_confidence` · `insufficient_data` · `unknown`；`summary` ≤44 视觉宽度，`details` 每行 ≤96。
 - 阈值与口径（唯一定义处在 `api/battery_analysis.go`）：效率主口径能量加权 `Σadded/Σused`（有效 <5 场 ⇒ insufficient；<10 场或慢充 1~9 场 ⇒ low_confidence）；温度分箱 <15 / 15–25 / >25°C 每档 ≥5 点；不足 365 天强制 low_confidence；阶跃前 30 天内 OTA 并列归因；告警 0 条只陈述事实（不说无故障）；新遥测不进结论。
-- 口径与评审记录见 `docs/38-电池深度分析v1.md`。
+- 口径与评审记录见 `docs/38-电池深度分析v1.md`、`docs/39-电池深度分析v1.1-高电量静置.md`。
+- 高电量静置（v1.1，`api/battery_high_soc.go`）：充电结束电量 ≥90% 的已结束充电（充入 >0.01 度）；停放时长 = 充电结束到下一次行驶或下一次充电开始（取更早者）；分档 ≥12h / ≥24h；无样本或仅仍在停放 ⇒ `insufficient_data`，已闭环 <5 场 ⇒ `low_confidence`；只陈述事实，不判断对电池的影响，不预设电芯体系。
+- `telemetry_pending.fields_with_sample` = 阶段 1 新增的 16 个电池遥测字段中有样本的字段数（2026-12-28 修正：此前误数全表 49 个字段；2026-12-27 样本为 15/16）。
 
 ### ⚠️ v0.35.0：`/cars/{id}/battery` 的 `decay` 块（电池容量衰减判定）
 
