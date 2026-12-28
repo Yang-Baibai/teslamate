@@ -567,7 +567,8 @@ func telemetryHandleMessage(base, topic string, payload []byte, retained bool) {
 		}
 		telemetryState.mu.Unlock()
 		telemetryState.noteCarMessage()
-		telemetryStoreField(vin, name, payload)
+		// ⚠️ retained 重放不进最新值表（见 telemetryStoreField）。
+		telemetryStoreField(vin, name, payload, retained)
 		// ⚠️ 时序落盘（三道防线在 telemetryStoreSeries 里：retained / 在线 / 值变化）
 		telemetryStoreSeries(vin, name, payload, retained)
 	}

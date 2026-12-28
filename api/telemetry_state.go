@@ -26,8 +26,9 @@ package main
 //	- 车**离线**且 received_at 晚于「最近 DISCONNECTED」
 //	  ⇒ 这是断线后重放的 retained
 //	  ⇒ 真实采集时刻 = **车断线的那个时刻**（值就是断线前的最后已知值）；
-//	- 车离线且 received_at 早于断线时刻 ⇒ 那是断线前收到的 ⇒ received_at 可信；
-//	- 连 CONNECTED/DISCONNECTED 都没收到过 ⇒ **不知道**，不编时刻。
+//	- 车离线且 received_at 早于断线时刻 ⇒ 采集时刻 = received_at，但车已离线
+//	  ⇒ 值仍是断线前最后已知值 ⇒ **stale**；
+//	- 连 CONNECTED/DISCONNECTED 都没收到过 ⇒ **不知道**，不编时刻（保守 stale）。
 
 import (
 	"context"
@@ -187,7 +188,16 @@ func parseTelemetryValue(payload []byte) telemetryFieldValue {
 //	看起来少了「车端采集时刻」，但那个时刻**根本拿不到**
 //	（MQTT 的 metrics 载荷是裸值，不带 created_at）。
 //	⇒ 「这个值到底有多新」靠 connectivity 表反推，见 telemetryFieldFreshness。
-func telemetryStoreField(vin, field string, payload []byte) {
+//
+// ⚠️ **retained 重放不写**（2026-12-28 修复）：broker 会在订阅者上线时重发
+//
+//	retained（负载 = 断线前最后已知值，没有采集时刻）。以前这里照写 ⇒
+//	`received_at` 被刷成容器启动时刻 ⇒ 假新鲜度。与 tm_telemetry_series
+//	第一道防线同一口径：retained 一律不落最新值表。
+func telemetryStoreField(vin, field string, payload []byte, retained bool) {
+	if !telemetryFieldStoreDecision(retained) {
+		return
+	}
 	v := parseTelemetryValue(payload)
 	_, err := db.Exec(context.Background(), `
 INSERT INTO tm_telemetry_vehicle_data (vin, field, value_text, value_num, value_bool, received_at)
@@ -201,6 +211,15 @@ ON CONFLICT (vin, field) DO UPDATE SET
 	if err != nil {
 		log.Printf("⚠️  落遥测字段失败 %s/%s：%v", vin, field, err)
 	}
+}
+
+// telemetryFieldStoreDecision 最新值表要不要落这条 V 字段消息（纯函数，可单测）。
+//
+//	retained = broker 重放的 retained（旧值，没有采集时刻）⇒ 不落
+//	代价：空库或长时间停机期间车端发过又离线时，最新值表会停在停机前的值，
+//	      直到车下次上线推非 retained 消息（宁可说不知道，也不带假时间）。
+func telemetryFieldStoreDecision(retained bool) bool {
+	return !retained
 }
 
 // --------------------------------------------------------------------------
@@ -260,9 +279,11 @@ func telemetryFieldFreshness(receivedAt time.Time, lastConnected, lastDisconnect
 		return &t, true
 
 	case lastDisconnected != nil:
-		// 车离线，但这条是断线**之前**收到的 ⇒ received_at 就是采集时刻。
+		// 车离线，这条是断线**之前**收到的 ⇒ 采集时刻 = received_at；
+		// 但车已离线 ⇒ 值仍是「断线前最后已知值」⇒ stale=true。
+		// （2026-12-28 订正：原实现这里返回 false ⇒ 车离线时字段被说成「新鲜」。）
 		t := receivedAt
-		return &t, false
+		return &t, true
 
 	default:
 		// 连连接状态都没有 ⇒ 只知道「收到过」，**不知道有多新**。

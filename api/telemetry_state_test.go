@@ -240,9 +240,11 @@ func TestParseTelemetryValueNeverLosesData(t *testing.T) {
 //	⇒ API 一重启，9 小时前的旧值会显示成「刚刚」。
 //
 //	判据（纯函数，必须可测）：
-//	- 车在线 ⇒ received_at 可信
+//	- 车在线 ⇒ received_at 可信、stale=false
 //	- 车离线 + received_at 晚于断线时刻 ⇒ 这是重放 ⇒ 时刻 = 断线时刻，且 stale
-//	- 车离线 + received_at 早于断线时刻 ⇒ 断线前收到的 ⇒ received_at 可信
+//	- 车离线 + received_at 早于断线时刻 ⇒ 时刻 = received_at，但车已离线 ⇒ stale
+//	  （2026-12-28 订正：原判据写「received_at 可信」却把它当成 stale=false；
+//	   车离线时值仍是断线前最后已知值 ⇒ 必须 stale=true）
 //	- 从来没有连接状态 ⇒ 不知道 ⇒ stale
 func TestTelemetryFieldFreshness(t *testing.T) {
 	base := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
@@ -276,9 +278,9 @@ func TestTelemetryFieldFreshness(t *testing.T) {
 			wantAt: t1, wantStale: true,
 		},
 		{
-			name:       "车离线 + 断线前收到的 ⇒ received_at 就是采集时刻",
+			name:       "车离线 + 断线前收到的 ⇒ 时刻=received_at，但仍是断线前最后已知值 ⇒ stale",
 			receivedAt: t0, lastConnected: &t0, lastDisconnect: &t1,
-			wantAt: t0, wantStale: false,
+			wantAt: t0, wantStale: true,
 		},
 		{
 			name:       "从来没有连接状态 ⇒ 不知道 ⇒ 保守标 stale",
@@ -321,6 +323,28 @@ func TestTelemetryFieldFreshnessNeverClaimsFreshWhenOffline(t *testing.T) {
 	}
 	if !stale {
 		t.Error("stale = false —— 车离线时把旧值说成新鲜的，是假信息")
+	}
+}
+
+// TestTelemetryFieldStoreDecision 最新值表对 retained 重放一律不写。
+//
+// ⚠️ 2026-12-27 实测：车离线后容器重启，broker 重放 retained 把
+// tm_telemetry_vehicle_data.received_at 全刷成容器启动时刻（假新鲜度）。
+// 最新值表只收非 retained 的实时帧；retained 留给 connectivity +
+// telemetryFieldFreshness 反推，不拿收到时刻冒充采集时刻。
+func TestTelemetryFieldStoreDecision(t *testing.T) {
+	cases := []struct {
+		name     string
+		retained bool
+		want     bool
+	}{
+		{"实时帧（非 retained）⇒ 落库", false, true},
+		{"retained 重放（断线旧值）⇒ 不落库", true, false},
+	}
+	for _, c := range cases {
+		if got := telemetryFieldStoreDecision(c.retained); got != c.want {
+			t.Errorf("%s：telemetryFieldStoreDecision(%v) = %v，期望 %v", c.name, c.retained, got, c.want)
+		}
 	}
 }
 
