@@ -315,16 +315,6 @@ fun VehicleControlPanel(
                 )
             }
             else -> {
-                // ── 车在休眠：命令发不出去，先说清楚 ──
-                if (carAsleep) {
-                    Text(
-                        "车在休眠 —— 命令要等它醒着才发得出去",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LocalAccentColors.current.warnAmber,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-
                 // ── 主角：锁车状态 ──
                 val lockCmd = c.actions.firstOrNull { it.action == "door_lock" }
                 val unlockCmd = c.actions.firstOrNull { it.action == "door_unlock" }
@@ -332,6 +322,7 @@ fun VehicleControlPanel(
                     LockHeroTile(
                         locked = locked,
                         lockedStale = lockedStale,
+                        asleep = carAsleep,
                         busy = running && (pending?.action == "door_lock" || pending?.action == "door_unlock"),
                         onLock = { request(lockCmd) },
                         onUnlock = { request(unlockCmd) },
@@ -353,27 +344,25 @@ fun VehicleControlPanel(
                     if (cmd.action in next) announce("已置顶「$label」", false)
                     else announce("已取消置顶「$label」", false)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "常用",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = { showPinnedEditor = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("编辑", style = MaterialTheme.typography.labelSmall)
+                if (pinnedCmds.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "常用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { showPinnedEditor = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                "编辑",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
-                }
-                if (pinnedCmds.isEmpty()) {
-                    Text(
-                        "长按动作可置顶到这里",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
                     Spacer(Modifier.height(2.dp))
                     ActionGrid(
                         pinnedCmds,
@@ -383,8 +372,8 @@ fun VehicleControlPanel(
                         ::request,
                         onLongPick = { togglePin(it) },
                     )
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(12.dp))
 
                 // ── 其余功能分区（已置顶的动作只在「常用」区出现一次）──
                 val remaining = rest.filterNot { it.action in pinnedIds }
@@ -586,6 +575,7 @@ private fun ActionSection(
 private fun LockHeroTile(
     locked: Boolean?,
     lockedStale: Boolean,
+    asleep: Boolean = false,
     busy: Boolean,
     onLock: () -> Unit,
     onUnlock: () -> Unit,
@@ -596,8 +586,8 @@ private fun LockHeroTile(
     //   ⇒ 只有**措辞**与车况页统一（[lockedPhrase]）。
     val effectiveLocked = if (lockedStale) null else locked
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = MaterialTheme.shapes.extraLarge,
+        color = accents.cardInset,
+        shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -626,10 +616,14 @@ private fun LockHeroTile(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
+                    val title = if (lockedStale && locked != null) {
+                        if (locked) "已上锁" else "未上锁"
+                    } else {
+                        lockedPhrase(locked, lockedStale) ?: "锁车状态未知"
+                    }
                     Text(
-                        // ⚠️ **v0.205.0**：措辞**只有一份**（[lockedPhrase]）⇒ 与车况页同一句。
-                        lockedPhrase(locked, lockedStale) ?: "锁车状态未知",
-                        style = MaterialTheme.typography.titleMedium,
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     // ⚠️ **v0.71.0**：删掉「车已经锁好了，需要的话可以再锁一次。」
@@ -638,7 +632,8 @@ private fun LockHeroTile(
                     //   「这是旧值」的说法折进 ⓘ（主标题已经说了「上次已知：…」）
                     //   ⇒ 而且**三句合并**会被啰嗦棘轮当成一条长说明块（那是**三件事**）。
                     val sub = when {
-                        lockedStale -> ""
+                        asleep -> "休眠中"
+                        lockedStale -> "上次已知"
                         effectiveLocked == true -> "车辆已锁定"
                         effectiveLocked == false -> "点下面锁车"
                         else -> "没读到锁车状态"
@@ -647,7 +642,7 @@ private fun LockHeroTile(
                         Text(
                             sub,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (asleep) accents.warnAmberText else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -675,7 +670,6 @@ private fun LockHeroTile(
                         "没读到锁车状态 —— 车在休眠或没连实时状态源。" +
                             "这不代表车没锁；下面仍然可以手动锁 / 解锁。"
                     },
-                    label = "为什么读不到？",
                     a11yLabel = "为什么读不到锁车状态",
                 )
                 Spacer(Modifier.height(10.dp))
@@ -843,7 +837,7 @@ private fun ActionButton(
 ) {
     val accents = LocalAccentColors.current
     val container = if (primary) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+    else accents.cardInset
     val content = if (primary) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.onSurface
     Surface(

@@ -87,11 +87,12 @@ fun InfoBadge(
     modifier: Modifier = Modifier,
     /** 读屏时念的说明名，例如「急刹车的说明」 */
     a11yLabel: String = "说明",
+    tint: androidx.compose.ui.graphics.Color? = null,
 ) {
     Icon(
         imageVector = Icons.Filled.Info,
         contentDescription = if (expanded) "收起$a11yLabel" else "展开$a11yLabel",
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
             .size(16.dp)
             // ⚠️ 触控目标：图标本身只有 16dp，低于 44dp 下限 ⇒ 撑到 48dp 的可点区域

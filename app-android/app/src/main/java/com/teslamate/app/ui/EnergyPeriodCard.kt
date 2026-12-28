@@ -122,7 +122,7 @@ fun EnergyPeriodCard(
     if (period == null) return
     val rows = remember(period) { energyPeriodTripRows(period, 3) }
     val fact = remember(period) { energyPeriodFactLine(period) }
-    SectionCard(title = "这段时间开得费不费电", modifier = modifier) {
+    SectionCard(title = "近期能耗", modifier = modifier) {
         // ⚠️ **窗口标签来自服务端**（[EnergyPeriod.windows]）⇒ App 不自己写「本周 / 本月」。
         if (period.windows.size > 1) {
             SegmentedTabs(
