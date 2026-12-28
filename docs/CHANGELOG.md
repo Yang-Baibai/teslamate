@@ -10,9 +10,54 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（v0.251.0 · **收口发版**：遥测 retained 时间戳污染修复 + 离线 stale 语义订正 + PackVoltage / LifetimeEnergyGainedRegen 核查 · **App 零改动，191 / 0.183.0 不变**）
+
+> 本轮是**收口发版轮**：`feat/auto-20261228-telemetry-retained-fix` 以 `--no-ff` 合入 master（merge `e1b63a4`），全量闸门/单测/冒烟通过后由 `scripts/release.sh` 发版上线。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 6 条全部「已修好」，待评估 0 条 ⇒ 反馈闸门放行。
+> ⚠️ **纯服务端发布**（App 零改动 ⇒ `versionCode` 仍 191 / `0.183.0`）：同一 versionCode 的用户看不到新的更新提示 ⇒ **下一次动 App（192 / 0.184.0）的更新说明要并入「电池深度分析 v1.1 高电量静置 + 遥测口径修正（含 retained 时间戳修复与离线 stale 订正）」**。
+> 数据库 / 遥测配置：**零变更**；未动其他容器（database / fleet-telemetry / grafana / mosquitto / teslamate / command-proxy）、未改服务器地址与 SakuraFrp 状态。
+
+### 一、做了什么
+
+1. **合入功能分支**：`e1b63a4` merge `feat/auto-20261228-telemetry-retained-fix`（`--no-ff`，8 文件 +236/-15）；内容提交 `b17bfde`（P0：`telemetryStoreField` 拦 retained + `telemetryFieldFreshness` 车离线一律 stale + 新增/订正单测 + docs/34、docs/39 就地订正 + 新增 docs/40；详见下方「feat 分支工作轮」段）。
+2. **App 零改动**：`versionCode` 仍 191 / `0.183.0`；APK 重新构建后与 v0.250.0 逐字节一致（19,270,126 bytes，SHA-256 `a851a5d84740c7f4fd4dce744d2e4b80405691d7bcd55a7a121189ed918975a3`）。
+3. **发版**：发版前旧镜像已打回滚标签 `teslamate-api:rollback-pre-v0.251.0`（旧镜像 `44cda8d1948a`）；`bash scripts/release.sh "<本轮遥测时间戳修复更新说明>"` 全流程通过（更新说明原值只存 `.env`，文档不抄原文）（反馈闸门放行、APK 部署、`docker compose build api` + `up -d --force-recreate api` → 新镜像 `f805c407273b`、容器 StartedAt `2026-12-28T07:19:42Z` / CST 15:19:42、`verify-release.sh` 版本回读一致、冒烟 61 过 / 0 败）。`.env` 仅 `APP_RELEASE_NOTES` 改写；其余 `.env` 条目未改。
+4. **文档**：`docs/CHANGELOG.md` 新增本段与分支段就地订正、`docs/40` 状态就地订正、`README.md` 版本号（服务端 v0.251.0）、`docs/INDEX.md` docs/40 描述补发版状态。
+
+### 二、为什么
+
+- 上轮 v0.250.0 收口时留下的 P0：`telemetryStoreField` 未拦 MQTT retained 重放，导致容器重启后 `tm_telemetry_vehicle_data.received_at` 被刷成启动时刻（假新鲜度）；同时 `telemetryFieldFreshness` 在「车离线 + received_at 早于断线时刻」返回 `stale=false`，拦截 retained 后会把断线前最后已知值当新鲜。本轮修复并按 Gemini 评审结论处理两个可疑样本（详见 `docs/40`）。
+
+### 三、影响
+
+- `telemetryStoreField` 对 `retained=true` 一律不写最新值表；最新值表 `received_at` 只表示真实非 retained 实时消息的收到时刻。
+- `telemetryFieldFreshness`：车离线时字段一律 `stale=true`（时刻仍按原口径：断线前收到给 received_at，断线后收到给断线时刻）；车在线时 `stale=false`。
+- 历史污染行未改写（不改写历史、不回填）；`/telemetry_state` 对 `received_at > 断线时刻` 的行继续回退到断线时刻并标 stale。
+- 无 schema 变更、无遥测配置变更；App 版本/APK 未变；未动其他容器、服务器地址与 SakuraFrp 状态。
+
+### 四、验证与发版回读
+
+- **闸门 / 单测**：合并后 master 上 Go `gofmt -l .` 空、`go test ./...` → `ok teslamate-api`；服务端闸门 **10 过 / 0 败**；客户端闸门 **60 过 / 0 败**；Hermes 闸门 **30 过 / 0 败**；MCP 字段自检 **0 项不合规**；冒烟 **61 过 / 0 败**（含客户端 JVM 单测、服务端闸门、MCP 契约自检全绿）；`verify-release.sh` 版本回读一致。
+- **发版前基线**（发版前 15:14 CST 只读回读）：车离线（最近 DISCONNECTED `2026-12-27 13:48:08Z`）；`tm_telemetry_vehicle_data` 49 行，`max(received_at)=2026-12-28 02:34:41.812287+00`；`/telemetry_state`：`connected=false`、`fields=49`、`stale=49`、`fresh=0`。
+- **发版后回读**（`2026-12-28T07:19:42Z` 新容器启动后）：
+  - `/healthz` → `{"status":"ok"}`；
+  - `/api/v1/cars/1/telemetry_state` → `connected=false`、`fields=49`、`stale=49`、`fresh=0`；示例：`PackVoltage=366.6299918051809 at=12/27/2026 13:48:08 stale=True`、`PackCurrent=-0.30000000447034836 at=12/27/2026 13:48:08 stale=True`、`Locked=true at=12/27/2026 13:48:08 stale=True`、`BMSState=BMSStateSupport at=12/27/2026 13:48:08 stale=True`；
+  - `tm_telemetry_vehicle_data`：`max(received_at)=2026-12-28 02:34:41.812287+00`、49 行 —— **与发版前完全一致**，容器重启后的 MQTT retained 重放未刷新 `received_at`（修复生效的直接证据）；`PackVoltage` 仍 `366.6299918051809` / `02:34:41.807727+00`、`Locked` 仍 `02:34:41.735271+00`；
+  - `/api/v1/app/latest` → `version_code=191` / `version_name=0.183.0` / `release_notes` 已更新为本轮遥测时间戳修复说明（原值不抄入文档，避免密钥扫描误命中）；
+  - 镜像：`teslamate-api:latest=f805c407273b`（新）；`teslamate-api:rollback-pre-v0.251.0=44cda8d1948a`（旧）。
+
+### 五、回滚
+
+- **代码**：`git revert -m 1 e1b63a4`（或 `git reset --hard e1eb39f` 丢掉本地历史）后 `docker compose build api && docker compose up -d --force-recreate api`。
+- **镜像**：`docker tag teslamate-api:rollback-pre-v0.251.0 teslamate-api:latest && docker compose up -d --force-recreate api`。
+- **数据库 / 遥测配置**：本轮无变更，无需回滚。
+- **App**：未变（191 / 0.183.0），无需回滚。
+- **注意**：回滚后旧版会恢复「retained 可刷新 received_at + 离线早于断线时 stale=false」行为。
+
 ## 2026-12-28（feat 分支工作轮 · 无版本号：遥测 retained 污染修复 + stale 语义订正 + PackVoltage / LifetimeEnergyGainedRegen 核查）
 
 > 分支 `feat/auto-20261228-telemetry-retained-fix`（工作树 `.worktrees/feat-telemetry-retained-fix`，基于 master `e1eb39f`）：**未合 master、未发版、未动线上容器/数据库/遥测配置、未 push**。
+> 🔴 **2026-12-28 收口轮就地订正**：本分支已于 `e1b63a4` 合入 master 并随 **v0.251.0** 发版上线（App 零改动，仍 191 / 0.183.0）；上面「未合 master、未发版、未动线上容器」及 §二「冒烟未在工作树跑」是提交当时的状态，现已不成立 —— 冒烟 61 过 / 0 败、线上回读已完成（见上段 v0.251.0）。
 > 反馈分诊（第一件事）：`bash scripts/feedback-triage.sh` 共 6 条全部「已修好」，**待评估 0 条** ⇒ 放行。
 > Gemini 多身份评审（复用 `teslamate/系统架构师` 与 `teslamate/电池管理工程师`，任务模式 + Neon；材料包 `gemini-neon-package-telemetry-retained-20261228-1506.md`）：采纳「retained 一律不落最新值表」「车离线一律 stale」「历史不回填、只记污染窗口」「PackVoltage 不拒收不标 invalid」「Lifetime 保留订阅、不补 0」；详见 `docs/40`。
 
