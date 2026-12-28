@@ -10,9 +10,49 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-28（v0.250.0 · **收口发版**：电池深度分析 v1.1 高电量静置 + `telemetry_pending` 口径修正 · **App 零改动，191 / 0.183.0 不变**）
+
+> 本轮是**收口发版轮**：`feat/auto-20261228-battery-v11-high-soc` 以 `--no-ff` 合入 master，全量闸门/单测/冒烟通过后由 `scripts/release.sh` 发版上线。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 6 条全部「已修好」，待评估 0 条 ⇒ 反馈闸门放行。
+> ⚠️ **纯服务端发布**（App 零改动 ⇒ `versionCode` 仍 191 / `0.183.0`）：同一 versionCode 的用户看不到新的更新提示 ⇒ **下一次动 App（192 / 0.184.0）的更新说明要并入「电池深度分析 v1.1 高电量静置 + 遥测口径修正」**。
+> 数据库 / 遥测配置：**零变更**；未动其他容器（database / fleet-telemetry / grafana / mosquitto / teslamate / command-proxy）、未改服务器地址与 SakuraFrp 状态。
+
+### 一、做了什么
+
+1. **合入功能分支**：`3ce573a` merge `feat/auto-20261228-battery-v11-high-soc`（`--no-ff`，16 文件 +574/-27）；内容提交 `64d5e69`（服务端第 9 分节 `high_soc_dwell` + `fields_with_sample` 改为阶段 1 的 16 字段口径 + MCP 说明 + 文档对齐，详见下方「feat 分支工作轮」段）。
+2. **App 零改动**：`BatteryDetailScreen` 动态遍历 `sections`；`versionCode` 仍 191 / `0.183.0`；APK 重新构建后与 v0.249.0 逐字节一致（19,270,126 bytes，SHA-256 `a851a5d84740c7f4fd4dce744d2e4b80405691d7bcd55a7a121189ed918975a3`）。
+3. **发版**：`bash scripts/release.sh`（更新说明为「电池深度分析 v1.1：高电量静置 + 遥测口径修正」）全流程通过；`docker compose build api` + `up -d --force-recreate api`（api 容器 started 2026-12-28T02:34:41Z / CST 10:34:41）；`verify-release.sh` 版本回读一致。
+4. **MCP 网关重载**：`mcp/teslamate_mcp.py` 有说明改动 ⇒ 按 `docs/operations.md` §11.4 杀网关进程树并 `Start-ScheduledTask -TaskName 'Hermes-Gateway'` ⇒ 新 PID 28916（10:39:14 拉起）、`gateway.log` 10:39:33 `✓ feishu connected`、新 MCP 子进程 PID 23168（10:39:21）。
+
+### 二、为什么
+
+- 见下方 feat 段：Gemini 四身份评审把「高电量静置统计」+「telemetry_pending 口径修正」列为车离线本轮可闭环的高价值电池增量；收口轮负责合入、发版、回读与文档对齐。
+
+### 三、影响
+
+- 只读端点 `GET /api/v1/cars/1/battery_analysis` 的 `sections` 由 8 项变 9 项（第 7 位为 `high_soc_dwell`）；旧 8 节的 key/字段不变。
+- `telemetry_pending.fields_with_sample` 由 49 变 15（语义修正：只数阶段 1 的 16 个电池字段，2026-12-27 样本 = 15/16，缺 `LifetimeEnergyGainedRegen`）。
+- 纯服务端：App 版本号/APK 未变；无 schema 变更；`.env` 仅 `APP_RELEASE_NOTES` 改写；无遥测配置变更。
+
+### 四、验证与发版回读
+
+- **闸门 / 单测**：反馈闸门放行；Go `gofmt -l .` 空、`go test ./...` → `ok teslamate-api`；服务端闸门 **10 过 / 0 败**；客户端闸门 **60 过 / 0 败**；Hermes 闸门 **30 过 / 0 败**；MCP 字段自检 **0 项不合规**；冒烟 **61 过 / 0 败**（含客户端 JVM 单测与 MCP 契约自检全绿）。
+- **发版**：APK 19,270,126 bytes，SHA-256 `a851a5d84740c7f4fd4dce744d2e4b80405691d7bcd55a7a121189ed918975a3`（与 v0.249.0 同一份 ⇒ 印证 App 零改动）；发版前旧镜像已打回滚标签 `teslamate-api:rollback-pre-v0.250.0`。
+- **线上回读**：`/healthz` → `{"status":"ok"}`；`/api/v1/app/latest` → `version_code=191` / `version_name=0.183.0` / `release_notes` 为新一句；`GET /api/v1/cars/1/battery_analysis` → **HTTP 200**，**9 分节**：soh（健康度约 83.9%（续航推算））/ decay（连续衰减：检不出趋势）/ full_charge_range（表显满电续航 451 公里）/ charging_efficiency（约 93% 充进电池（88 场））/ temperature（按气温分箱：2 档有样本）/ usage（平均从 34% 开始充）/ **high_soc_dwell（status=ok；摘要「高电量停放 ≥24 小时 0 场（共 39 场）」；meta「≥12 小时 0 场 · 最长 9 小时」；details：≥90% 场次 39 场（100% 满充 23 场）、已匹配后续用车 39 场 / 仍在停放 0 场、已闭环 ≥12h 0 场 / ≥24h 0 场、累计 57 小时 / 最长 9 小时、充电期间平均气温 ≥25°C 19 场（缺气温 0 场）、不扣哨兵/待机耗电、不判断对电池的影响）** / charge_outcome（到上限 23 · 没到 2 · 不知 65）/ alerts（暂未收到告警记录）；`telemetry_pending = {status: collecting_unverified, fields_with_sample: 15, note: 已收到新遥测原始样本；单位与工况未实车验真，暂不纳入结论。}`。
+- **模拟器版面复核**（1440×3200@600，App 191 / 0.183.0）：车况页下拉 →「电池健康」卡 →「电池深度分析」→ 详情页第 7 位出现「高电量静置」卡（标题 / 摘要「高电量停放 ≥24 小时 0 场（共 39 场）」/ meta「≥12 小时 0 场 · 最长 9 小时」），无截断、无重叠；前后分节与底部导航正常。截图：任务 artifacts `emu_high_soc_191.png`。
+
+### 五、回滚
+
+- **代码**：`git revert -m 1 3ce573a`（或 `git reset --hard 2caa20f` 丢掉本地历史）后 `docker compose build api && docker compose up -d --force-recreate api`。
+- **镜像**：`docker tag teslamate-api:rollback-pre-v0.250.0 teslamate-api:latest && docker compose up -d --force-recreate api`。
+- **数据库 / 遥测配置**：本轮无变更，无需回滚。
+- **App**：未变（191 / 0.183.0），无需回滚。
+- **MCP**：回退 `mcp/teslamate_mcp.py` 后需再次重启 Hermes 网关。
+
 ## 2026-12-28（feat 分支工作轮 · 无版本号：电池深度分析 v1.1 —— 高电量静置分节 + telemetry_pending 统计口径修正 + 文档对齐）
 
 > 分支：`feat/auto-20261228-battery-v11-high-soc`（工作树 `.worktrees/feat-battery-v11-high-soc`）；**未合 master、未发版、未动线上容器/数据库/遥测配置**；收口轮再合入发版。
+> 🔴 **2026-12-28 收口轮就地订正**：本分支已于 `3ce573a` 合入 master 并随 **v0.250.0** 发版上线（App 零改动，仍 191 / 0.183.0）；上面「未合 master、未发版、未动线上容器」及 §四「冒烟留收口轮」是提交当时的状态，现已不成立 —— 冒烟 61 过 / 0 败、线上 9 分节回读与模拟器版面复核均已完成（见上段 v0.250.0）。
 > 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 6 条全部「已修好」，待评估 0 条。
 > 方向：Gemini 四身份独立评审（电池管理工程师 / 挑剔车主 复用；Tesla App 产品经理 / 系统架构师 新建）——回答原文见任务 artifacts；优先级与采纳见 `docs/39`。
 > 脱敏：无 VIN / 主机名 / 内网地址 / 令牌 / 口令 / 真实车名。
