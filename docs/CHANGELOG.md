@@ -10,6 +10,40 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-30（v0.256.0 · **App 发版**：车况页去掉底栏上方 28dp 空白条 + 首页补回「最近动态」「最近 30 天」 · App **196 / 0.188.0**）
+
+> 车主 2026-12-29 反馈（#322）：「底部导航栏上方多出一条空白行，看起来多余，希望去掉。首页内容太空了，希望按极简风格（Tesla 官网 / 苹果官网那种克制）把真正有价值的信息放回来。」
+> 实施：`feat/home-value-and-navbar` 单笔提交（`740ca7a`，7 个文件 +147/−50）经 `--no-ff` 合入 master（`2182e5e`），版本号 195/0.187.0 → **196/0.188.0**。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 7 条全部已修好、待评估 0；本轮新增反馈 #322 入库 → 发版前评估为 `doing` → 发版后回写 `done`。
+> Gemini 多身份独立评审（任务模式 + 深入分析 Neon，md 原文包 `artifacts/home-revamp-20261229/gemini-neon-package-home-revamp-20261229-2135.md`）：`teslamate/极简设计总监`（复用 `https://gemini.google.com/app/733ce78ca0f6d386`）与 `teslamate/挑剔车主`（新链 `https://gemini.google.com/app/89ae2654b27e09ad`）两份独立意见都指向：删 28dp 渐隐条、去掉重复的底部导航高度 padding、首页补「最近一次行程 / 最近一次充电 / 近期概览」；且都强调离线/陈旧要带时效限定、只排版服务端字段。
+> 服务端 Go / SQL 零改动（只重建 api 镜像读取 `.env` 新元数据）；未改 Funnel / frpc 容器。
+
+### 一、做了什么
+
+1. **底栏上方 28dp 空白条（根因 + 修法）**：`ui/AppRoot.kt` 的 `bottomBar` 里，v0.14.0 加的「栏顶渐隐」在 28dp 高的 `Transparent → glassTint` 竖渐变外套了 `glassSurface`；而内容区 `AnimatedContent` 已 `.padding(padding)` 把内容裁在 bottomBar 上方 ⇒ 渐变条下**没有内容可淡出**，浅色下只剩 105px（28dp）纯白带。删掉该渐变 Box（连同不再使用的 `Brush` import），栏顶只留 0.5dp 分割线；同时去掉重复的 `navBarBottom()` 叠加（`StatusScreen.kt` / `ControlScreen.kt` 的 `bottom = 16.dp + navBarBottom()` → `16.dp`；`Widgets.kt` 的 `navBarBottom()` 已无调用点，删除）。
+2. **首页补回价值信息（不新增请求、不新增判定）**：
+   - **最近动态**（`StatusScreen.kt` 新增 `RecentRow`）：最近一次行程（时间 · 时长 / 里程 · Wh/km，取 `store.drives.first()`，loadAux 已拉）+ 最近一次充电（结束时间 · 时长 / 充入 kWh · 充到几成，取 `/status` 的 `charge_outcome`）；点按进「记录」页。`ChargeOutcomeCard` 正在展示（24 小时内且值得说）或正在充电时该行不重复出现。
+   - **最近 30 天**：直接复用「记录」页的 `RecentSummaryCard`（同一份 `/stats?period=month` summary、同一套宽度驱动列数与 NBSP 规则）—— 行驶里程 / 充入 / 充电次数 / 行程次数 + 平均能耗 + 直流快充占比。
+   - 取舍：不引入新文案口径、不读 `caveat/method`、不做客户端阈值；数值与单位用 NBSP 绑住；原有主角卡 / 保底行 / 2×2 不动。
+3. **文档**：`docs/30`（车况页能力清单）、`docs/手机客户端使用说明.md`（车况页一屏内容顺序）、`README.md`（版本行）同步。
+4. **发版**：`build.gradle.kts` 195/0.187.0 → **196/0.188.0**；APK `apk/teslamate-app.apk` 19,286,510 bytes、SHA-256 `58eae300c39a5357b7e9734fbd3fe27f7361e7127d700fde0851d9d3e59a914b`（aapt2: versionCode 196 / versionName 0.188.0）；发版前旧镜像打 `teslamate-api:rollback-pre-v0.256.0`（`e1f183e25cb1`），新镜像 `6b82e6219816`；`bash scripts/release.sh` 全流程通过（反馈闸门 / 客户端闸门 60 / 冒烟 61 / JVM 单测 / 服务端闸门 10）。
+5. **验证**：线上本机与 Sakura 入口 `/api/v1/app/latest` 均为 **196 / 0.188.0**、`/healthz` ok；模拟器 1440×3200@600 改前/改后截图：底栏上方白带消失（改前 y=2613~2717 为 105px 纯白，改后页面底色直接到 0.5dp 分割线 + 底栏），首页首屏 3 张卡、下滑可见「最近 30 天」与页脚；`uiautomator` 文本核对无截断/重叠。
+
+### 二、为什么
+
+- 车主极简偏好（Tesla / 苹果官网式克制）：**该删的视觉噪音（无内容的渐隐白带、重复的底部留白）删干净，该留的高频信息（最近行程、最近充电、近 30 天脉搏）放回首页**。
+- 评审与本地核对都确认：原有主角卡 / 保底行 / 2×2 不动（已有单测与闸门钉住，删 = 删信息）；新增卡片只排版服务端字段，不造新口径、不加新网络请求。
+
+### 三、影响
+
+- App **196 / 0.188.0**；客户端 4 个 Kotlin 文件 + `build.gradle.kts`；无服务端 Go / SQL 改动；无 schema / 遥测配置变更；`.env` 仅 `APP_VERSION_CODE` / `APP_VERSION_NAME` / `APP_RELEASE_NOTES` 三行改写。
+- ⚠️ 未做 / 已知缺口：`feat/gzip-middleware`（`6ee657e`，服务端 JSON 按需 gzip）**仍未合并**（本轮只做 App 侧，不夹带服务端行为变更）；真机（小米 14）本轮未连接（`adb devices` 无设备）⇒ 仅模拟器复核；200% 字号与深色模式未单独截图（沿用现有宽度驱动布局，未改首屏排布纯函数）；「最近 30 天」卡与记录页同一张，每次进入车况页会各拉一次 `/stats?period=month`（小请求）。
+- 回滚：`.env` 改回 195 / 0.187.0 并 `docker compose up -d --force-recreate api`；手机侧装回 195 的 APK。
+
+### 四、就地订正（保留错误痕迹）
+
+- v0.14.0 段的第 10 条原文写「底栏上方渐隐（`ui/AppRoot.kt`）28dp 垂直渐变，**内容不再被底栏拦腰切开**」——**该断言被实测证伪**（反馈 #322 + 模拟器像素核对 + 两身份 Gemini 评审）：内容区 `AnimatedContent` 已 `.padding(padding)` 裁在 bottomBar 上方，28dp 渐变下没有内容可淡出 ⇒ 视觉上只是一条 28dp 纯白带。**真因**＝渐隐条放进 bottomBar 内且外层套了 `glassSurface`；**现在怎么定**＝删除渐隐条、栏顶只留 0.5dp 分割线（v0.256.0）。原文处也加了就地订正线。
+
 ## 2026-12-29（v0.255.0 · **App 发版**：App 默认公网入口从 Tailscale Funnel 切到 SakuraFrp · App **195 / 0.187.0**）
 
 > 车主 2026-12-29 09:41 反馈「最近这两天用的都很稳定」→ 按 docs/36 §5.2 判灰度通过，把 App 默认服务器入口切到 SakuraFrp 公网地址 `https://<子域>.nyat.app:<远程端口>`（私有地址，占位）；Tailscale Funnel 保留作回退入口与 Tesla 公钥 / 8443 遥测。
@@ -23133,6 +23167,7 @@ trailing lambda 会传给它，于是 `onClick` 缺参数（报 "No value passed
    第一条真实行程看不到。现在默认只显示**一行摘要 + 结论句**，点开才展开。
 10. **底栏上方渐隐**（`ui/AppRoot.kt`）
     28dp 垂直渐变，内容不再被底栏拦腰切开（与 v0.13.0 的顶部渐隐同一个道理）。
+    > ⚠️ **v0.256.0 就地订正（被实测证伪，保留原文痕迹）**：上面「内容不再被底栏拦腰切开」不成立 —— 内容区已被 Scaffold 的 `padding` 裁在底栏上方，28dp 渐变下没有内容可淡出，浅色下只剩一条纯白带（用户反馈 #322）。已删除该渐隐条（栏顶只留 0.5dp 分割线），详见 CHANGELOG v0.256.0 与 `ui/AppRoot.kt` 注释。
 11. **「在地图里打开」按钮升到 44dp**（`ui/DrivesScreen.kt`）
     原来整个可点区域只有约 25dp，低于 44pt 触控目标下限。
 12. **红色只留给告警**（`ui/Widgets.kt` / `ui/Theme.kt` / `ui/ChargesScreen.kt`）
