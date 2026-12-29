@@ -10,6 +10,45 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-29（v0.254.0 · **App 发版**：极简收尾——首页保底行去重 / 记录页时间窗合并 / 用量页 ⓘ 收卡片右上角 / 柱状图去灰轨道 · App **194 / 0.186.0**）
+
+> 上版（v0.253.0）真机复核遗留的四个小尾巴逐项收口；方向延续车主 2026-12-28 23:27 的极简要求。
+> 实施：`feat/ux-minimal-tail` 单笔提交（`d8c369b`，11 个文件 +195/−199）经 `--no-ff` 合入 master（`0d13b92`），版本号 193 → 194 / 0.186.0。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 7 条，待评估 0 条，全部已修好。
+> 数据库 / 遥测配置：零变更；服务端改动只有 `/energy_period` 窗口表增加 `last_month`（与 `/charge_cost` 对齐）。
+
+### 一、做了什么
+
+1. **首页保底行去重**：续航 ⓘ 展开后的结论区不再画一次「留 20% 保底…」——它已经常驻在主角卡表头（`RangeFloorLine`）；展开只显示区间与「怎么算的 ⌄」。
+2. **记录页两个时间分段器合并**：`periodWindow` / `chargeCostWindow` 合并为一个 `rangeWindow`（本周 / 上周 / 本月 / 上月），放在「实测满电续航」之后统一驱动「近期能耗」与「充电成本账单」两张卡；两张卡内部不再各自画分段器。服务端 `/energy_period` 补上 `last_month` 窗口（复用 `lastMonthStart/End`，与 `/charge_cost` 同一套定义，Go 测试交叉校验两边四个窗口起止一致）。
+3. **用量页每张卡只留一个 ⓘ**：汇总卡、三张图表卡、电池健康卡的散落 ⓘ（行尾/卡底）全部收进卡片标题行右上角一个 `InfoBadge`，点开在卡底 `NoteBody` 展示合并后的全部口径；`EnergyProfileCard` 的「口径说明」同样改为右上角 ⓘ。图表摘要行（峰值）保留，「日均」说明并入卡级 ⓘ。
+4. **柱状图去灰轨道**：`StackedBarChart` 去掉全高灰色轨道与绘图区淡底，只画数据柱子（空槽不画柱）；用量页三张图更干净。
+5. **发版**：`build.gradle.kts` 193/0.185.0 → **194/0.186.0**；APK `apk/teslamate-app.apk` 19,270,126 bytes、SHA-256 `0e1765b4e9de58c8ab095a88454f3b6499ba9eb886370b6b367ec3299a2fc975`；发版前旧镜像打 `teslamate-api:rollback-pre-v0.254.0`（`52d591879e76`），新镜像 `c62edebed848`；`bash scripts/release.sh` 全流程通过。
+
+### 二、为什么
+
+- v0.253.0 真机复核遗留的四处视觉/结构问题：保底行同屏重复、两个时间窗分段器各管一张卡、用量页卡内散落多个 ⓘ 找不到「解释谁」、柱状图灰轨道抢主角。
+- 判定仍只在服务端：客户端只按服务端下发的 `windows` 标签渲染分段器，不自己写窗口名；`/energy_period` 的 `last_month` 与 `/charge_cost` 共用同一份窗口定义。
+
+### 三、影响
+
+- App 版本 **194 / 0.186.0**；客户端 7 个 Kotlin 文件 + `build.gradle.kts`；服务端 `api/energy_period.go` 增加 `last_month` 窗口（旧客户端不传这个值，行为不变）。
+- 无 schema / 遥测配置变更；`.env` 仅 `APP_VERSION_CODE` / `APP_VERSION_NAME` / `APP_RELEASE_NOTES` 三行改写。
+
+### 四、验证与发版回读
+
+- **闸门**：客户端 **60 过 / 0 败**；服务端 **10 过 / 0 败**；Hermes **30 过 / 0 败**；Go `go test ./...` 通过；`release.sh` 内冒烟 **61 过 / 0 败**（含客户端 JVM 单测、服务端闸门、MCP 契约自检）。
+- **release.sh（exit 0）**：构建 `v0.186.0 (code 194)`；`verify-release.sh` 线上版本与 `.env` 一致；沿用 `SKIP_NEWER_CHECK=1` 覆盖同步构建目录（上轮已核对过 91 个文件仅换行差异）。
+- **线上回读**：`/healthz` → `{"status":"ok"}`；`GET /api/v1/app/latest` → `version_code=194` / `version_name=0.186.0` / `mandatory=false`；APK 经 `aapt2 dump badging` 核实 `versionCode=194` / `versionName=0.186.0`；api 容器镜像 `c62edebed848` = `teslamate-api:latest`。
+- **模拟器复核（1440×3200@600 · emulator-5554）**：首页展开 ⓘ 后保底行只出现一次；记录页只有一个分段器（本周 / 上周 / 本月 / 上月），切「上月」后「近期能耗」与「充电成本账单」两张卡同时更新（上月 153 趟 2748 公里；上月充了 542.89 度）；用量页汇总卡 / 三张图表卡 / 电池健康卡右上角各一个 ⓘ，柱状图无灰色轨道。截图在任务 artifacts `ux-minimal-20261229`。
+- **真机复核**：按 AGENTS 以模拟器同参复核为准，真机空时补看。
+
+### 五、回滚
+
+- **App 版本**：`git revert` 本版提交后把 `.env` 改回 `APP_VERSION_CODE=193` / `APP_VERSION_NAME=0.185.0` 与旧更新说明并 `docker compose up -d --force-recreate api`；已升级到 194 的手机不会降级（App 只认 remote > local）。
+- **镜像**：`docker tag teslamate-api:rollback-pre-v0.254.0 teslamate-api:latest && docker compose up -d --force-recreate api`（回到 v0.253.0 服务端行为）。
+- **数据库 / 遥测配置**：无变更，无需回滚。
+
 ## 2026-12-29（v0.253.0 · **App 发版**：四页统一极简视觉，首页只留电量续航与四项状态 · App **193 / 0.185.0**）
 
 > 车主 2026-12-28 23:27 要求（反馈 #318）：毛豆车况仍啰嗦，按特斯拉官网 / 苹果官网的极简设计语言对四页做大刀阔斧的减法；方向经 Gemini 三身份评审后自主决策实施。
