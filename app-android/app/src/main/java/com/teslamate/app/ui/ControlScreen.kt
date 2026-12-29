@@ -184,8 +184,8 @@ fun ControlScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 16.dp,
-                        // ⚠️ 底部必须留出导航栏高度（导航栏是半透明毛玻璃）。
-                        bottom = 16.dp + navBarBottom(),
+                        // ⚠️ v0.256.0：Scaffold 的 padding 已含底栏高度 ⇒ 不重复留。
+                        bottom = 16.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

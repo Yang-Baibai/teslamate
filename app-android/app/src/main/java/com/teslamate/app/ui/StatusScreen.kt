@@ -367,10 +367,10 @@ fun StatusScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 16.dp,
-                        // ⚠️ 底部必须留出导航栏高度：导航栏是半透明毛玻璃，
-                        // 内容会滚到它下面；不留 padding 的话最后一项（胎压卡）
-                        // 永远被盖住且滚不到。
-                        bottom = 16.dp + navBarBottom(),
+                        // ⚠️ v0.256.0（反馈 #322）：原来是 `16.dp + navBarBottom()` ——
+                        // Scaffold 的 `padding` 已经含底栏高度（外层 AnimatedContent 已
+                        // `.padding(padding)`）⇒ 再留一次导航栏高度 = 底部白多一截。
+                        bottom = 16.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -715,6 +715,57 @@ fun StatusScreen(
                         if (tpms != null && (tpms.alerting || tpms.warning || showTpms)) {
                             TpmsDetailCard(tpms)
                         }
+
+                        // ── 最近动态：最近一次行程 / 最近一次充电（v0.256.0 · 反馈 #322）──
+                        //
+                        // ⚠️ 数据都是**已经在手上的服务端字段**（行程来自 loadAux 的 drives,
+                        //    充电来自 /status 的 charge_outcome）⇒ 不新增请求、不新增判定。
+                        // ⚠️ charge_outcome 若正被 [ChargeOutcomeCard] 展示（24 小时内且值得说），
+                        //    这里不再重复一行；正在充电时由 [ChargeNowCard] 管，也不重复。
+                        val lastDrive = drives.firstOrNull()
+                        val lastCharge = st.charge_outcome?.takeIf {
+                            !it.worthShowing() && st.active_charge == null
+                        }
+                        if (lastDrive != null || lastCharge != null) {
+                            SectionCard(title = "最近动态") {
+                                lastDrive?.let { d ->
+                                    RecentRow(
+                                        title = "最近行程",
+                                        sub = listOfNotNull(
+                                            d.start_date.fmtShort(),
+                                            d.duration_min?.let { "$it${NBSP}分钟" },
+                                        ).joinToString(" · "),
+                                        value = d.distance_km?.let { "${it.fmt(1)}${NBSP}公里" } ?: "—",
+                                        valueSub = d.wh_per_km?.let { "${it.fmt(0)}${NBSP}Wh/km" },
+                                        onClick = onOpenRecords,
+                                    )
+                                }
+                                if (lastDrive != null && lastCharge != null) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(0.5.dp)
+                                            .background(MaterialTheme.colorScheme.outlineVariant),
+                                    )
+                                }
+                                lastCharge?.let { c ->
+                                    RecentRow(
+                                        title = "最近充电",
+                                        sub = listOfNotNull(
+                                            c.ended_at.fmtShort(),
+                                            c.duration_min?.let { "$it${NBSP}分钟" },
+                                        ).joinToString(" · "),
+                                        value = c.energy_added_kwh?.let { "${it.fmt(1)}${NBSP}kWh" } ?: "—",
+                                        valueSub = c.end_soc?.let { "充到 $it%" },
+                                        onClick = onOpenRecords,
+                                    )
+                                }
+                            }
+                        }
+                        // ── 最近 30 天（v0.256.0 · 反馈 #322）：复用「记录」页那张卡 ──
+                        // ⚠️ 同一份服务端口径（`/stats?period=month` 的 summary），
+                        //    不另算一套数。
+                        RecentSummaryCard(settings = settings, fallback = {})
 
                         if (reminders.isNotEmpty()) {
                             MaintenanceCard(
@@ -1353,6 +1404,69 @@ private fun HomeTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * 「最近动态」里的一行：左边是什么 + 什么时候，右边是多少 + 次要口径。
+ *
+ * ⚠️ v0.256.0（反馈 #322）：首页补回「近期行程 / 充电」这两项高频信息。
+ * 数值全是服务端原文（/drives、/status 的 charge_outcome），客户端只排版；
+ * 点按进「记录」页。
+ */
+@Composable
+private fun RecentRow(
+    title: String,
+    sub: String,
+    value: String,
+    valueSub: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick, scaleDown = 0.98f)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (sub.isNotBlank()) {
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!valueSub.isNullOrBlank()) {
+                Text(
+                    valueSub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
