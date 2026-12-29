@@ -62,7 +62,7 @@ docker compose ps         # 看状态
                   | 3000 中文字幕|   | 静态图中转 / APK |  Key 只存服务端
                   +-----------+   +-------+----------+
                                           |
-                      HTTPS（现行 Tailscale Funnel；SakuraFrp 灰度测试入口；IPv6 直连未启用，见 docs/29）
+                      HTTPS（App 195+ 默认 = SakuraFrp 公网入口；Tailscale Funnel 保留作遥测/回退；IPv6 直连未启用，见 docs/29）
                                           |
                               +-----------v-----------+
                               | Android App（毛豆车况） |
@@ -77,7 +77,7 @@ docker compose ps         # 看状态
   ⇒ 不会出现「App 说正常、飞书说异常」这种互相矛盾。
 - 高德地图 Key、访问令牌等敏感配置只在服务端 .env，**永不出服务端**。
 - 手机端支持**启动自动检查更新**（版本号比对 → 弹窗 → 系统下载 → 跳安装）。
-- **远程访问**：现行正式公网入口 = **Tailscale Funnel**（443 上路径挂载 `/api`、`/apk`、`/healthz`，手机无需装额外 App，见 [docs/29 §13](docs/29-独立远程访问方案.md)）；**SakuraFrp 免费档**为灰度测试入口（运行中，App 服务器地址未切换，见 docs/37）；IPv6 直连未启用（保留作后续可选）。
+- **远程访问**：App 195 / 0.187.0 起默认公网入口 = **SakuraFrp 免费档**（`https://<子域>.nyat.app:<远程端口>`，私有地址占位；构建时注入默认地址，旧 Funnel 地址首次启动自动迁移，见 [docs/37 §7](docs/37-SakuraFrp隧道接入与验证.md)）；**Tailscale Funnel** 保留作 Tesla 公钥 / 8443 遥测与回退入口（设置里可手动改回，回退见 docs/37 §7.4、[docs/29 §13](docs/29-独立远程访问方案.md)）；IPv6 直连未启用（保留作后续可选）。
 
 ---
 
@@ -161,7 +161,7 @@ Gradle 在此构建会锁死。
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | **开发约定**（改代码前必读） |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 变更流水（v0.1.0 → v0.255.0，每条含根因/回滚） |
 | [docs/手机客户端使用说明.md](docs/手机客户端使用说明.md) | 端用户手册（给家人看的） |
-| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | 独立远程访问方案与实测（历史：零成本 IPv6 直连；2026-12-26 起现行公网入口 = Tailscale Funnel §13，SakuraFrp 灰度见 docs/37，IPv6 直连未启用） |
+| [docs/29-独立远程访问方案.md](docs/29-独立远程访问方案.md) | 独立远程访问方案与实测（历史：零成本 IPv6 直连；App 195+ 默认公网入口 = SakuraFrp §13.7，Tailscale Funnel 为遥测/回退入口 §13，IPv6 直连未启用） |
 | [docs/30-TeslaApp对标与迭代清单.md](docs/30-TeslaApp对标与迭代清单.md) | **对标 Tesla App 的差距清单与后续迭代计划** |
 
 ---
@@ -170,7 +170,7 @@ Gradle 在此构建会锁死。
 
 | 项 | 值 |
 |---|---|
-| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：https://<Tailscale Funnel 域名>（正式入口，见 docs/29 §13）；SakuraFrp 灰度地址见 docs/37 |
+| 服务器地址 | 家里 WiFi：http://<电脑IP>:8090；外出：App 195+ 已内置默认 SakuraFrp 地址（https://<子域>.nyat.app:<远程端口>，私有地址占位，见 docs/37 §7）；回退 Tailscale Funnel：https://<Tailscale 主机名>.ts.net（见 docs/29 §13） |
 | 访问令牌 | .env 里 API_TOKEN= 的值 |
 | 更新方式 | App 启动自动检查，有新版本弹窗点「立即更新」 |
 
