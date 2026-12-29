@@ -194,12 +194,6 @@ private fun Color.luminanceIsDark(): Boolean =
 //  基础组件
 // ══════════════════════════════════════════════════════════════════
 
-/** 导航栏高度：半透明毛玻璃导航栏会盖住内容，列表底部必须留出这段。 */
-@Composable
-fun navBarBottom(): androidx.compose.ui.unit.Dp =
-    androidx.compose.foundation.layout.WindowInsets.navigationBars
-        .asPaddingValues().calculateBottomPadding()
-
 /**
  * **统一的错误横幅** —— 四个页面共用。
  *
