@@ -1,6 +1,7 @@
 package com.teslamate.app
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -241,6 +242,8 @@ data class AppSettings(
 
 private object Keys {
     val SERVER = stringPreferencesKey("server_url")
+    /** ⚠️ v0.255.0：默认入口一次性迁移 / 用户手动存过服务器地址的标记。 */
+    val DEFAULT_ENTRY_MIGRATED = booleanPreferencesKey("default_entry_migrated_v1")
     val TOKEN = stringPreferencesKey("token")
     val CAR = intPreferencesKey("car_id")
     val SERVICE_ODO = doublePreferencesKey("service_odo_km")
@@ -264,6 +267,29 @@ private data class PerCarRates(val cars: Map<Int, ChargeRates> = emptyMap())
 private data class PerCarPinnedCommands(val cars: Map<Int, List<String>> = emptyMap())
 
 private val settingsJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * ⚠️ v0.255.0：旧默认入口判定 —— 只认 `*.ts.net` 主机名（不写具体主机名）。
+ */
+internal fun isLegacyFunnelServerUrl(url: String): Boolean {
+    val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase() ?: return false
+    return host == "ts.net" || host.endsWith(".ts.net")
+}
+
+/**
+ * ⚠️ v0.255.0：解析生效的服务器地址。
+ * - 构建时没注入默认地址 ⇒ 一律用已存的（公开仓库自建行为不变）；
+ * - 已存为空 ⇒ 用默认地址；
+ * - 已迁过 / 手动保存过（migrated=true）⇒ 用已存的（回退到 Funnel 不再覆盖）；
+ * - 未迁过且已存是旧 Funnel（*.ts.net）⇒ 换成默认地址。
+ */
+internal fun resolveServerUrl(stored: String, migrated: Boolean, defaultUrl: String): String {
+    val def = defaultUrl.trim()
+    if (def.isEmpty()) return stored
+    if (stored.isBlank()) return def
+    if (migrated) return stored
+    return if (isLegacyFunnelServerUrl(stored)) def else stored
+}
 
 fun Context.settingsFlow(): Flow<AppSettings> =
     settingsStore.data.map { p ->
@@ -292,7 +318,11 @@ fun Context.settingsFlow(): Flow<AppSettings> =
             ?.cars
             ?: emptyMap()
         AppSettings(
-            serverUrl = p[Keys.SERVER] ?: "",
+            serverUrl = resolveServerUrl(
+                p[Keys.SERVER] ?: "",
+                p[Keys.DEFAULT_ENTRY_MIGRATED] ?: false,
+                BuildConfig.DEFAULT_SERVER_URL,
+            ),
             token = p[Keys.TOKEN] ?: "",
             carId = p[Keys.CAR] ?: 1,
             serviceOdoKm = p[Keys.SERVICE_ODO] ?: 0.0,
@@ -305,12 +335,30 @@ fun Context.settingsFlow(): Flow<AppSettings> =
         )
     }
 
+/**
+ * ⚠️ v0.255.0：一次性迁移 —— 旧默认入口（`*.ts.net`）换成构建时注入的新默认地址。
+ * 没有注入默认地址（公开仓库自建）、已迁过或手动保存过 ⇒ 不动。
+ */
+suspend fun Context.migrateDefaultEntryOnce() {
+    val def = BuildConfig.DEFAULT_SERVER_URL.trim()
+    if (def.isEmpty()) return
+    settingsStore.edit { p ->
+        if (p[Keys.DEFAULT_ENTRY_MIGRATED] == true) return@edit
+        val stored = p[Keys.SERVER] ?: ""
+        val next = resolveServerUrl(stored, false, def)
+        if (next != stored) p[Keys.SERVER] = next
+        p[Keys.DEFAULT_ENTRY_MIGRATED] = true
+    }
+}
+
 /** 后台脚本用：一次性取当前设置 */
 suspend fun Context.currentSettings(): AppSettings = settingsFlow().first()
 
 suspend fun Context.saveSettings(s: AppSettings) {
     settingsStore.edit { p ->
         p[Keys.SERVER] = s.serverUrl.trim()
+        // ⚠️ v0.255.0：用户手动保存过 ⇒ 标记已处置，不再被一次性迁移覆盖
+        p[Keys.DEFAULT_ENTRY_MIGRATED] = true
         p[Keys.TOKEN] = s.token.trim()
         p[Keys.CAR] = s.carId
         p[Keys.SERVICE_ODO] = s.serviceOdoKm
