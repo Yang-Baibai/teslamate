@@ -276,7 +276,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.port,
-		Handler:      recoverLogger(mux),
+		Handler:      recoverLogger(gzipMiddleware(mux)),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
