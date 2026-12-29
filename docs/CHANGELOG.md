@@ -37,7 +37,7 @@
 ### 三、影响
 
 - App **196 / 0.188.0**；客户端 4 个 Kotlin 文件 + `build.gradle.kts`；无服务端 Go / SQL 改动；无 schema / 遥测配置变更；`.env` 仅 `APP_VERSION_CODE` / `APP_VERSION_NAME` / `APP_RELEASE_NOTES` 三行改写。
-- ⚠️ 未做 / 已知缺口：`feat/gzip-middleware`（`6ee657e`，服务端 JSON 按需 gzip）**仍未合并**（本轮只做 App 侧，不夹带服务端行为变更）；真机（小米 14）本轮未连接（`adb devices` 无设备）⇒ 仅模拟器复核；200% 字号与深色模式未单独截图（沿用现有宽度驱动布局，未改首屏排布纯函数）；「最近 30 天」卡与记录页同一张，每次进入车况页会各拉一次 `/stats?period=month`（小请求）。
+- ⚠️ 未做 / 已知缺口：`feat/gzip-middleware`（`6ee657e`，服务端 JSON 按需 gzip）**仍未合并**（本轮只做 App 侧，不夹带服务端行为变更；**2026-12-30 更新**：已 `--no-ff` 合入 master `b5447a0` 并推 origin，未构建/未部署/未发版，见 docs/41 §8）；真机（小米 14）本轮未连接（`adb devices` 无设备）⇒ 仅模拟器复核；200% 字号与深色模式未单独截图（沿用现有宽度驱动布局，未改首屏排布纯函数）；「最近 30 天」卡与记录页同一张，每次进入车况页会各拉一次 `/stats?period=month`（小请求）。
 - 回滚：`.env` 改回 195 / 0.187.0 并 `docker compose up -d --force-recreate api`；手机侧装回 195 的 APK。
 
 ### 四、就地订正（保留错误痕迹）

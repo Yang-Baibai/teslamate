@@ -127,3 +127,4 @@
 - 验证：`gofmt -l .` 空、`go vet ./...` 过、`go test ./...` ok（`TestGzip*` 9 个全过）、`scripts/server-gates.sh` 10 过 / 0 败。
 - 负向探针：把 `h.Del("Content-Length")` 注释掉 ⇒ `TestGzipMiddlewareRemovesContentLength` 精确报红（实得 `5112`）⇒ 已还原。
 - **状态**：分支已提交、**未合并 master、未构建/重建容器、未发版、未 push 分支**（按要求不影响线上）。上线前还需：合并 → `docker compose build api` → `up -d --force-recreate api` → 经 Funnel 实测 `Content-Encoding` / 字节数（Go 实际压缩率）并更新 §3 / §7。
+- **2026-12-30 更新**：已 `--no-ff` 合入 master（`b5447a0`）并 push origin；合并结果上服务端闸门 10/0、客户端闸门 60/0、`gofmt -l` 空、`go vet` / `go test ./...` 通过（`TestGzip*` 9 条全过）。**仍未构建/重建容器、未部署、未发版** ⇒ 线上继续运行 App 196 / 0.188.0 的无 gzip 镜像；上线验收留到下一次发版。
