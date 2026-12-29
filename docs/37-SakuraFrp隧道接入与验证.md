@@ -2,7 +2,7 @@
 
 > 日期：2026-12-27 ｜ 任务：在 SakuraFrp 面板建隧道 + 绑 nyat.app 子域 + 本机 frpc 常驻 + 外网验证
 > ⚠️ 本文件在仓库内，子域/UID/运行 ID/隧道 ID/远程端口/节点解析信息/Tailscale IP/真机序列号已脱敏为占位符；实际地址见私有 artifacts 同名报告（勿公开分享）。
-> 状态：**已上线（灰度观察期）**；App 的服务器地址**暂未切换**，Tailscale Funnel 全程保留未动。
+> 状态：**2026-12-27 上线灰度 → 2026-12-29 起为 App 默认公网入口**（App 195 / 0.187.0）；Tailscale Funnel 全程保留作回退与 Tesla 公钥/8443 遥测。⚠️ 原写「已上线（灰度观察期）；App 的服务器地址暂未切换」（2026-12-27）已就地订正（见 §7）。
 > 红线遵守：访问密钥只写进仓库外的 `%LOCALAPPDATA%\SakuraFrp\.env`（已配置，不回显）；未写入仓库 / artifacts / 报告 / 日志；未改路由器 / 光猫 / 电信网关 / 系统网络 / Tailscale Funnel / 其它容器与定时任务；未对外分享地址。
 > 关联：`docs/36-SakuraFrp免费档可行性核实.md`（§4 步骤、§5.2 验收判据、§5.3 回退）
 
@@ -12,7 +12,7 @@
 - **外网验证通过**：`/healthz` 200、`/api/v1/cars/1/status` 200、`/api/v1/app/latest` 200（无令牌 401）；`apk_url` 为 `https://<子域>.nyat.app:<远程端口>/apk/<APK 文件名>?...`（**https 且端口完整**），签名 APK 下载 200。
 - **TLS 受信**：TLS 1.3；叶证书 `CN=*.<子域>.nyat.app`（SAN 含 `*.<子域>.nyat.app`、`<子域>.nyat.app`），签发者 ZeroSSL RSA DV SSL CA 2，根 Sectigo Public Server Authentication Root R46，`Verify return code: 0 (ok)`，有效期 2026-12-27 → 2027-03-27；小米 14 系统 CA 库（/apex/com.android.conscrypt/cacerts 与 /system/etc/security/cacerts）均含该根（`e071171e.0`）⇒ Android/OkHttp 默认可信。
 - **性能实测（本机家宽上午，经公网域名到节点）**：`/healthz` 10 次 avg 75.2 ms（min 51 / max 231.6）；`/status` 5 次 avg 75.5 ms（min 65.4 / max 85.1）；APK 19,253,742 B / 13.91 s = **1.32 MiB/s（≈10.6 Mibit/s）**，与 10 Mibps 限速一致。
-- **未做**：手机蜂窝 + 晚高峰实测（需车主常用有流量手机）；App 服务器地址切换（等 7 天拨测结论）。
+- **未做（2026-12-29 订正）**：手机蜂窝 + 晚高峰**定量**拨测仍未做（仅车主口头反馈「最近这两天用的都很稳定」）；App 服务器地址切换**已完成**（2026-12-29，见 §7）。
 
 ## 1. 隧道配置摘要（SakuraFrp 面板，车主账号 / 普通用户）
 
@@ -127,7 +127,7 @@
 
 ## 6. 未做 / 未验证 / 注意
 
-- **未做**：手机蜂窝晚高峰拨测（需车主常用手机）；App 服务器地址切换；面板删除/修改操作；未对外分享地址；已随 2026-12-27 文档收口提交入库。
+- **未做（2026-12-29 订正）**：手机蜂窝晚高峰定量拨测（需车主常用手机）；面板删除/修改操作；未对外分享地址。App 服务器地址切换已于 2026-12-29 完成（见 §7）。
 - **未改**：Tailscale Funnel（443 仍 PID 26844 监听）、路由器/光猫/电信网关/系统网络、其它容器与定时任务、teslamate compose 项目。
 - **注意**：
   - 免费节点官方明确「特定日期区间可能长期超载、晚高峰不保障体验」⇒ 7 天观察后再决定是否切 App 地址或换另一条免费节点/回退。
@@ -135,3 +135,30 @@
   - 证书实际由 ZeroSSL 签发（非 Let's Encrypt），根 Sectigo R46 已在小米 14 系统信任库核对；到期前观察自动续期。
   - `/healthz` 免鉴权暴露（按现状），后续可考虑限流；API 仍靠 Bearer，无令牌 401 已验证。
   - 访问密钥位置：`%LOCALAPPDATA%\SakuraFrp\.env`（已配置，见路径，不回显）；不要把它复制进仓库/聊天/截图。
+
+## 7. 2026-12-29 切换为 App 默认入口（App 195 / 0.187.0 · 服务端 v0.255.0）
+
+### 7.1 判定依据与缺口
+
+- 按 docs/36 §5.2：车主 2026-12-29 09:41 反馈「最近这两天用的都很稳定」→ 判为通过并切换默认入口。
+- 本机只读复核（2026-12-29）：frpc 容器 Up 2 days（`restart: always`）；经 `https://<子域>.nyat.app:<远程端口>`：`/healthz` 200（55–135 ms）；`/api/v1/app/latest` 200（`version_code=194`、`apk_url` scheme=https、host `*.nyat.app`、端口完整、有签名）；`/api/v1/cars/1/status` 5 次 200（68–79 ms；本机直连基线 16–29 ms）。
+- ⚠️ 缺口如实记录：没有手机蜂窝晚高峰 P50/P95 定量数据、没有 7 天成功率/流量统计、APK 蜂窝下载耗时未记 ⇒ 本次切换依据是「车主实际使用反馈 + 本机多日运行/只读复核」，不是完整的 7 天定量拨测。
+
+### 7.2 切换方式（只改 App 默认入口，服务端零改动）
+
+- 默认地址不写进公开仓库：构建机 `app-android/local.properties`（gitignored）里 `teslamate.defaultServerUrl=https://<子域>.nyat.app:<远程端口>` → `build.gradle.kts` 注入 `BuildConfig.DEFAULT_SERVER_URL`；公开仓库缺省空串（自建行为不变）。
+- 已装设备首次启动一次性迁移：只迁 `*.ts.net` 旧默认地址；迁移后置 `default_entry_migrated_v1=true`（`saveSettings` 也置位）⇒ 手工改回 Funnel 不会被再次覆盖；局域网/其它地址不动。
+- 未改：Funnel（443 路径挂载 + 8443 遥测 + 公钥）、Tesla 遥测配置、SakuraFrp compose/容器、数据库与 API 代码。
+
+### 7.3 验证证据（2026-12-29）
+
+- JVM 单测 `DefaultServerEntryTest` 7/7 通过；客户端闸门 60 过 / 0 败。
+- 小米 14 真机（已存旧 Funnel 地址）：安装 195 首次启动后地址自动变为 `https://<子域>.nyat.app:<远程端口>`，令牌保留，车况页数据正常加载（已上锁 / 电量 47% / 行驶中）。
+- 模拟器（已存局域网地址 `http://<LAN>:8090`）：升级启动后地址不变，仅置迁移标记。
+- 迁移标记 `default_entry_migrated_v1` 已出现在模拟器与真机的 preferences 中。
+
+### 7.4 回退（不想要 / 后续不达标）
+
+1. `docker stop sakurafrp-frpc`（`restart: always` ⇒ 长期停用再加 `docker update --restart=no sakurafrp-frpc`）。
+2. App → 设置 → 服务器地址改回 `https://<Tailscale 主机名>.ts.net` → 测试连接 → 保存（令牌不变；保存会置位 `default_entry_migrated_v1`，不会被再次自动迁走）。
+3. Funnel 与 Tesla 公钥/8443 遥测全程未动，无需恢复。

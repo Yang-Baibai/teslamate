@@ -1,9 +1,20 @@
-﻿plugins {
+﻿import java.util.Properties
+
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// ⚠️ **v0.255.0**：默认服务器地址不进公开仓库 ⇒ 由构建机上的
+//    `app-android/local.properties`（gitignored）注入 `BuildConfig.DEFAULT_SERVER_URL`；
+//    没配就是空串（公开仓库自建行为与旧版一致）。
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val defaultServerUrl = localProps.getProperty("teslamate.defaultServerUrl")?.trim().orEmpty()
 
 android {
     namespace = "com.teslamate.app"
@@ -13,6 +24,12 @@ android {
         applicationId = "com.teslamate.app"
         minSdk = 26
         targetSdk = 35
+        // ⚠️ v0.255.0：默认入口在构建时注入（私有地址不进公开仓库）
+        buildConfigField(
+            "String",
+            "DEFAULT_SERVER_URL",
+            "\"${defaultServerUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
         // ⚠️ **v0.119.0**：App 改了（续航结论改读服务端）⇒ 版本号要涨。
         //    ⚠️ **必须单调递增、不能跳号**（App 的更新判定是 remote > 本地 code
         //    ⇒ 跳过的号用户永远收不到）：120 → 121 → 122 → 123 → 124 → 125 → 126 → 127 → 128，八个是
@@ -51,8 +68,11 @@ android {
         //    ⇒ 仍然**没有跳号**。
         // ⚠️ **v0.252.0**：接着 191 之后是 **192**（App 零功能改动，只发新版本号 + 更新说明：并入 v1.1 高电量静置与遥测时间戳/陈旧口径修复）
         //    ⇒ 仍然**没有跳号**。
-        versionCode = 194
-        versionName = "0.186.0"
+        // ⚠️ **v0.255.0**：接着 194 之后是 **195**（默认入口切到 SakuraFrp 公网地址：
+        //    构建时注入默认地址；已装设备首次启动把旧 Funnel 地址自动迁到新默认地址，可在设置里改回）
+        //    ⇒ 仍然**没有跳号**。
+        versionCode = 195
+        versionName = "0.187.0"
     }
 
     buildTypes {

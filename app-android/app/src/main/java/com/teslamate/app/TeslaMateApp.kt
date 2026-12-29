@@ -35,6 +35,10 @@ class TeslaMateApp : Application(), ImageLoaderFactory {
         super.onCreate()
         // 首屏缓存预热：与 Compose 初始化并行读 SharedPreferences。
         StatusCache.prewarm(this)
+        // ⚠️ v0.255.0：旧默认入口（Tailscale Funnel）一次性迁到新默认地址
+        scope.launch {
+            this@TeslaMateApp.migrateDefaultEntryOnce()
+        }
         // 异步加载 token；DataStore 一旦有值就刷到 bearerToken
         scope.launch {
             this@TeslaMateApp.settingsFlow().collect {
