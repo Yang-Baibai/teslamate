@@ -10,6 +10,52 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-29（v0.255.0 · **App 发版**：App 默认公网入口从 Tailscale Funnel 切到 SakuraFrp · App **195 / 0.187.0**）
+
+> 车主 2026-12-29 09:41 反馈「最近这两天用的都很稳定」→ 按 docs/36 §5.2 判灰度通过，把 App 默认服务器入口切到 SakuraFrp 公网地址 `https://<子域>.nyat.app:<远程端口>`（私有地址，占位）；Tailscale Funnel 保留作回退入口与 Tesla 公钥 / 8443 遥测。
+> 实施：`feat/sakura-default-entry` 单笔提交（`0b767d3`，9 个文件 +217/−28）经 `--no-ff` 合入 master（`fb0c6f6`），版本号 194 → 195 / 0.187.0。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 7 条，待评估 0 条，全部已修好。
+> 数据库 / 遥测配置：零变更；服务端 Go / SQL 零改动（只重建 api 镜像以读取 `.env` 新元数据）；未改 Funnel / frpc 容器。
+
+### 一、做了什么
+
+1. **默认地址构建时注入，不进公开仓库**：`app-android/local.properties`（gitignored）新增 `teslamate.defaultServerUrl=https://<子域>.nyat.app:<远程端口>`；`build.gradle.kts` 用 `Properties` 读取并注入 `BuildConfig.DEFAULT_SERVER_URL`（缺省空串 ⇒ 公开仓库自建行为与旧版一致）。
+2. **已装设备一次性迁移**：`SettingsStore.kt` 新增 `isLegacyFunnelServerUrl`（只认 `*.ts.net` 主机名）、`resolveServerUrl`、`migrateDefaultEntryOnce` 与 `booleanPreferencesKey("default_entry_migrated_v1")`；`TeslaMateApp.onCreate` 启动时调用。旧 Funnel 地址自动换成新默认、令牌不清；迁移或手动保存后置位标记 ⇒ 手工改回 Funnel 不会被再次覆盖；局域网/其它地址不动。
+3. **单测**：新增 `DefaultServerEntryTest`（7 个 JVM 单测：Funnel 识别、非 Funnel 不误判、迁移/保留/空值/未注入默认地址）。
+4. **文档就地订正**：`docs/29`（顶部、§13、§13.7）、`docs/36`（顶部、§5.2 判定 + 缺口、§8）、`docs/37`（顶部、§0、§6、新增 §7 切换记录与回退）、`docs/手机客户端使用说明.md`、`docs/INDEX.md`。
+5. **发版**：`build.gradle.kts` 194/0.186.0 → **195/0.187.0**；APK `apk/teslamate-app.apk` 19,270,126 bytes、SHA-256 `212323d6d0a25f81d8680665322210d5f610a775a9a75b3a270d7dcde829e57a`（含默认地址与迁移键）；发版前旧镜像打 `teslamate-api:rollback-pre-v0.255.0`（`c62edebed848`），新镜像 `e1f183e25cb1`；`bash scripts/release.sh` 全流程通过。
+
+### 二、为什么
+
+- Tailscale Funnel 跨境握手抖动（v0.247.0 的连接超时根因）⇒ 国内 SakuraFrp 入口延迟更低；灰度多日车主反馈稳定 ⇒ 切为默认，同时保留 Funnel 回退。
+- 私有地址不能进公开仓库 ⇒ 用 gitignored 的 `local.properties` 构建时注入；升级不能丢令牌、不能把已手动改过的地址覆盖 ⇒ 一次性迁移 + 标记位。
+
+### 三、影响
+
+- App 版本 **195 / 0.187.0**；客户端 2 个 Kotlin 文件 + `build.gradle.kts` + 1 个测试文件；无服务端 Go / SQL 改动；无 schema / 遥测配置变更；`.env` 仅 `APP_VERSION_CODE` / `APP_VERSION_NAME` / `APP_RELEASE_NOTES` 三行改写。
+- ⚠️ 判定缺口如实记录：灰度依据为车主口头反馈 + 本机只读复核（frpc Up 2 days；经 Sakura `/healthz` 200 55–135 ms、`/app/latest` 200 `apk_url` https+端口完整、`/cars/1/status` 5 次 200 68–79 ms），**没有**手机蜂窝晚高峰 P50/P95 定量样本与 7 天流量统计。
+
+### 四、验证与发版回读
+
+- **闸门**：客户端 **60 过 / 0 败**；服务端 **10 过 / 0 败**；客户端 JVM 单测通过（`DefaultServerEntryTest` 7/7）；`release.sh` 内冒烟 **61 过 / 0 败**（含客户端 JVM 单测、服务端闸门、MCP 契约自检）。
+- **release.sh（exit 0）**：构建 `v0.187.0 (code 195)`；`verify-release.sh` 线上版本与 `.env` 一致；沿用 `SKIP_NEWER_CHECK=1` 覆盖同步构建目录。
+- **线上回读**：`/healthz` → `{"status":"ok"}`；本机与 Sakura 两端 `GET /api/v1/app/latest` → `version_code=195` / `version_name=0.187.0` / `mandatory=false`，Sakura 返回 `apk_url` 为 https 且端口完整；APK 经 `aapt2 dump badging` 核实 `versionCode=195` / `versionName=0.187.0`；api 容器镜像 `e1f183e25cb1` = `teslamate-api:latest`；`sakurafrp-frpc` running / restart=always。
+- **真机验证（小米 14 · 9f4a280e）**：已存旧 Funnel 地址，安装 195 首次启动后地址自动变为 `https://<子域>.nyat.app:<远程端口>`（prefs 解析），令牌保留，车况页正常加载（已上锁 / 47% / 行驶中），logcat 无 FATAL；迁移标记 `default_entry_migrated_v1` 已写入。
+- **模拟器验证（emulator-5554）**：已存局域网地址 `http://<LAN>:8090` 升级启动后地址不变，仅置迁移标记。
+- **证据截图**：任务 artifacts `sakura-default-20261229/mi14-after-migrate.png`。
+
+### 五、回滚
+
+- **App 入口回退（不想要 SakuraFrp）**：电脑 `docker stop sakurafrp-frpc`（`restart: always` ⇒ 长期停用再 `docker update --restart=no sakurafrp-frpc`）；App 设置 → 服务器地址改回 `https://<Tailscale 主机名>.ts.net` → 测试连接 → 保存（令牌不变；保存置位标记，不会被自动迁走）。Funnel 与 Tesla 公钥 / 8443 遥测全程未动。
+- **App 版本**：`git revert` 本版提交后把 `.env` 改回 `APP_VERSION_CODE=194` / `APP_VERSION_NAME=0.186.0` 与旧更新说明并重建 api；已升级到 195 的手机不会降级（App 只认 remote > local）。
+- **镜像**：`docker tag teslamate-api:rollback-pre-v0.255.0 teslamate-api:latest && docker compose up -d --force-recreate api`。
+- **数据库 / 遥测配置**：无变更，无需回滚。
+
+### 六、下一轮建议
+
+- 合并 `feat/gzip-middleware`（`6ee657e`，已过单测/闸门/负向探针，未合 master、未发版）并复验 Funnel 下压缩；它在本轮之后合入时版本号顺延。
+- 下一号交接：**下一个 App 版本 = 196 / 0.188.0**（改 `.env` 即消耗该号；先看线上 `/api/v1/app/latest` 的 `version_code` 不跳号不倒挂）。
+- 阶段 3 车控（`docs/42`）待车联网后核实插枪态充电口盖与 `set_preconditioning_max on=false` 行为再实施。
 ## 2026-12-29（v0.254.0 · **App 发版**：极简收尾——首页保底行去重 / 记录页时间窗合并 / 用量页 ⓘ 收卡片右上角 / 柱状图去灰轨道 · App **194 / 0.186.0**）
 
 > 上版（v0.253.0）真机复核遗留的四个小尾巴逐项收口；方向延续车主 2026-12-28 23:27 的极简要求。
