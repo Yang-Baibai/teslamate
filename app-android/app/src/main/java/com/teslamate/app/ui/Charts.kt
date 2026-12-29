@@ -247,14 +247,7 @@ fun StackedBarChart(
     // 而参考线实际画的是 `onSurface @45%` 合成色，浅色只有 **2.85:1** < 3:1。
     // 参考线是「20% 保底线」「比上趟省 19%」的读图依据，必须看得见。
     val accents = LocalAccentColors.current
-    // ⚠️ **v0.30.0（第 19 轮 HIG 评审 P0-5）：空槽必须用**不透明**的 `chartTrack`。**
-    //
-    // 原来用 `surfaceContainerHighest`（#E8E8EB）再压到 22% 透明度 ——
-    // 合成后浅色底上只有 **1.04:1**、深色底上 **1.89:1**，
-    // 而 WCAG 1.4.11 要求**非文字图形** ≥3:1。
-    // 项目里**早就有**达标的 `chartTrack`（浅 #77777D = 4.45:1 / 深 #6E6E76 = 3.37:1），
-    // 只是这里没用上 —— 现在换掉。
-    val trackColor = accents.chartTrack
+    // v0.254.0：极简 —— 柱子只画数据本身，不再画全高灰色轨道/淡底。
     // ⚠️ v0.20.0：参考线标注的颜色要在 @Composable 作用域取 ——
     // DrawScope 里调 MaterialTheme.colorScheme 编译不过。
     val refLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -297,19 +290,6 @@ fun StackedBarChart(
             val plotLeft = yLabelWidth
             val gap = 3.dp.toPx()
             val bw = (size.width - plotLeft - gap * (n - 1)) / n
-
-            // ⚠️ v0.9.2（苹果视觉评审 P1-4）：**绘图区铺一层极淡的底**。
-            //
-            // 原来空槽是全高色块、槽间 3dp 缝隙直接露出**卡片面** ——
-            // 浅色下露白、深色下露黑，于是**贯穿全高的竖条读起来像划痕**，
-            // 不像刻度（实测 08 图浅色底 #F5F5F6 + 竖线 #FFFFFF）。
-            // 现在：缝隙露的是这层「底」，与空槽只差一点点明度 → 竖条消失。
-            drawRoundRect(
-                color = trackColor.copy(alpha = 0.08f),
-                topLeft = Offset(plotLeft, plotTop),
-                size = Size(size.width - plotLeft, plotHeight),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-            )
 
             drawAxes(
                 yMax = yMax,
@@ -360,34 +340,7 @@ fun StackedBarChart(
 
             totals.forEachIndexed { i, t ->
                 val x = plotLeft + i * (bw + gap)
-                // 空槽只是"这里有量程"的结构提示，不是数据。
-                // ⚠️ v0.9.1 修正：原来空槽是**全高**色块、槽间 3dp 缝隙直接露出卡片面 ——
-                // 浅色下露白、深色下露黑，**贯穿全高的竖条读起来像划痕/缝隙**，不像刻度。
-                // 现在：绘图区先铺一层极淡的底，缝隙露的是底而不是卡片面，
-                // 空槽本身也压到 0.22 —— 竖条消失，量程结构还在。
-                //
-                // ⚠️ **v0.75.0（模拟器真机复核）：轨道只画在**有数据的**那一格后面。**
-                //
-                // 原来空槽是**无条件**画的（v0.30.0 把它换成不透明的 chartTrack 以满足 3:1），
-                // 于是「近 7 天」这种**只有两三天有数据**的图长这样：
-                // **5 根全高深灰块 + 2 根蓝柱** —— 灰色比数据还多，整张图读作「一堵墙」。
-                //
-                // 轨道的语义是「**这一格**还有多少量程」——
-                // 那它只需要出现在**这一格有柱子**的时候（柱子上方那段）。
-                // 那天**根本没有数据**的格子，X 轴标签已经说清了是哪天，
-                // 不需要一根深灰块占位（Apple Charts 也是「没有值就没有柱」）。
-                //
-                // ⇒ 轨道跟柱子**同一个条件**（`t > 0`）⇒ 灰色永远不会是主角。
-                if (t > 0f) {
-                    drawRoundRect(
-                        // ⚠️ v0.30.0（P0-5）：空槽用**不透明**的 chartTrack（≥3:1），
-                        // 原来压到 22% 透明度后浅色底上只有 1.04:1。
-                        color = trackColor,
-                        topLeft = Offset(x, plotTop),
-                        size = Size(bw, plotHeight),
-                        cornerRadius = CornerRadius(4.dp.toPx()),
-                    )
-                }
+                // v0.254.0：去掉全高灰轨道 ⇒ 只有柱子本身。
                 var curY = plotBottom
                 series.forEach { s ->
                     val v = s.values.getOrNull(i) ?: 0f

@@ -15,6 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +87,15 @@ fun EnergyProfileCard(
     loading: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    SectionCard(title = "能耗-车速曲线", modifier = modifier) {
+    // v0.254.0：卡内散落的 ⓘ 收到卡片右上角一个 ⓘ。
+    var noteOpen by remember { mutableStateOf(false) }
+    SectionCard(
+        title = "能耗-车速曲线",
+        modifier = modifier,
+        trailing = if (profile?.bands.isNullOrEmpty()) null else {
+            { InfoBadge(noteOpen, { noteOpen = !noteOpen }, a11yLabel = "能耗车速曲线的口径说明") }
+        },
+    ) {
         val bands = profile?.bands.orEmpty()
         if (bands.isEmpty()) {
             Text(
@@ -359,7 +371,7 @@ fun EnergyProfileCard(
         //
         // 这里没有可挂的「指标行」⇒ 用 [InfoNote]（ⓘ + 短标签 + 点开就地展开），
         // **位置不变**（仍在卡片末尾），展开后正文与原来逐字相同（含 ⚠️ 标记）。
-        InfoNote(
+        NoteBody(
             text = buildString {
                 append("口径：车轮功率毛耗电（`max(P,0)×Δt`，不含下坡回充抵扣；")
                 append("净值是梯形积分，两者在明细行分开标），")
@@ -380,8 +392,7 @@ fun EnergyProfileCard(
                     append("（最费电那档 $it kWh/100km 与最省电那档太近，柱上只标了一个）")
                 }
             },
-            label = "口径说明",
-            a11yLabel = "能耗车速曲线的口径说明",
+            visible = noteOpen,
         )
     }
 }

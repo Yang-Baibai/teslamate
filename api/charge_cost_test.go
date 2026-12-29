@@ -60,7 +60,7 @@ func TestChargeCostWindowBoundaries(t *testing.T) {
 func TestChargeCostWindowsMatchEnergyPeriod(t *testing.T) {
 	loc := chargeCostTestLoc(t)
 	now := time.Date(2026, 12, 12, 10, 30, 0, 0, loc)
-	for _, key := range []string{"week", "last_week", "month"} {
+	for _, key := range []string{"week", "last_week", "month", "last_month"} {
 		cs, ok1 := chargeCostWindowSpecByKey(key)
 		es, ok2 := energyPeriodWindowSpecByKey(key)
 		if !ok1 || !ok2 {
@@ -77,7 +77,7 @@ func TestChargeCostWindowsMatchEnergyPeriod(t *testing.T) {
 			}
 		}
 	}
-	// 「上月」是阶段①没有的一档 ⇒ 它由「本月」推一个月 ⇒ 自然月。
+	// 「上月」由「本月」推一个月 ⇒ 自然月（v0.254.0 起两边都有这一档）。
 	cs, _ := chargeCostWindowSpecByKey("last_month")
 	if got := cs.start(loc, now).Format("2006-01-02 15:04"); got != "2026-11-01 00:00" {
 		t.Errorf("「上月」的起点 = %s，期望 2026-11-01 00:00", got)

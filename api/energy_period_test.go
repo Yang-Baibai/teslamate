@@ -89,7 +89,7 @@ func TestEnergyPeriodWindowPinned(t *testing.T) {
 
 // 未知窗口键 ⇒ **不认**（不默默夹到本周）。
 func TestEnergyPeriodWindowKeyWhitelist(t *testing.T) {
-	for _, k := range []string{"week", "last_week", "month"} {
+	for _, k := range []string{"week", "last_week", "month", "last_month"} {
 		if _, ok := energyPeriodWindowSpecByKey(k); !ok {
 			t.Fatalf("窗口 %q 应当被认", k)
 		}
@@ -452,9 +452,9 @@ func TestEnergyPeriodWindowsAndScopeLine(t *testing.T) {
 	out := buildEnergyPeriod(spec, now.Add(-72*time.Hour).UTC(), now.UTC(), loc, "Asia/Shanghai",
 		rows, pool, nil, nil, 3)
 
-	// 三个窗口都要给，**标签逐字来自服务端**。
-	if len(out.Windows) != 3 {
-		t.Fatalf("时间窗个数 = %d，期望 3", len(out.Windows))
+	// 四个窗口都要给，**标签逐字来自服务端**。
+	if len(out.Windows) != 4 {
+		t.Fatalf("时间窗个数 = %d，期望 4", len(out.Windows))
 	}
 	if out.Windows[0].Key != "week" || out.Windows[0].Label != appCopyEnergyPeriodLabelWeek {
 		t.Fatalf("第一个时间窗 = %+v", out.Windows[0])
@@ -464,6 +464,9 @@ func TestEnergyPeriodWindowsAndScopeLine(t *testing.T) {
 	}
 	if out.Windows[2].Key != "month" || out.Windows[2].Label != appCopyEnergyPeriodLabelMonth {
 		t.Fatalf("第三个时间窗 = %+v", out.Windows[2])
+	}
+	if out.Windows[3].Key != "last_month" || out.Windows[3].Label != appCopyChargeCostLabelLastMonth {
+		t.Fatalf("第四个时间窗 = %+v", out.Windows[3])
 	}
 	// 结论覆盖范围：2 趟进结论 ⇒ 一句话说清（免得把「窗口内全部趟」当成「都进了结论」）。
 	if out.ScopeLine != "结论覆盖 2 趟（≥ 20 公里）" {
