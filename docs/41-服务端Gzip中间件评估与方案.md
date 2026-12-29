@@ -119,3 +119,11 @@
   7. 单测增补 4 条边界（q=0 / 未压缩 JSON 也回 Vary / 隐式 200 且显式设过 Content-Length / handler panic 后仍 500）。
 - **未采纳 / 保留**：`sync.Pool` 仍不加（架构师认可「单用户先不加」的取舍，前提是单测确认 `gzip.Writer` 正确 `Close()`）；月流量外推不采用「0.93→0.2 GB」，改为只陈述「大列表收益最高（80%+）」。
 - **实施后注意**：评审约定「.NET 估算 ≠ Go 实测 ⇒ 发版验收按 Go / Funnel 实测字节回读更新本节」。
+
+## 8. 实施记录（2026-12-29）
+
+- 分支 `feat/gzip-middleware`（commit `6ee657e`），基于 master `a5212a6`：新增 `api/gzip.go`、`api/gzip_test.go`（9 个测试函数），`api/main.go` 一行接线 `recoverLogger(gzipMiddleware(mux))`。
+- 设计要点全部按 §7 评审订正版落代码（延迟写头 / panic 不刷缓冲 / `gzip;q=0` 拒绝 / JSON 统一 `Vary` / 删 `Content-Length` / 1024 B 阈值 / 非 JSON 不压 / `Unwrap` + `Flush`）。
+- 验证：`gofmt -l .` 空、`go vet ./...` 过、`go test ./...` ok（`TestGzip*` 9 个全过）、`scripts/server-gates.sh` 10 过 / 0 败。
+- 负向探针：把 `h.Del("Content-Length")` 注释掉 ⇒ `TestGzipMiddlewareRemovesContentLength` 精确报红（实得 `5112`）⇒ 已还原。
+- **状态**：分支已提交、**未合并 master、未构建/重建容器、未发版、未 push 分支**（按要求不影响线上）。上线前还需：合并 → `docker compose build api` → `up -d --force-recreate api` → 经 Funnel 实测 `Content-Encoding` / 字节数（Go 实际压缩率）并更新 §3 / §7。
