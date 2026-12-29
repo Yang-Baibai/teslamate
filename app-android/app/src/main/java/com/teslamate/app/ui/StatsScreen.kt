@@ -414,6 +414,32 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
             val sum = summarizeBuckets(buckets)
             val periodLabel = periods[periodIndex].first
             item {
+                // v0.254.0：卡内散落的 ⓘ 收到卡片右上角一个 ⓘ。
+                val hasCostData = costSummary != null && rates.configured
+                val hasClientEstimate = sum != null && hasCostData && sum.km > 0.1
+                val cs = costSummary
+                val clientCost = if (hasClientEstimate) estimateCost(costSummary!!, rates) else null
+                val summaryNotes = buildList {
+                    if (sum != null && sum.drive_count != 0 && sum.wh_per_km != null) {
+                        add(noteAvgEnergy())
+                    }
+                    if (!hasClientEstimate) {
+                        if (hasCostData && cs != null && sum != null && sum.cost <= 0) {
+                            val charged = cs.dc_used_kwh + cs.ac_used_kwh
+                            add(
+                                if (charged > 0.01) "这段没有行驶记录，所以给不出每公里成本"
+                                else "这段时间没有充电记录"
+                            )
+                        }
+                    } else if (clientCost != null && sum != null) {
+                        add(noteChargeCost(clientCost, rates.acUsesHomePrice))
+                        val perKm = costPerKm(clientCost, sum.km, costSummary?.km_odometer ?: 0.0)
+                        if (perKm.allPerKm != null) {
+                            add(noteCostPerKm(sum.km, perKm.denominatorGapPercent))
+                        }
+                    }
+                }
+                var summaryNoteOpen by remember { mutableStateOf(false) }
                 SectionCard(
                     // ⚠️ **v0.29.0（HIG 评审 P1-10）：「本月」是**残缺周期**，要标出来。**
                     // 「本月」= 当月 1 日至今（25 天），而相邻的「30 天」是完整窗口（30 天）——
@@ -424,6 +450,9 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         else "$periodLabel 汇总"
                         ),
                     Modifier.animateItem(),
+                    trailing = if (summaryNotes.isEmpty()) null else {
+                        { InfoBadge(summaryNoteOpen, { summaryNoteOpen = !summaryNoteOpen }, a11yLabel = "汇总卡的口径") }
+                    },
                 ) {
                     if (sum != null) {
                         // ── **v0.93.0：汇总卡做减法 —— 一个主角 + 一行副标题 + 费用 + 一个折叠入口** ──
@@ -487,7 +516,7 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                             // 不标口径用户会以为有一个是错的 ⇒ 口径必须写清楚。
                             sum.wh_per_km?.let { wh ->
                                 Spacer(Modifier.height(6.dp))
-                                TextWithNote(
+                                Text(
                                     text = "平均能耗 ${wh.fmtKwh100()} kWh/100km",
                                     // ⚠️ **v0.93.0**：口径 ⓘ 挂在**它解释的那一行行尾**
                                     // （v0.68.0 R32 真机复核起就是这条规矩）。
@@ -504,10 +533,8 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                     // 而车况页显示的是**毛耗电**（≈215~227，**高于**实测）。
                                     // ⇒ 详见 `ui/EnergyNote.kt` 的注释（含完整时间线）。
                                     // ⇒ 现在压到 **104**（≤160），且不再断言两个口径的大小关系。
-                                    note = noteAvgEnergy(),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    a11yLabel = "平均能耗的口径",
                                 )
                             }
                         }
@@ -538,17 +565,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         // 就掉进「充电费用 **未记录**」分支，还说「需在 TeslaMate 网页端手填单价」——
                         // 而事实是**今天没充过电，费用就是 ¥0**。
                         // 把「没有里程」误报成「没有数据」，还把责任推给用户的配置。
-                        val hasCostData = costSummary != null && rates.configured
-                        val hasClientEstimate = hasCostData && sum.km > 0.1
-                        // ⚠️ costSummary 是 delegated property（var by remember）→ 不能 smart cast，
-                        // 先取一个局部 val。
-                        val cs = costSummary
-                        // ⚠️ **v0.96.0**：费用**证据行**（每度电 / 电费 / 服务费）要折进
-                        // 「更多明细」，而那个折叠区在费用块**外面** ⇒ 费用得先算好提到这里。
-                        //
-                        // ⚠️ 只在**能算**的时候算（配了电价 + 这段有行驶）——
-                        // 没配电价时算出来全是 0，界面上会出现「¥0.00」的假数。
-                        val clientCost = if (hasClientEstimate) estimateCost(costSummary!!, rates) else null
                         if (!hasClientEstimate) {
                             if (sum.cost > 0) {
                                 KV("充电费用", "${sum.cost.fmt(2)} 元")
@@ -562,13 +578,11 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                         "≈ ${c.totalYuan.fmtYuan()}",
                                         // ⚠️ **v0.93.0**：解释挂到**它解释的那一行行尾**
                                         // —— 原来是一行裸灰字，夹在两张卡之间像漂着的字。
-                                        note = "这段没有行驶记录，所以给不出每公里成本",
                                     )
                                 } else {
                                     KV(
                                         "充电费用",
                                         "¥0.00",
-                                        note = "这段时间没有充电记录",
                                     )
                                 }
                             }
@@ -626,7 +640,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                 // 现在压到 ≤160（≈3 行）：只留「按你填的电价 + 度数构成」
                                 // 与「围栏归属」这条**真正影响这个数能不能信**的限定。
                                 // ⚠️ 一个阈值也没新增；事实一字没丢（丢掉的是占比 —— 那是度数的派生量）。
-                                note = noteChargeCost(cost, rates.acUsesHomePrice),
                             )
                             perKm.allPerKm?.let {
                                 // ⚠️ v0.27.0：覆盖度不足时必须限定口径 ——
@@ -645,7 +658,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                     // 原来这段 buildString 拼出 **296 视觉宽度**的说明，
                                     // 现在压到 ≤160（≈3 行）：分母是什么 + 缺口为什么是区间 + 为什么是近似值。
                                     // ⚠️ 缺口 ≥1% 才说 —— 与 `costPerKm()` 给区间的口径**同一个阈值**。
-                                    note = noteCostPerKm(sum.km, perKm.denominatorGapPercent),
                                 )
                             }
                             // ⚠️ P0-3：**直流桩边际成本**必须单独给 ——
@@ -799,11 +811,22 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (summaryNotes.isNotEmpty()) {
+                        NoteBody(text = summaryNotes.joinToString("\n"), visible = summaryNoteOpen)
+                    }
                 }
             }
 
             item {
-                SectionCard("行驶里程（公里）", Modifier.animateItem()) {
+                val hint = chartHintParts(buckets.map { it.km to it.start }, "公里", avgLabel, avgUnit)
+                var noteOpen by remember { mutableStateOf(false) }
+                SectionCard(
+                    "行驶里程（公里）",
+                    Modifier.animateItem(),
+                    trailing = if (hint == null) null else {
+                        { InfoBadge(noteOpen, { noteOpen = !noteOpen }, a11yLabel = "日均值的算法") }
+                    },
+                ) {
                     StackedBarChart(
                         series = listOf(
                             ChartSeries(
@@ -818,12 +841,27 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         xLabels = bucketAxisLabels(buckets.map { it.start }),
                         contentDescription = statsChartDescription("行驶里程", buckets.map { it.start to it.km }),
                     )
-                    ChartHint(buckets.map { it.km to it.start }, "公里", avgLabel, avgUnit)
+                    hint?.let {
+                        Text(
+                            it.first,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        NoteBody(text = it.second, visible = noteOpen)
+                    }
                 }
             }
 
             item {
-                SectionCard("充入电量（度）", Modifier.animateItem()) {
+                val hint = chartHintParts(buckets.map { (it.dc_kwh + it.ac_kwh) to it.start }, "度", avgLabel, avgUnit)
+                var noteOpen by remember { mutableStateOf(false) }
+                SectionCard(
+                    "充入电量（度）",
+                    Modifier.animateItem(),
+                    trailing = if (hint == null) null else {
+                        { InfoBadge(noteOpen, { noteOpen = !noteOpen }, a11yLabel = "日均值的算法") }
+                    },
+                ) {
                     ChartLegend(
                         listOf(
                             // ⚠️ v0.9.2（苹果视觉评审 P1-1）：直流柱原来用 primary（品牌红）。
@@ -854,12 +892,29 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         xLabels = bucketAxisLabels(buckets.map { it.start }),
                         contentDescription = statsChartDescription("充入电量", buckets.map { it.start to (it.dc_kwh + it.ac_kwh) }),
                     )
-                    ChartHint(buckets.map { (it.dc_kwh + it.ac_kwh) to it.start }, "度", avgLabel, avgUnit)
+                    hint?.let {
+                        Text(
+                            it.first,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        NoteBody(text = it.second, visible = noteOpen)
+                    }
                 }
             }
 
             item {
-                SectionCard("行驶耗电（度）", Modifier.animateItem()) {
+                val hint = chartHintParts(buckets.map { it.kwh_used to it.start }, "度", avgLabel, avgUnit)
+                val energyNote = listOfNotNull(
+                    hint?.second,
+                    "行驶耗电 = 行车用掉的电，不含充电时充进去的",
+                ).joinToString("\n")
+                var noteOpen by remember { mutableStateOf(false) }
+                SectionCard(
+                    "行驶耗电（度）",
+                    Modifier.animateItem(),
+                    trailing = { InfoBadge(noteOpen, { noteOpen = !noteOpen }, a11yLabel = "行驶耗电的口径") },
+                ) {
                     StackedBarChart(
                         series = listOf(
                             ChartSeries(
@@ -886,18 +941,14 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                         xLabels = bucketAxisLabels(buckets.map { it.start }),
                         contentDescription = statsChartDescription("行驶耗电", buckets.map { it.start to it.kwh_used }),
                     )
-                    ChartHint(buckets.map { it.kwh_used to it.start }, "度", avgLabel, avgUnit)
-                        // ⚠️ **v0.65.0（第 32 轮「减啰嗦」）**：指标注释折进 ⓘ。
-                        //
-                        // 「行驶耗电 = 行车用掉的电，不含充电时充进去的」——
-                        // 这是**指标注释**（车主点名要折的那类）⇒ 折。
-                        InfoNote(
-                            text = "行驶耗电 = 行车用掉的电，不含充电时充进去的",
-                            // ⚠️ **v0.151.0**：同样给出**可见标签**（实测实测它在 x=16，
-                            // 是一枚孤零零的 ⓘ，不知道自己解释的是哪一行）。
-                            label = "行驶耗电的口径",
-                            a11yLabel = "行驶耗电的口径",
+                    hint?.first?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    NoteBody(text = energyNote, visible = noteOpen)
                 }
             }
 
@@ -914,7 +965,35 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                 )
             }
             item {
-                SectionCard("电池健康", Modifier.animateItem()) {
+                // v0.254.0：卡内散落的 ⓘ 收到卡片右上角一个 ⓘ。
+                val batteryNotes = buildList {
+                    if (b != null && b.current_capacity_kwh != null) {
+                        val strictMax = b.max_capacity_kwh_strict ?: b.max_capacity_kwh
+                        val nominalKwh = b.nominal_capacity_kwh
+                        if (b.health_percent != null) add(noteBatteryHealth(strictMax, nominalKwh))
+                        if (b.trend_points_by_date.size >= 2) {
+                            b.decay?.let { d -> BatteryDecayText.note(d) }?.let { add(it) }
+                        }
+                        if (b.health_percent_of_baseline != null) add(noteRecentTrend())
+                        val nowRatedKm = b.latest_full_rated_km
+                        if (nowRatedKm != null) {
+                            add(
+                                noteFullChargeRange(
+                                    b.latest_full_at?.fmtDate(),
+                                    b.factory_rated_range_km?.let { fk -> fk.toInt() - nowRatedKm.toInt() },
+                                )
+                            )
+                        }
+                    }
+                }
+                var batteryNoteOpen by remember { mutableStateOf(false) }
+                SectionCard(
+                    "电池健康",
+                    Modifier.animateItem(),
+                    trailing = if (batteryNotes.isEmpty()) null else {
+                        { InfoBadge(batteryNoteOpen, { batteryNoteOpen = !batteryNoteOpen }, a11yLabel = "电池健康卡的口径") }
+                    },
+                ) {
                     if (batteryError != null) {
                         // ⚠️ v0.22.0：电池健康取不到时，**只降级这一张卡**，
                         // 页面其余部分（里程/能耗/充入电量）照常显示。
@@ -997,7 +1076,7 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                             // —— 不再在卡底堆三个一模一样的裸 ⓘ：
                             // 真机上三个角标竖排在一起，谁也说不清哪个解释哪个指标。
                             // 现在 ⓘ 挂在副标题上，而副标题字面就是这条口径的两个操作数。
-                            TextWithNote(
+                            Text(
                                 // ⚠️ **v0.125.0**：副标题带「哪一次充电测的」（时间诚实性）。
                                 //    文案由服务端生成，App 只透传（ADR #41）。
                                 text = batteryCapacitySubtitle(
@@ -1010,10 +1089,8 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                 // 为什么搬：这条 ⓘ 里有**插值的数字**（那个百分比），
                                 // 静态扫描看不见它们 ⇒ 只有运行时单测才量得到真宽度。
                                 // 详见 `BatteryNote.kt` 的说明与 `BatteryNoteTest.kt`。
-                                note = noteBatteryHealth(strictMax, nominalKwh),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                a11yLabel = "电池健康度的口径",
                             )
                         } else {
                             Text(
@@ -1097,11 +1174,10 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                 // （宁可不说，也不说半句 —— v0.85.0 的老规矩）。
                                 val decayNote = BatteryDecayText.note(d)
                                 if (decayNote != null) {
-                                    TextWithNote(
+                                    Text(
                                         text = BatteryDecayText.headline(d),
-                                        note = decayNote,
                                         style = MaterialTheme.typography.labelSmall,
-                                        a11yLabel = "电池衰减结论的依据",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 } else {
                                     Text(
@@ -1180,7 +1256,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                             // 原来这里重复了行标题里的日期「（2026-08-02）」，
                                             // 也重复了行本身的意思（「只回答『比那次低了多少』」）——
                                             // **同一个数说两遍 = 噪音**。
-                                            note = noteRecentTrend(),
                                         )
                                     }
                                     if (nowRatedKm != null) {
@@ -1204,17 +1279,6 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                             // 原来这里写「按出厂容量折算，新电池应是 538 km」——
                                             // 而**下面那行**就写着「满电续航（按出厂折算）538 km」
                                             // ⇒ **同一个数说两遍 = 噪音**。
-                                            note = noteFullChargeRange(
-                                                b.latest_full_at?.fmtDate(),
-                                                // ⚠️ **用「两行的显示值之差」**，不是原始值之差 ——
-                                                // 下面那行显示 538 km、这行显示 448 km，
-                                                // 用户一眼能验的差是 **90** ⇒ ⓘ 必须写同一个数。
-                                                // 原来写 89（`(gapKm / 5.0 * 5.0).toInt()` 其实是 floor，
-                                                // 不是「取整到 5」）⇒ 与自己下面两行自相矛盾。
-                                                factoryKm?.let { fk ->
-                                                    fk.toInt() - nowRatedKm.toInt()
-                                                },
-                                            ),
                                         )
                                         factoryKm?.let { fk ->
                                             KV("满电续航（按出厂折算）", "${fk.toInt()} km")
@@ -1265,6 +1329,9 @@ LaunchedEffect(settings, apiPeriod, costPeriod) { load() }
                                     }
                                 }
                             }
+                        }
+                        if (batteryNotes.isNotEmpty()) {
+                            NoteBody(text = batteryNotes.joinToString("\n"), visible = batteryNoteOpen)
                         }
                     }
                 }
@@ -1338,33 +1405,19 @@ private fun summarizeBuckets(buckets: List<StatsBucket>): StatsBucket? {
  * @param unit    单位（km / 度 / …）
  * @param avgLabel 平均值的口径名（「日均」/「月均」—— 年视图的桶是月粒度的）
  */
-@Composable
-private fun ChartHint(
+private fun chartHintParts(
     values: List<Pair<Double, String>>,
     unit: String,
     avgLabel: String = "日均",
     /** 桶的粒度单位（天 / 个月）—— 年视图的桶是月粒度的 */
     avgUnit: String = "天",
-) {
+): Pair<String, String>? {
     val nonZero = values.filter { it.first > 0 }
-    if (nonZero.isEmpty()) return
+    if (nonZero.isEmpty()) return null
     val peak = nonZero.maxBy { it.first }
     val peakDate = peak.second.take(10).drop(5)
     val avg = nonZero.sumOf { it.first } / nonZero.size
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(
-            "峰值 ${peak.first.fmt(0)} $unit（$peakDate）",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-                        // ⚠️ **v0.65.0（第 32 轮「减啰嗦」）**：图表脚注折进 ⓘ。
-                        //
-                        // 车主原话：「细节上的文字直接展示出来的太多了…需要我点击一个小角标才会展示。」
-                        // 「有记录 3 天，没开车不产生记录」是**口径**，不是数据 ⇒ 折。
-                        InfoNote(
-                            text = "$avgLabel ${avg.fmt(0)} $unit（有记录 ${nonZero.size} $avgUnit，没开车不产生记录）",
-                            a11yLabel = "日均值的算法",
-                        )
-    }
+    return ("峰值 ${peak.first.fmt(0)} $unit（$peakDate）") to
+        "$avgLabel ${avg.fmt(0)} $unit（有记录 ${nonZero.size} $avgUnit，没开车不产生记录）"
 }
 

@@ -362,13 +362,14 @@ fun RecordsScreen(
     //   ⇒ 客户端只渲染，**不自己算、不自己判**（ADR #38 / ADR #41 / ADR #143）。
     //
     // ⚠️ 切窗口 ⇒ 重新拉一次（服务端按窗口切，客户端不缓存别的窗口的数）。
-    var periodWindow by rememberSaveable { mutableStateOf("week") }
+    // ⚠️ v0.254.0：能耗时段与充电成本共用一个时间窗（记录页只留一个分段器）。
+    var rangeWindow by rememberSaveable { mutableStateOf("week") }
     var periodState by remember { mutableStateOf<com.teslamate.app.EnergyPeriod?>(null) }
-    LaunchedEffect(settings.carId, api, periodWindow) {
+    LaunchedEffect(settings.carId, api, rangeWindow) {
         if (api != null) {
             runCatching {
                 // ⚠️ 只取 3 趟（卡片就展示 3 趟 ⇒ 啰嗦棘轮；完整排行在下面那张卡）。
-                withContext(Dispatchers.IO) { api.energyPeriod(settings.carId, periodWindow, 3) }
+                withContext(Dispatchers.IO) { api.energyPeriod(settings.carId, rangeWindow, 3) }
             }
                 .onSuccess { periodState = it }
                 .onFailure { periodState = null }
@@ -380,12 +381,11 @@ fun RecordsScreen(
     //   ⇒ 客户端只渲染，**不自己算钱、不自己判窗口**（ADR #38 / #147）。
     //
     // ⚠️ 切窗口 ⇒ 重新拉一次（服务端按窗口切，客户端不缓存别的窗口的数）。
-    var chargeCostWindow by rememberSaveable { mutableStateOf("week") }
     var chargeCostState by remember { mutableStateOf<com.teslamate.app.ChargeCostBill?>(null) }
-    LaunchedEffect(settings.carId, api, chargeCostWindow) {
+    LaunchedEffect(settings.carId, api, rangeWindow) {
         if (api != null) {
             runCatching {
-                withContext(Dispatchers.IO) { api.chargeCost(settings.carId, chargeCostWindow) }
+                withContext(Dispatchers.IO) { api.chargeCost(settings.carId, rangeWindow) }
             }
                 .onSuccess { chargeCostState = it }
                 .onFailure { chargeCostState = null }
@@ -542,16 +542,14 @@ fun RecordsScreen(
                     rankState = rankState,
                     onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
                     periodState = periodState,
-                    periodWindow = periodWindow,
-                    onSelectPeriodWindow = { periodWindow = it },
+                    rangeWindow = rangeWindow,
+                    onSelectWindow = { rangeWindow = it },
                     onSelectPeriodTrip = { id ->
                         // ⚠️ 点时段里的某一趟 ⇒ 进那一趟的行程详情（那儿有「这趟为什么费电」卡）。
                         val d = drives.firstOrNull { it.id == id }
                         if (d != null) onSelectionChange(RecordSelection.Dr(d))
                     },
                     chargeCostState = chargeCostState,
-                    chargeCostWindow = chargeCostWindow,
-                    onSelectChargeCostWindow = { chargeCostWindow = it },
                     onSelectChargeCostSession = openChargeCostSession,
                     onSelect = { item ->
                                     onSelectionChange(
@@ -587,16 +585,14 @@ fun RecordsScreen(
                                 rankState = rankState,
                                 onOpenRank = { onSelectionChange(RecordSelection.ChRank) },
                     periodState = periodState,
-                    periodWindow = periodWindow,
-                    onSelectPeriodWindow = { periodWindow = it },
+                    rangeWindow = rangeWindow,
+                    onSelectWindow = { rangeWindow = it },
                     onSelectPeriodTrip = { id ->
                         // ⚠️ 点时段里的某一趟 ⇒ 进那一趟的行程详情（那儿有「这趟为什么费电」卡）。
                         val d = drives.firstOrNull { it.id == id }
                         if (d != null) onSelectionChange(RecordSelection.Dr(d))
                     },
                     chargeCostState = chargeCostState,
-                    chargeCostWindow = chargeCostWindow,
-                    onSelectChargeCostWindow = { chargeCostWindow = it },
                     onSelectChargeCostSession = openChargeCostSession,
                                 onSelect = { item ->
                                 onSelectionChange(
@@ -700,18 +696,14 @@ private fun RecordTimeline(
     onOpenRank: () -> Unit = {},
     /** ⚠️ **v0.230.0**：「这段时间开得费不费电」那份数据（服务端算的）。 */
     periodState: com.teslamate.app.EnergyPeriod? = null,
-    /** ⚠️ **v0.230.0**：当前选中的时间窗（week / month）。 */
-    periodWindow: String = "week",
-    /** ⚠️ **v0.230.0**：切时间窗（父层重新拉一次服务端结论）。 */
-    onSelectPeriodWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.254.0**：两个卡片共用的时间窗（week / last_week / month / last_month）。 */
+    rangeWindow: String = "week",
+    /** ⚠️ **v0.254.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectWindow: (String) -> Unit = {},
     /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
     onSelectPeriodTrip: (Int) -> Unit = {},
     /** ⚠️ **v0.233.0**：「充电成本账单」那份数据（服务端算的）。 */
     chargeCostState: com.teslamate.app.ChargeCostBill? = null,
-    /** ⚠️ **v0.233.0**：当前选中的时间窗（week / last_week / month / last_month）。 */
-    chargeCostWindow: String = "week",
-    /** ⚠️ **v0.233.0**：切时间窗（父层重新拉一次服务端结论）。 */
-    onSelectChargeCostWindow: (String) -> Unit = {},
     /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
     onSelectChargeCostSession: (Int) -> Unit = {},
     /** 2026-12-28：驾驶画像 / 常驻点（从车况页迁来）。 */
@@ -732,12 +724,10 @@ private fun RecordTimeline(
         rankState = rankState,
         onOpenRank = onOpenRank,
         periodState = periodState,
-        periodWindow = periodWindow,
-        onSelectPeriodWindow = onSelectPeriodWindow,
+        rangeWindow = rangeWindow,
+        onSelectWindow = onSelectWindow,
         onSelectPeriodTrip = onSelectPeriodTrip,
         chargeCostState = chargeCostState,
-        chargeCostWindow = chargeCostWindow,
-        onSelectChargeCostWindow = onSelectChargeCostWindow,
         onSelectChargeCostSession = onSelectChargeCostSession,
         driveProfile = driveProfile,
         driveProfileLoading = driveProfileLoading,
@@ -818,18 +808,14 @@ private fun TimelineList(
     onOpenRank: () -> Unit = {},
     /** ⚠️ **v0.230.0**：「这段时间开得费不费电」那份数据（服务端算的）。 */
     periodState: com.teslamate.app.EnergyPeriod? = null,
-    /** ⚠️ **v0.230.0**：当前选中的时间窗（week / month）。 */
-    periodWindow: String = "week",
-    /** ⚠️ **v0.230.0**：切时间窗（父层重新拉一次服务端结论）。 */
-    onSelectPeriodWindow: (String) -> Unit = {},
+    /** ⚠️ **v0.254.0**：两个卡片共用的时间窗（week / last_week / month / last_month）。 */
+    rangeWindow: String = "week",
+    /** ⚠️ **v0.254.0**：切时间窗（父层重新拉一次服务端结论）。 */
+    onSelectWindow: (String) -> Unit = {},
     /** ⚠️ **v0.230.0**：点时段里的某一趟 ⇒ 进那一趟的行程详情。 */
     onSelectPeriodTrip: (Int) -> Unit = {},
     /** ⚠️ **v0.233.0**：「充电成本账单」那份数据（服务端算的）。 */
     chargeCostState: com.teslamate.app.ChargeCostBill? = null,
-    /** ⚠️ **v0.233.0**：当前选中的时间窗（week / last_week / month / last_month）。 */
-    chargeCostWindow: String = "week",
-    /** ⚠️ **v0.233.0**：切时间窗（父层重新拉一次服务端结论）。 */
-    onSelectChargeCostWindow: (String) -> Unit = {},
     /** ⚠️ **v0.233.0**：点账单里的某一场 ⇒ 进那一场的充电详情（曲线）。 */
     onSelectChargeCostSession: (Int) -> Unit = {},
     /** 2026-12-28：驾驶画像 / 常驻点（从车况页迁来）。 */
@@ -929,6 +915,21 @@ private fun TimelineList(
                 )
             }
         }
+        // ⚠️ v0.254.0：两个卡片共用一个时间窗分段器（标签来自服务端 windows）。
+        val windows: List<Pair<String, String>> =
+            (periodState?.windows?.takeIf { it.isNotEmpty() }?.map { it.key to it.label }
+                ?: chargeCostState?.windows?.map { it.key to it.label }).orEmpty()
+        if (windows.size > 1) {
+            item(key = "range-window") {
+                val idx = windows.indexOfFirst { it.first == rangeWindow }.let { if (it < 0) 0 else it }
+                SegmentedTabs(
+                    labels = windows.map { it.second },
+                    selectedIndex = idx,
+                    onSelect = { onSelectWindow(windows[it].first) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
         // ⚠️ **v0.230.0**：「这段时间开得费不费电」卡（本周 / 本月可切）——
         //   放在「实测满电续航」之后、「能耗排行」之前 ⇒ 从**面**（这段时间）到**点**（哪几趟）。
         //
@@ -937,8 +938,6 @@ private fun TimelineList(
             item(key = "energy-period") {
                 EnergyPeriodCard(
                     period = pd,
-                    selectedKey = periodWindow,
-                    onSelectWindow = onSelectPeriodWindow,
                     onSelectTrip = onSelectPeriodTrip,
                     modifier = Modifier.animateItem(),
                 )
@@ -953,8 +952,6 @@ private fun TimelineList(
             item(key = "charge-cost") {
                 ChargeCostCard(
                     bill = bill,
-                    selectedKey = chargeCostWindow,
-                    onSelectWindow = onSelectChargeCostWindow,
                     onSelectSession = onSelectChargeCostSession,
                     modifier = Modifier.animateItem(),
                 )

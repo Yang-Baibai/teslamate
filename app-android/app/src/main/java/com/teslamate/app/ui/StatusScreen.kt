@@ -879,7 +879,7 @@ private fun RangeConclusions(
                 }
             }
         }
-        RangeFloorLine(model)
+        // v0.254.0：保底行由主角卡表头常驻（RangeFloorLine）⇒ 这里不再重复。
         // ⚠️ **v0.26.0（第 17 轮新手车主 P0-2）：来源与温度可信度常驻显示。**
         // ⚠️ v0.86.0：「来源」已并进上面的区间脚注 ⇒ 这里只在**没有区间**时单独出现。
         if (model.scopeLine != null && model.band == null) {

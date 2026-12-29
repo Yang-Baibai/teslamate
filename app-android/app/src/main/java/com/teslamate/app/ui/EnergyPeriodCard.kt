@@ -107,15 +107,11 @@ fun energyPeriodWindowIndex(period: EnergyPeriod, key: String): Int {
  * ⚠️ **v0.230.0**：记录页的「这段时间开得费不费电」卡。
  *
  * @param period 服务端给的结论；null = 没拿到 ⇒ **整张卡不出现**（不编半句）。
- * @param selectedKey 当前选中的窗口键（week / month）。
- * @param onSelectWindow 切窗口（父层重新拉一次服务端结论）。
  * @param onSelectTrip 点某一趟 ⇒ 进那一趟的行程详情。
  */
 @Composable
 fun EnergyPeriodCard(
     period: EnergyPeriod?,
-    selectedKey: String,
-    onSelectWindow: (String) -> Unit,
     onSelectTrip: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,15 +119,6 @@ fun EnergyPeriodCard(
     val rows = remember(period) { energyPeriodTripRows(period, 3) }
     val fact = remember(period) { energyPeriodFactLine(period) }
     SectionCard(title = "近期能耗", modifier = modifier) {
-        // ⚠️ **窗口标签来自服务端**（[EnergyPeriod.windows]）⇒ App 不自己写「本周 / 本月」。
-        if (period.windows.size > 1) {
-            SegmentedTabs(
-                labels = period.windows.map { it.label },
-                selectedIndex = energyPeriodWindowIndex(period, selectedKey),
-                onSelect = { onSelectWindow(period.windows[it].key) },
-            )
-            Spacer(Modifier.height(12.dp))
-        }
         // ⚠️ **空窗口**：印服务端的说明，**一个 0 都不显示**。
         if (period.caveat.isNotBlank()) {
             Text(

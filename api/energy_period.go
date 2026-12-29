@@ -83,6 +83,10 @@ const (
 	//    ⇒ 每周一次的推送若报「本周」，多半是「没有可比行程」⇒ **等于没推**。
 	//    ⇒ 推送报**已经走完的那一周**（终点固定在「本周一 00:00」）。
 	energyPeriodWindowLastWeek = "last_week"
+	// energyPeriodWindowLastMonth 上月（上一个自然月：上月 1 号 00:00 → 本月 1 号 00:00）。
+	//
+	// ⚠️ v0.254.0：记录页能耗时段与充电成本共用同一个时间窗分段器 ⇒ 两处窗口必须一致。
+	energyPeriodWindowLastMonth = "last_month"
 	// energyPeriodDefaultTrips 返回最费的几趟（默认）。
 	energyPeriodDefaultTrips = 5
 	// energyPeriodMaxTrips 返回趟数上限（别把手机变表格）。
@@ -299,6 +303,7 @@ var energyPeriodWindows = []energyPeriodWindowSpec{
 	{key: energyPeriodWindowWeek, label: appCopyEnergyPeriodLabelWeek, start: weekStart},
 	{key: energyPeriodWindowLastWeek, label: appCopyEnergyPeriodLabelLastWeek, start: lastWeekStart, end: lastWeekEnd},
 	{key: energyPeriodWindowMonth, label: appCopyEnergyPeriodLabelMonth, start: monthStart},
+	{key: energyPeriodWindowLastMonth, label: appCopyChargeCostLabelLastMonth, start: lastMonthStart, end: lastMonthEnd},
 }
 
 // energyPeriodWindowSpecByKey 按 key 取窗口定义。
@@ -912,7 +917,7 @@ func handleEnergyPeriod(w http.ResponseWriter, r *http.Request) {
 	}
 	spec, ok := energyPeriodWindowSpecByKey(key)
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "window 只认 week / last_week / month")
+		writeErr(w, http.StatusBadRequest, "window 只认 week / last_week / month / last_month")
 		return
 	}
 	tz := getenv("TZ_NAME", "Asia/Shanghai")

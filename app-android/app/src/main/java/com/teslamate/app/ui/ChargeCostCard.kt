@@ -103,30 +103,17 @@ fun chargeCostWindowIndex(bill: ChargeCostBill, key: String): Int {
  * ⚠️ **v0.233.0**：记录页的「充电成本账单」卡。
  *
  * @param bill 服务端给的结论；null = 没拿到 ⇒ **整张卡不出现**（不编半句）。
- * @param selectedKey 当前选中的窗口键（week / last_week / month / last_month）。
- * @param onSelectWindow 切窗口（父层重新拉一次服务端结论）。
  * @param onSelectSession 点某一场 ⇒ 进那一场的充电详情（曲线）。
  */
 @Composable
 fun ChargeCostCard(
     bill: ChargeCostBill?,
-    selectedKey: String,
-    onSelectWindow: (String) -> Unit,
     onSelectSession: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (bill == null) return
     val rows = remember(bill) { chargeCostSessionRows(bill, 3) }
     SectionCard(title = "充电成本账单", modifier = modifier) {
-        // ⚠️ **窗口标签来自服务端**（[ChargeCostBill.windows]）⇒ App 不自己写「本周 / 上月」。
-        if (bill.windows.size > 1) {
-            SegmentedTabs(
-                labels = bill.windows.map { it.label },
-                selectedIndex = chargeCostWindowIndex(bill, selectedKey),
-                onSelect = { onSelectWindow(bill.windows[it].key) },
-            )
-            Spacer(Modifier.height(12.dp))
-        }
         // 摘要句（**服务端原文**）⇒ 「这段时间充了多少度 · 花了多少钱」。
         if (bill.summary.isNotBlank()) {
             val empty = bill.sessions == 0
