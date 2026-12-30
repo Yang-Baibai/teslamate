@@ -193,11 +193,16 @@ func TestSplitCommandLabel(t *testing.T) {
 // App 的规则是「**有 note ⇒ 必须弹窗**」（ADR #37）⇒
 // 这张表**多一个名字，用户就多挨一次打断**；少一个 ⇒ **代价提示就丢了**。
 //
-// ⚠️ **只有这三个**（「规格」不算后果 ⇒ 见 `teslaCommandSpecHints`）：
+// ⚠️ 原有三个（「规格」不算后果 ⇒ 见 `teslaCommandSpecHints`）：
 //
 //	· `open_frunk`「远程关不了」—— **限制**（开了远程关不掉）⇒ 必须先说清楚；
 //	· `remote_start_drive`「无钥匙驾驶 2 分钟」—— **说明**（它到底做什么）；
 //	· `wake_up`「会耗电、可能计费」—— **代价**（唤醒要花钱）。
+//
+// ⚠️ **2026-12-30（docs/42 阶段 3 首批，ADR #37 补记）新增两个带后果说明的动作**：
+//
+//	· `charge_port_open`「充电口盖会向外弹开」—— **后果**（插枪态是否解锁充电枪未核实 ⇒ 先确认）；
+//	· `max_defrost_on`「会开空调、耗电」—— **代价**（启动高压空调）。
 //
 // 而 `window_vent` 的「开一条缝」是**动作规格**（通风本来就是开条缝）
 // ⇒ 它不该让用户为一个**可逆**动作多点一次（v0.107.1 收窄）。
@@ -206,6 +211,8 @@ func TestTeslaCommandCatalog_NoteSetPinned(t *testing.T) {
 		"open_frunk":         true,
 		"remote_start_drive": true,
 		"wake_up":            true,
+		"charge_port_open":   true,
+		"max_defrost_on":     true,
 	}
 	got := map[string]bool{}
 	for _, s := range teslaCommandCatalog {

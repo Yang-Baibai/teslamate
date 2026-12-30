@@ -526,6 +526,38 @@ var teslaCommandCatalogRaw = []teslaCommandSpec{
 		Risk:        teslaCmdRiskMedium,
 	},
 	{
+		// ⚠️ 官方 proxy：charge_port_door_open 无参数（ChargePortDoorOpen 空消息）。
+		// 插枪状态下是否解锁充电枪官方无说明（docs/42 §0 #6 / §4 6b）⇒ 待真车验收。
+		Action:      "charge_port_open",
+		Endpoint:    "charge_port_door_open",
+		Description: "打开充电口盖（充电口盖会向外弹开）",
+		Done:        "充电口盖已打开",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		Action:      "charge_port_close",
+		Endpoint:    "charge_port_door_close",
+		Description: "关闭充电口盖",
+		Done:        "充电口盖已关闭",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		// ⚠️ 官方 proxy set_preconditioning_max：on 必填；manual_override 默认 false，
+		// **不暴露**（开放它等于绕过车端低 SOC / 狗模式 / 车门保护）。
+		Action:      "max_defrost_on",
+		Endpoint:    "set_preconditioning_max",
+		Description: "最大除霜开启（会开空调、耗电）",
+		Done:        "最大除霜已开启",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		Action:      "max_defrost_off",
+		Endpoint:    "set_preconditioning_max",
+		Description: "最大除霜关闭",
+		Done:        "最大除霜已关闭",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
 		Action:       "wake_up",
 		Endpoint:     "wake_up",
 		Description:  "唤醒车辆（会耗电、可能计费）",
@@ -741,6 +773,12 @@ func buildTeslaCommandBody(action string, p map[string]any) (map[string]any, err
 		return map[string]any{"on": false}, nil
 	case "charge_start", "charge_stop", "wake_up":
 		return map[string]any{}, nil
+	case "charge_port_open", "charge_port_close":
+		return map[string]any{}, nil
+	case "max_defrost_on":
+		return map[string]any{"on": true}, nil
+	case "max_defrost_off":
+		return map[string]any{"on": false}, nil
 	case "actuate_trunk":
 		// ⚠️ **v0.87.0**：官方 `actuate_trunk` 端点用 `which_trunk`
 		// 区分前后（"front" → 前备箱 / "rear" → 尾门），省略时官方默认后尾门。

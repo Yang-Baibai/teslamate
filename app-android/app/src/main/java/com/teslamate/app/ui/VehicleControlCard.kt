@@ -386,9 +386,11 @@ fun VehicleControlPanel(
                 val climate = groupOf(
                     "空调与温度",
                     listOf("set_climate_on", "set_climate_off", "set_temperature",
-                        "seat_heater", "steering_wheel_heater"),
+                        "seat_heater", "steering_wheel_heater",
+                        "max_defrost_on", "max_defrost_off"),
                 )
-                val charging = groupOf("充电", listOf("charge_start", "charge_stop", "set_charge_limit", "set_charging_amps"))
+                val charging = groupOf("充电", listOf("charge_start", "charge_stop", "set_charge_limit", "set_charging_amps",
+                    "charge_port_open", "charge_port_close"))
                 // ⚠️ 车窗单独一组 —— 「开窗」和「开空调」在用户脑子里是两件事。
                 val windows = groupOf("车窗", listOf("window_vent", "window_close"))
                 val known = climate + charging + windows

@@ -356,6 +356,29 @@ func TestBuildTeslaCommandBody_WindowVentClose(t *testing.T) {
 	}
 }
 
+func TestBuildTeslaCommandBody_MaxDefrostNoManualOverride(t *testing.T) {
+	// 官方 set_preconditioning_max 还有 manual_override，但会绕过车端保护（低 SOC / 狗模式 / 车门）
+	// ⇒ 我们只发 on，调用方传了也不许透传。
+	for _, c := range []struct {
+		action string
+		want   bool
+	}{
+		{"max_defrost_on", true},
+		{"max_defrost_off", false},
+	} {
+		got, err := buildTeslaCommandBody(c.action, map[string]any{"on": !c.want, "manual_override": true})
+		if err != nil {
+			t.Fatalf("%s：不该报错：%v", c.action, err)
+		}
+		if len(got) != 1 || got["on"] != c.want {
+			t.Errorf("%s：body = %v，期望只有 on=%v（不得含 manual_override）", c.action, got, c.want)
+		}
+		if _, ok := got["manual_override"]; ok {
+			t.Errorf("%s：body 不得包含 manual_override", c.action)
+		}
+	}
+}
+
 func TestBuildTeslaCommandBody_SteeringWheelHeater(t *testing.T) {
 	// 官方 `remote_steering_wheel_heater_request` 只读 `{"on": bool}`，默认 true。
 	got, err := buildTeslaCommandBody("steering_wheel_heater", nil)
@@ -404,6 +427,10 @@ func TestBuildTeslaCommandBody_AllActionsExpectedBody(t *testing.T) {
 		{"set_charging_amps", map[string]any{"charging_amps": 16.0}, map[string]any{"charging_amps": 16}},
 		{"charge_start", nil, map[string]any{}},
 		{"charge_stop", nil, map[string]any{}},
+		{"charge_port_open", nil, map[string]any{}},
+		{"charge_port_close", nil, map[string]any{}},
+		{"max_defrost_on", nil, map[string]any{"on": true}},
+		{"max_defrost_off", nil, map[string]any{"on": false}},
 		{"wake_up", nil, map[string]any{}},
 		{"honk_horn", nil, map[string]any{}},
 		{"flash_lights", nil, map[string]any{}},

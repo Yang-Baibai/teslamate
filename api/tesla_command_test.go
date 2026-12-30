@@ -159,8 +159,9 @@ func TestTeslaCommandCatalog_RiskLevels(t *testing.T) {
 		}
 	}
 	// ⚠️ **v0.87.0**：16 → 22（新增座椅加热 / 方向盘加热 / 车窗通风 / 车窗关闭 / 前备箱）。
-	if len(teslaCommandCatalog) != 21 {
-		t.Errorf("动作数 = %d，期望 21", len(teslaCommandCatalog))
+	// 2026-12-30（docs/42 阶段 3 首批）：21 → 25（充电口盖开/关 + 最大除霜开/关）。
+	if len(teslaCommandCatalog) != 25 {
+		t.Errorf("动作数 = %d，期望 25", len(teslaCommandCatalog))
 	}
 }
 
