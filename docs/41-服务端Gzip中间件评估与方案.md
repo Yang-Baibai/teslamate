@@ -1,7 +1,7 @@
 # 41 · 服务端 HTTP Gzip 中间件 —— 现状、收益、影响、风险与实施方案
 
 > 日期：2026-12-29
-> 状态：**评估 + 方案**；本文件落库时**尚未实施、未改任何服务端代码、未发版、未动线上容器**。
+> 状态：**已上线**（2026-12-30 部署：master `b5447a0` → `docker compose build api` → `up -d --force-recreate api`，App 号不动 196 / 0.188.0，验收见 §3 / §8）。⚠️ 就地订正：本行原写「**评估 + 方案**；尚未实施、未改任何服务端代码、未发版、未动线上容器」——那是 2026-12-29 落库时的事实（保留痕迹）；随后已实施（§8）并于 2026-12-30 部署上线。
 > 前置：`docs/32` §4 阶段 3/4 之间的底座项；`docs/39` §1.1 四席评审（系统架构师 P0 = Gzip，其余三席 P2/P3）。
 > 脱敏：不含 VIN、主机名、内网地址、令牌、口令、密钥与真实车名。
 
@@ -12,7 +12,7 @@
 1. **现状：服务端没有任何压缩**。`api/main.go` 的处理器链只有 `recoverLogger(mux)`（main.go:279 / 286），全部 JSON 走 `json.NewEncoder(w).Encode(...)` 明文写出；仓库 `api/*.go` 里没有 `compress/gzip` / `Accept-Encoding` 任何引用。
 2. **实测收益（线上 v0.254.0，2026-12-29 本机回环）**：挑 10 个 200 的 JSON 接口取样，原始合计 **148.0 KB**，gzip（Default/Optimal 档）后 **30.5 KB**，**总体减少 79.4%**。大列表最明显：`/drives?limit=50` 43,374→7,510（82.7%）、`/charges?limit=50` 53,737→8,493（84.2%）、`/charge_stats` 18,077→3,063（83.1%）、`/telemetry_state` 7,685→1,481（80.7%）；小响应（`/cars` 210 B、`/app/latest` 403 B）几乎无收益（≤4%）⇒ **要按体积阈值跳过**。
 3. **对客户端零改动**：App 统一走 OkHttp 单例（`Api.kt` 2515 / 2528），代码里**没有**手动设 `Accept-Encoding` ⇒ OkHttp 自动带 `Accept-Encoding: gzip` 并**透明解压**；MCP（Python `requests`）同样自动协商与解压。⇒ 服务端开启即可生效，不需要发 App 版本。
-4. **判断：值得做，低风险**。只用标准库 `compress/gzip`（**不加依赖**），预计新增 `api/gzip.go`（约 90 行）+ 单测约 6 条 + `main.go` 一行接线；不改任何业务 handler。建议**交 Gemini 多身份评审后另开分支实施**（见 §1、§5），不随本轮发版。
+4. **判断：值得做，低风险**。只用标准库 `compress/gzip`（**不加依赖**），预计新增 `api/gzip.go`（约 90 行）+ 单测约 6 条 + `main.go` 一行接线；不改任何业务 handler。建议**交 Gemini 多身份评审后另开分支实施**（见 §1、§5），不随本轮发版。（2026-12-30 订正：已实施并上线，见 §8。）
 5. **不压缩的对象（明确排除）**：`/apk/`（`application/vnd.android.package-archive`，APK 本身是 zip）、`/app/staticmap` 与 `feedback` 截图（image/*）、以及任何小于阈值的响应。三者按 **Content-Type 白名单**（只压 `application/json`）自动排除。
 
 ---
@@ -53,6 +53,7 @@
 
 > 抽样里的 400（`telemetry_history` / `stats` 缺参数）与 503（`vehicle_snapshot` 车离线）是错误体（32~74 B），已从合计中剔除；它们更说明「小体要跳过」。
 > 参照：`docs/36` 记录 App 前台流量约 **0.93 GB / 30 天**；按 79% 压缩率估，公网出口（Tailscale Funnel 跨境）月流量可从 ~0.93 GB 降到 ~0.2 GB 量级，同时大列表首屏等待时间受益（跨境 RTT 固定，字节数减少 5 倍）。**该月流量估算是按实测压缩率外推，未做真实计费回读。**
+> ⚠️ **2026-12-30 上线后 Go 实测（本机 8090，`curl -w %{size_download}`）**：`/api/v1/cars/1/drives?limit=50` 明文 **43,361 B** → gzip **7,215 B（-83.4%）**；`/api/v1/cars/1/charge_stats` 明文 **17,828 B** → gzip **3,024 B（-83.0%）**；Sakura 入口 `/drives?limit=50` 同为 gzip **7,215 B**（`Transfer-Encoding: chunked`）；小响应 `/app/latest` 340 B、`/cars` 210 B 跳过压缩；非 JSON（APK）不压。以下 2026-12-29 表格为 .NET 估算，口径保留。
 > ⚠️ **2026-12-29 Gemini 评审就地订正**：上句「0.93 GB → ~0.2 GB」的外推**过于乐观** —— 79.4% 被 43 KB / 53 KB 的 50 条大列表拉高，真实前台流量混有高频小包（`/status` 仅降 58.4%）、静态图 `/app/staticmap` 与 `/apk/`（均不压）⇒ 只能说「**大列表收益最高（80%+）**，整月降幅取决于小包与图片占比」，不要再引用「0.2 GB」这个数。另：本表压缩后体积是 .NET `GZipStream Optimal` 估算，线上是 Go `compress/gzip`，**实施后须以 Go 实测字节为准**。
 
 ## 4. 影响与风险
@@ -67,7 +68,7 @@
 | 安全 | 响应体不含与攻击者输入混排的秘密（Token 在请求头、响应仅车况数据），BREACH 类不适用；`/apk/`、截图不压 |
 | 回滚 | 中间件挂在 `recoverLogger` 内层/外层一行；回滚 = 还原镜像标签（发版前打 `teslamate-api:rollback-pre-*`），无数据迁移、无 schema 变更 |
 
-## 5. 实施方案（另开分支 `feat/gzip-middleware`，不合 master、不发版）
+## 5. 实施方案（另开分支 `feat/gzip-middleware`，不合 master、不发版）⚠️ 已订正：分支已合入 master（`b5447a0`）并部署上线（2026-12-30，见 §8）
 
 1. **新文件 `api/gzip.go`**（只用标准库 `compress/gzip`）—— **以下为 2026-12-29 评审就地订正后的版本**（原草案写「WriteHeader 时判断 Content-Type、超过阈值再删 Content-Length、只在压缩时设 Vary」，被两席点出三处硬伤，见 §7）：
    - **延迟写头**：包装 `http.ResponseWriter` 时，`WriteHeader(code)` **只记录状态码与头、不向下调用底层 `WriteHeader`**；直到「缓冲超过阈值决定压缩」或「handler 正常结束且 ≤ 阈值决定明文」时，才真正向下写头（Go 里底层 `WriteHeader` 一旦调用，之后再删 `Content-Length`/加 `Content-Encoding` 会被静默忽略 ⇒ 会发出无标头的压缩乱码）。handler 不显式调 `WriteHeader`（`json.NewEncoder().Encode` 走隐式 200）时走同一懒初始化路径。
@@ -127,4 +128,4 @@
 - 验证：`gofmt -l .` 空、`go vet ./...` 过、`go test ./...` ok（`TestGzip*` 9 个全过）、`scripts/server-gates.sh` 10 过 / 0 败。
 - 负向探针：把 `h.Del("Content-Length")` 注释掉 ⇒ `TestGzipMiddlewareRemovesContentLength` 精确报红（实得 `5112`）⇒ 已还原。
 - **状态**：分支已提交、**未合并 master、未构建/重建容器、未发版、未 push 分支**（按要求不影响线上）。上线前还需：合并 → `docker compose build api` → `up -d --force-recreate api` → 经 Funnel 实测 `Content-Encoding` / 字节数（Go 实际压缩率）并更新 §3 / §7。
-- **2026-12-30 更新**：已 `--no-ff` 合入 master（`b5447a0`）并 push origin；合并结果上服务端闸门 10/0、客户端闸门 60/0、`gofmt -l` 空、`go vet` / `go test ./...` 通过（`TestGzip*` 9 条全过）。**仍未构建/重建容器、未部署、未发版** ⇒ 线上继续运行 App 196 / 0.188.0 的无 gzip 镜像；上线验收留到下一次发版。
+- **2026-12-30 更新**：已 `--no-ff` 合入 master（`b5447a0`）并 push origin；合并结果上服务端闸门 10/0、客户端闸门 60/0、`gofmt -l` 空、`go vet` / `go test ./...` 通过（`TestGzip*` 9 条全过）。**仍未构建/重建容器、未部署、未发版** ⇒ 线上继续运行 App 196 / 0.188.0 的无 gzip 镜像；上线验收留到下一次发版。⚠️ **2026-12-30 订正**：该安排已被本轮部署取代（保留原文痕迹）—— 2026-12-30 已构建并 `up -d --force-recreate api` 上线（不改 App 号、不发 App 包）：回滚标签 `teslamate-api:rollback-pre-gzip-20261230`（旧镜像 `6b82e6219816`），`compose.yaml` / `.env` 未改；上线前 `server-gates 10/0`、`client-gates 60/0`、`go test ./...` ok，上线后 `verify-release.sh` 通过、`smoke.sh 61/0`；本机 8090 与 Sakura 入口 `/app/latest` 仍 196 / 0.188.0、`/healthz` ok；大 JSON 返回 `Content-Encoding: gzip` 且 `Vary: Accept-Encoding`（字节数见 §3），不带 `Accept-Encoding` 不压，小响应 / 非 JSON 不压，Python `requests` 透明解压正常。**回滚**：`docker tag teslamate-api:rollback-pre-gzip-20261230 teslamate-api:latest` → `docker compose up -d --force-recreate api` → `bash scripts/verify-release.sh`。

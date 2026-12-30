@@ -10,6 +10,18 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2026-12-30（v0.257.0 · 纯服务端部署：HTTP Gzip 中间件上线（JSON > 1 KB 按需 gzip） · App 号不动 196 / 0.188.0）
+
+> 把已合入 master（`b5447a0` / 文档 `a30087e`）的 `feat/gzip-middleware` 部署上线：`api/gzip.go` 只压 `application/json` 且响应体 > 1024 B，按 token 解析 `Accept-Encoding`（`gzip;q=0` 不压），JSON 响应统一 `Vary: Accept-Encoding`，延迟写头、panic 安全；非 JSON（APK / 图片）与 ≤ 1 KB 小响应不压。**App 零改动、版本号不动（196 / 0.188.0）、不发 App 包**（OkHttp 与 MCP `requests` 自动协商并透明解压）。
+> 部署前基线：本机 8090 与 Sakura 入口 `https://api.u4273985.nyat.app:63387` 的 `/api/v1/app/latest` 均 196 / 0.188.0、`/healthz` ok；旧镜像 `teslamate-api:latest` = `6b82e6219816`；带 `Accept-Encoding: gzip` 请求 `/drives?limit=50` 无 `Content-Encoding`（尚未压缩）。旧镜像已打回滚标签 `teslamate-api:rollback-pre-gzip-20261230`。
+> 部署前闸门：`server-gates.sh` 10 过 / 0 败（含 gofmt、go build + vet）、`client-gates.sh` 60 过 / 0 败、容器内 `go test ./...` ok；`docker compose build api` → `docker compose up -d --force-recreate api`（未动其它服务、未改 compose / .env）。
+> 上线验收（本机 8090 与 Sakura 入口独立回读，不只依赖脚本输出）：两端 `/api/v1/app/latest` 仍 196 / 0.188.0、`/healthz` 200 ok；`verify-release.sh` 通过、`smoke.sh` 61 过 / 0 败。
+> · `/api/v1/cars/1/drives?limit=50`：带 gzip **7,215 B**（`Content-Encoding: gzip`、`Vary: Accept-Encoding`）vs 不带 **43,361 B**（明文、无 `Content-Encoding`）⇒ **-83.4%**；Sakura 入口同为 gzip 7,215 B（chunked）。
+> · `/api/v1/cars/1/charge_stats`：带 gzip **3,024 B** vs 明文 **17,828 B** ⇒ **-83.0%**。
+> · 小响应不压：`/app/latest` 340 B、`/cars` 210 B（无 `Content-Encoding`）；非 JSON 不压：APK 下载（`application/vnd.android.package-archive`）无 `Content-Encoding`。
+> · Python `requests` 透明解压正常：`/drives?limit=50` 解析出 50 条、`/charge_stats` JSON 键完整。
+> 影响：仅服务端响应压缩，无 SQL / schema / App / 文案改动；不带 `Accept-Encoding` 的脚本调用方行为不变。
+> 回滚：`docker tag teslamate-api:rollback-pre-gzip-20261230 teslamate-api:latest` → `docker compose up -d --force-recreate api` → `bash scripts/verify-release.sh` 回读 196 / 健康（`compose.yaml` 与 `.env` 未改）。文档：`docs/41` 状态行与 §0 / §3 / §5 / §8 已同步就地订正。
 ## 2026-12-30（v0.256.0 · **App 发版**：车况页去掉底栏上方 28dp 空白条 + 首页补回「最近动态」「最近 30 天」 · App **196 / 0.188.0**）
 
 > 车主 2026-12-29 反馈（#322）：「底部导航栏上方多出一条空白行，看起来多余，希望去掉。首页内容太空了，希望按极简风格（Tesla 官网 / 苹果官网那种克制）把真正有价值的信息放回来。」
