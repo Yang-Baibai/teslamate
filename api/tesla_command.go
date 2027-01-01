@@ -527,10 +527,11 @@ var teslaCommandCatalogRaw = []teslaCommandSpec{
 	},
 	{
 		// ⚠️ 官方 proxy：charge_port_door_open 无参数（ChargePortDoorOpen 空消息）。
-		// 插枪状态下是否解锁充电枪官方无说明（docs/42 §0 #6 / §4 6b）⇒ 待真车验收。
+		// 2027-01-01 真车实测（docs/42 §8.2 #6b）：插枪充电中不会解锁充电枪（latch 仍 Engaged），
+		// 但会中止当前充电（Charging→Stopped、功率归零）⇒ 后果说明必须写明「充电中会停止当前充电」。
 		Action:      "charge_port_open",
 		Endpoint:    "charge_port_door_open",
-		Description: "打开充电口盖（充电口盖会向外弹开）",
+		Description: "打开充电口盖（充电口盖会向外弹开；充电中会停止当前充电）",
 		Done:        "充电口盖已打开",
 		Risk:        teslaCmdRiskMedium,
 	},
