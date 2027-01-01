@@ -10,6 +10,13 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2027-01-02（未发版 · 分支 `feat/auto-20270102-98aadbb5`：控车休眠 408 判据改认 HTTP 状态码 ＋ 500 休眠离线失败归一化）
+> 触发：阶段3真车验收 #7（2027-01-01 夜间）车 asleep 时 `charge_port_close` 返回 HTTP 500 透传体 `{"response":null,"error":"vehicle unavailable: vehicle is offline or asleep","error_description":""}`，服务端 `isTeslaAsleepError` 未命中（漏判根因见只读审计 `artifacts/isTeslaAsleepError-审计-20270102.md`）。采用审计方案 A（fail-closed ＋ 文案归一化），不采用「把 500 接进自动唤醒」的方案 B。
+> 做了什么：① `api/tesla_command.go`：`teslaCommandResult` 增内部字段 `HTTPStatus int`（`json:"-"`（不进对外 JSON），`sendTeslaCommand` 非 2xx 分支记录 `resp.StatusCode` 并清空失败时的 `Done`（失败不该带「完成后是什么样」）；`handleTeslaCommand` 改走 `shouldAutoWake(action, res)` 与 `teslaCommandResultPayload(res)`。② `api/tesla_wake.go`：`isTeslaAsleepError` 改为只认 `!res.Sent && res.HTTPStatus == 408`，**不再扫响应体子串 "408"**（旧实现是漏判：proxy 自己的 408 信封不含 "408"，500 透传也不含）；`shouldAutoWake`/ `wakeAndRetry` 排除 `action == "wake_up"`（手动唤醒不二次包装）；重试结果 state==failed 时不追加「（已唤醒）」也不记「已先唤醒再执行」；`teslaWakeNotReadyText` 改诚实措辞「已尝试唤醒，但车还没醒 —— 请稍后再试一次」；注释/单测的 App 读超时按现行 `Api.kt` `READ_TIMEOUT_SECONDS = 30` 更新（原写 20s 已过期）。③ 新增纯函数 `teslaAsleepOrOfflineErrorText`：仅解析 JSON `error` 字段（去 `vehicle unavailable: ` 前缀后）精确命中 `vehicle is offline or asleep` / `vehicle is offline` 时归一化为 `state=failed、sent=false、executed=false、error="车在休眠或离线 —— 命令没发出去，稍后再试一次"` ＋ 现有休眠离线 `hint`；未识别错误保留原文、不编、不调用 `wake_up`；**归一化只用于文案，不参与自动唤醒决策**。
+> ⚠️ **500 保持 fail-closed**：Fleet 500 透传的 offline/asleep 与 408 信封文本相同、无法区分离线与睡着 ⇒ 不自动发 `wake_up`（避免真离线误唤醒/计费与「已唤醒」不实声明），只把失败文案翻成人话并清掉误导的 `done`。
+> 测试：`api/tesla_wake_test.go` 重写/新增 11 组断言（真实 408/500 信封、body 含 "408" 但状态非 408 为 false、Sent=true/nil、归一化正反例、`shouldAutoWake` 含 wake_up 排除、失败 Done 为空、`teslaWakeRetryResult` 重试失败不追加已唤醒、App 30s 超时）；容器 `golang:1.23-alpine` 内 `go test ./...` 全绿。负向探针（临时改动、未提交）：判据改回扫 body 子串 ⇒ `TestIsTeslaAsleepError` 报红；把 500 计入唤醒 ⇒ `TestIsTeslaAsleepError` ＋ `TestShouldAutoWake` 报红；重试失败仍追加「（已唤醒）」⇒ `TestTeslaWakeRetryResult` 报红。
+> 影响：仅服务端 `api/tesla_command.go` / `api/tesla_wake.go` / `api/tesla_wake_test.go` ＋ 文档；App 零改动（不新增对外 JSON 字段，App 已显示 error，hint 供 MCP 展示）；未改版本号、未合 master、未 push、未发版、未动线上容器/令牌、未发真实车控；真车四场景（审计 §4.3）待阶段3收口后另行安排（真实离线标注未实测）。与 `feat/stage3-vehicle-controls-first` 在 `api/tesla_command.go` 失败分支附近可能轻微文本冲突，留待 rebase 按语义解决。
+> 回滚：回退本分支提交即可（纯服务端字符串与状态码判据，无 schema/数据变更）。
 ## 2027-01-02（v0.258.0 · **App 发版**：阶段3首批车控（充电口盖开/关 + 最大除霜开/关）+ `/status` 充电口盖/除霜状态回读；#6c/#6d 经车主批准降级为已记录未验边缘项 · App **197 / 0.189.0**）
 
 > 车主 2027-01-02 08:28 明确同意：把阶段 3 剩余两项 #6c（车端保护拒绝）与 #6d（洗车模式）从上线前置降级为「已记录未验边缘项」，批准阶段 3 收口。
@@ -5714,6 +5721,7 @@ v0.31.0 placeKey / v0.34.0 合并规则 / v0.36.0 arrivalSoc / v0.37.0 socBefore
 
 ## 2026-11-19（v0.179.0 · 车在休眠时命令自动唤醒并重试（纯服务端发布 · versionCode 不动））
 
+> ⚠️ **2027-01-02 就地订正（保留错误痕迹）**：本段实现的「408 判据」当时写成扫响应体子串 `strings.Contains(res.Error, "408")` —— **该判据被实测证伪**：proxy 自己映射的 HTTP 408 信封（`{"response":null,"error":"vehicle unavailable: vehicle is offline or asleep",...}`）**不含字面量 "408"** ⇒ 漏判；2027-01-01 夜间 #7 实测 Fleet HTTP 500 透传同一信封同样不含 "408" ⇒ 也漏判。**真因**＝`sendTeslaCommand` 丢弃了 HTTP 状态码；**现在怎么定**（分支 `feat/auto-20270102-98aadbb5`，未发版）：`isTeslaAsleepError` 只认 `!res.Sent && res.HTTPStatus == 408`，500 保持 fail-closed 不自动唤醒、只做文案归一化，且手动 `wake_up` 不二次唤醒；`teslaWakeNotReadyText` 改为「已尝试唤醒，但车还没醒 —— 请稍后再试一次」（wake_up 200 不证明车已 online）。另：App 读超时现为 `Api.kt` `READ_TIMEOUT_SECONDS = 30`（本段写的 20 秒已过期）。
 > 本轮**只做一个手术点**：**车在休眠时，控车命令自动「唤醒 → 等 → 重试」一次**
 > ⇒ 用户在飞书里说「开空调」**一次就完成**，不用断成「先唤醒、再开空调」两步。
 > **纯服务端发布** ⇒ **versionCode 不动**（线上仍是 **158 / 0.149.0**，**不占 App 号**）。

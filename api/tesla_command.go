@@ -943,6 +943,9 @@ type teslaCommandResult struct {
 	Response   map[string]any `json:"response,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	At         time.Time      `json:"at"`
+	// HTTPStatus 代理返回的 HTTP 状态码 —— **仅内部判据用，不进对外 JSON**。
+	// 408 = proxy 自己映射的「车没醒」；500 = Fleet 透传（offline/asleep 也走 500）。
+	HTTPStatus int `json:"-"`
 }
 
 // --------------------------------------------------------------------------
@@ -1240,10 +1243,20 @@ func (c *teslaClient) sendTeslaCommand(ctx context.Context, action string, param
 			action, spec.Risk, vin, res.State, redactCommandParams(action, params))
 		return res, nil
 	}
-	res.Error = strings.TrimSpace(string(respBody))
-	res.State = teslaCmdStateFailed
+	teslaCommandApplyHTTPFailure(res, resp.StatusCode, string(respBody))
 	log.Printf("⚠️ 车控失败：action=%s risk=%s vin=%s http=%d err=%s", action, spec.Risk, vin, resp.StatusCode, res.Error)
 	return res, nil
+}
+
+// teslaCommandApplyHTTPFailure 记录非 2xx 的失败细节（纯函数，便于单测）。
+//
+// ⚠️ 失败时必须清空 Done：「完成后是什么样」是成功态文案，失败时带上会误导
+// App / MCP（v0.257.0 之后 #7 实测：500 失败结果里仍挂着「充电口盖已关闭」）。
+func teslaCommandApplyHTTPFailure(res *teslaCommandResult, statusCode int, body string) {
+	res.HTTPStatus = statusCode
+	res.Error = strings.TrimSpace(body)
+	res.State = teslaCmdStateFailed
+	res.Done = ""
 }
 
 // redactCommandParams 审计日志里**不落明文口令**。
@@ -1373,9 +1386,9 @@ func handleTeslaCommand(w http.ResponseWriter, r *http.Request) {
 	// ⇒ 用户在飞书里说「开空调」**一次就完成**，不用断成「先唤醒、再开空调」两步。
 	//
 	// ⚠️ **唤醒本身会耗电、可能计费** ⇒ 完成后必须**披露**（「已唤醒」写进 done）。
-	if isTeslaAsleepError(res) {
+	if shouldAutoWake(action, res) {
 		if woke := tesla.wakeAndRetry(r.Context(), action, params); woke != nil {
-			writeJSON(w, woke)
+			writeJSON(w, teslaCommandResultPayload(woke))
 			return
 		}
 		// 唤醒这条路走不通（车大概率离线）⇒ 翻译成 409 + 人话，让 App 能显示「先唤醒它」。
@@ -1392,5 +1405,5 @@ func handleTeslaCommand(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, res)
+	writeJSON(w, teslaCommandResultPayload(res))
 }
