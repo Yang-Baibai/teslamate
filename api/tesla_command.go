@@ -552,10 +552,13 @@ var teslaCommandCatalogRaw = []teslaCommandSpec{
 		Risk:        teslaCmdRiskMedium,
 	},
 	{
+		// ⚠️ 2026-12-30 真车实测（docs/42 §8 #6）：max_defrost_off 只退出最大除霜
+		// （defrost_mode 2→0、前后除霜 false），**空调仍在运行**（is_climate_on=true、fan_status=3）
+		// ⇒ Done 必须说清「空调仍在运行」，否则用户以为已关空调而持续耗电。
 		Action:      "max_defrost_off",
 		Endpoint:    "set_preconditioning_max",
 		Description: "最大除霜关闭",
-		Done:        "最大除霜已关闭",
+		Done:        "最大除霜已关闭（空调仍在运行）",
 		Risk:        teslaCmdRiskMedium,
 	},
 	{
@@ -1063,6 +1066,23 @@ func parseTeslaCommandOutcome(body map[string]any) (executed bool, hasResult boo
 	return executed, hasResult, reason
 }
 
+// teslaCommandApplyOutcome 按车端响应给结果填四态。
+// 抽出来是为了单测能直接钉住「未收录 reason 码 ⇒ rejected、原码透出、不误判 executed」。
+func teslaCommandApplyOutcome(res *teslaCommandResult, body map[string]any) {
+	executed, hasResult, reason := parseTeslaCommandOutcome(body)
+	switch {
+	case hasResult && executed:
+		res.State = teslaCmdStateExecuted
+		res.Executed = true
+	case hasResult && !executed:
+		res.State = teslaCmdStateRejected
+		res.Reason = reason
+		res.ReasonText = teslaCommandReasonChinese(reason)
+	default:
+		res.State = teslaCmdStateDispatched
+	}
+}
+
 // refreshStateAfterCommand 命令下发后**立刻**回读一次车况。
 //
 // ⚠️ **为什么必须做**（v0.76.0 实测发现）：
@@ -1206,18 +1226,7 @@ func (c *teslaClient) sendTeslaCommand(ctx context.Context, action string, param
 		// ⚠️ **v0.76.0**：2xx 只说明「命令送到 Tesla 了」，**不等于车照做了**。
 		// 车端会回 `{"response":{"result":false,"reason":"already_charging"}}`
 		// 这种「明确拒绝」—— 原来一律报成「已下发」＝ **假成功**。
-		executed, hasResult, reason := parseTeslaCommandOutcome(parsed)
-		switch {
-		case hasResult && executed:
-			res.State = teslaCmdStateExecuted
-			res.Executed = true
-		case hasResult && !executed:
-			res.State = teslaCmdStateRejected
-			res.Reason = reason
-			res.ReasonText = teslaCommandReasonChinese(reason)
-		default:
-			res.State = teslaCmdStateDispatched
-		}
+		teslaCommandApplyOutcome(res, parsed)
 		// ⚠️ **v0.76.0**：命令后**立刻回读**车况 ——
 		// 否则轮询间隔（2 分钟）会让屏幕上的状态「赖」两分钟，
 		// 用户看到的是「点了没反应」，然后再点一次。
