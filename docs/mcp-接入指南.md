@@ -69,7 +69,7 @@ python mcp/teslamate_mcp.py --transport http --port 8765
 
 | 分组 | 工具 | 干什么 |
 |---|---|---|
-| **汇总车况** | `teslamate_status` | 电量 / 续航 / 锁车 / 位置 / 内外温 / 胎压 / 车窗车门哨兵 / 低电量 / 天气 |
+| **汇总车况** | `teslamate_status` | 电量 / 续航 / 锁车 / 位置 / 内外温 / 胎压 / 车窗车门哨兵 / 低电量 / 天气 / 充电口盖与除霜 |
 | | `teslamate_battery` | 电池健康度（SOH）、实测可用容量、衰减趋势 |
 | | `teslamate_range_estimate` | 「到 X 公里外够吗」（**服务端判**） |
 | | `teslamate_server_health` | **服务端自检**（数据库 / 车端 API / 服务器时间） |

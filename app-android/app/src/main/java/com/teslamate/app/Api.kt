@@ -460,6 +460,37 @@ data class ChargeStatus(
 )
 
 /**
+ * 充电口盖开合与前后除霜状态（服务端 `/status` 的 `port_defrost` 块）。
+ *
+ * ⚠️ 文案与模式中文**全在服务端**（ADR #41）⇒ App 只排版，不自己拼。
+ * ⚠️ `null` = 服务端没给 / 读不到（不是「关着」）。
+ * ⚠️ [stale] = true ⇒ 读数来自车断线/休眠前的最后已知值 ⇒ 界面必须标「上次已知：…」。
+ */
+@Serializable
+data class PortDefrost(
+    /** 充电口盖是否打开（读不到为 null）。 */
+    val port_door_open: Boolean? = null,
+    /** 充电口盖的中文结论（服务端原文）。 */
+    val port_door_text: String = "",
+    /** 除霜模式原值（编码随来源不同；解释看 [defrost_mode_text]）。 */
+    val defrost_mode: Int? = null,
+    /** 除霜模式的中文结论（服务端按来源编码映射；读不到/未验证为「除霜模式未知」）。 */
+    val defrost_mode_text: String = "",
+    /** 除霜模式原值属于哪套编码（telemetry / poll / 空）。 */
+    val defrost_mode_source: String = "",
+    /** 前除霜是否开着（只有轮询来源；读不到为 null）。 */
+    val front_defrost_on: Boolean? = null,
+    /** 后除霜是否开着（读不到为 null）。 */
+    val rear_defrost_on: Boolean? = null,
+    /** 前后除霜的中文结论（服务端原文）。 */
+    val defrost_text: String = "",
+    /** 这份读数是不是「车断线/休眠前的最后已知值」。 */
+    val stale: Boolean = false,
+    /** 这份读数的采集时刻。 */
+    @Serializable(with = InstantSer::class) val at: Instant? = null,
+)
+
+/**
  * 一次响应：**解析出来的对象** ＋ **服务端给的原始 JSON 文本**。
  *
  * ⚠️ **v0.158.0**：落盘缓存要存**原文**（见 [StatusCache]）⇒ 取数层必须把原文带上来。
@@ -695,6 +726,11 @@ data class CarStatus(
      *   车睡着 ⇒ 这份读数是「断线前的最后已知值」⇒ [ChargeStatus.stale] 为 true。
      */
     val charge_status: ChargeStatus? = null,
+    /**
+     * 充电口盖与前后除霜状态（服务端 `/status` 的 `port_defrost` 块，服务端唯一口径）。
+     * null = 服务端没给 / 读不到（不是「关着」）。
+     */
+    val port_defrost: PortDefrost? = null,
     /**
      * ⚠️ v0.21.0：**服务端是否配置了 Fleet API 凭据**。
      *

@@ -263,7 +263,16 @@ const (
 	appCopyDefrostFront     = "前除霜开启"
 	appCopyDefrostRear      = "后除霜开启"
 	appCopyDefrostOff       = "前后除霜都已关闭"
+	appCopyDefrostFrontOff  = "前除霜已关闭"
+	appCopyDefrostRearOff   = "后除霜已关闭"
 	appCopyDefrostUnknown   = "除霜状态未知"
+	// ⚠️ 除霜模式的中文结论（按来源编码分别映射：轮询实测 0/2 与遥测官方枚举）。
+	// 未验证/读不到 ⇒ 「除霜模式未知」，**不猜**。
+	appCopyDefrostModeUnknown   = "除霜模式未知"
+	appCopyDefrostModeOff       = "除霜已关闭"
+	appCopyDefrostModeNormal    = "普通除霜"
+	appCopyDefrostModeMax       = "最大除霜"
+	appCopyDefrostModeAutoDefog = "自动除雾"
 )
 
 // ── ⚠️ **v0.213.0**：**充电结局**的结论词（App 结局卡**常驻印**的那一句）──────

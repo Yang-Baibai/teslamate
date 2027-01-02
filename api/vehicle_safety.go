@@ -403,6 +403,10 @@ func telemetrySafetyForVIN(ctx context.Context, vin string) telemetrySafety {
 	//	放在这里是为了**复用同一次读库**（V 字段表）——
 	//	/status 一次读，遥测侧的所有结论都从这一份索引里出。
 	out.Cabin = cabinStateFromTelemetry(idx)
+
+	// ── 充电口盖 / 除霜（阶段 3 状态回读）────────────────────
+	//	同上：复用同一次读库（V 字段表），与轮询候选按采集时刻合并。
+	out.PortDefrost = portDefrostFromTelemetry(idx)
 	return out
 }
 
@@ -465,6 +469,10 @@ type telemetrySafety struct {
 	//
 	//	与上面几组同源（同一张 V 字段表、同一次读库）。
 	Cabin CabinState
+
+	// ⚠️ 阶段 3 状态回读（充电口盖 / 除霜模式 / 后除霜）—— 同一次读库，
+	// 由 currentPortDefrost 与轮询候选按采集时刻合并。
+	PortDefrost telemetryPortDefrost
 }
 
 // --------------------------------------------------------------------------

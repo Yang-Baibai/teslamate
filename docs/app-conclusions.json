@@ -570,6 +570,22 @@
         "✅ **v0.233.0 阶段③第 3 轮**：MCP 工具 `teslamate_charge_cost` 已补（**只转述**服务端）＋ 飞书推送已接（周报 = 上周 / 月报 = 上月，标题正文都是服务端渲染的那两句）⇒ 本条改成 **covered**；`scripts/hermes-gates.sh` 闸门 11 里那条 `/api/v1/cars/*/charge_cost` **欠账例外已撤**。",
         "⚠️ **不许拿它跟充电记录里那行「≈费用」对账**：那是客户端按车主自己填的电价估的（另一套口径）⇒ 这张卡的电价是**服务端固定 1 元/度**。"
       ]
+    },
+    {
+      "id": "port_defrost",
+      "结论": "充电口盖开合与前后除霜状态（含除霜模式中文；陈旧时标「上次已知：…」）",
+      "界面": "车控页",
+      "服务端": "/status port_defrost port_door_text defrost_text defrost_mode_text stale",
+      "mcp": [
+        "teslamate_status"
+      ],
+      "状态": "covered",
+      "client_source": "服务端 /status port_defrost（文案由服务端渲染，App 只排版；陈旧加「上次已知：」前缀）",
+      "理由": [
+        "⚠️ **阶段3状态回读补齐（feat 分支工作轮，未合并/未发版）**：`/status.port_defrost` 改为轮询与遥测按采集时刻逐字段合并；`defrost_mode_text` 由服务端按来源编码映射（轮询实测 0→除霜已关闭 / 2→最大除霜，其余未验证值→除霜模式未知；遥测按官方 DefrostModeState 0..4 独立映射），`defrost_mode_source` 标明编码来源。",
+        "⚠️ **App 只排版**：车控页「充电口盖与除霜」卡读 `port_door_text` / `defrost_text` / `defrost_mode_text` / `stale`（`stale=true` 加「上次已知：」前缀，不当现状）；**不做**适老化/无障碍新改动。",
+        "⚠️ **MCP 同源透传**：`teslamate_status` 新增「充电口盖 / 除霜 / 除霜模式 / 除霜模式原始值 / 除霜模式来源 / 充电口盖除霜是旧的 / 充电口盖除霜采集于」；旧服务端没有 `defrost_mode_text` 时 MCP 给 null（不自己拿数字翻）。本分支未部署、未重启 Hermes 网关。"
+      ]
     }
   ]
 }
