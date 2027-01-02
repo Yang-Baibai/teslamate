@@ -1651,13 +1651,21 @@ def check_brief_range_contract() -> list:
         return ["续航端点取不到：%r" % (est,)]
     b = brief.get("续航·当前真实可达(公里)")
     e = est.get("true_range_km")
-    if b is None or e is None:
-        bad.append("简报没有「续航·当前真实可达(公里)」或续航端点没有 true_range_km ⇒ 拿不到就别装有数")
+    body = str(brief.get("正文") or "")
+    if e is None:
+        # ⚠️ 2027-01-02（修已知假红）：服务端**故意不给数**（低温样本不足 ⇒ 温度口径
+        # 「这个数不可信」时 true_range_km 为 null；宁可说不知道，不可编）⇒ 这时反过来断言
+        # **两边都不给数**：简报若仍报出一个数，就是拿不可信的数冒充结论（反幻觉）。
+        if b is not None:
+            bad.append("续航端点 true_range_km=null（服务端不给数），但简报给出了 %r ⇒ 假数" % (b,))
+        if "不给数" not in body:
+            bad.append("续航端点 true_range_km=null，但简报正文没说明「不给数」（正文=%r）" % (body[:160],))
+    elif b is None:
+        bad.append("简报没有「续航·当前真实可达(公里)」（端点 true_range_km=%r）⇒ 拿不到就别装有数" % (e,))
     elif abs(float(b) - float(e)) > 1e-6:
         bad.append("简报的当前真实可达 = %s，与续航端点的 true_range_km = %s 不一致 ⇒ 两个出口各算各的了"
                    % (b, e))
-    body = str(brief.get("正文") or "")
-    if b is not None:
+    if b is not None and e is not None:
         if "当前" not in body:
             bad.append("简报正文里的续航段没有「当前」二字 ⇒ 窗口无关的当前值会被读成窗口内的量")
         shown = "%.0f" % float(b)
@@ -2182,8 +2190,15 @@ def check_range_reach_contract() -> list:
         return ["续航端点取不到：%r" % (est,)]
     to_km = est.get("to_km")
     true_km = est.get("true_range_km")
-    if to_km is None or true_km is None:
-        bad.append("带 to_km 的请求没有回 to_km / true_range_km（参数没被接住）")
+    if to_km is None:
+        bad.append("带 to_km 的请求没有回 to_km（参数没被接住）")
+    elif true_km is None:
+        # ⚠️ 2027-01-02（修已知假红）：服务端在「低温样本不足 / 真实可达不给数」时 true_range_km 为 null
+        # ⇒ 够不够到**没有结论**（reach_ok 必须为空，不许硬判；MCP 也不许自己判）。
+        if est.get("reach_ok") is not None:
+            bad.append("true_range_km=null（不给数）却回了 reach_ok=%r ⇒ 凭空判定" % (est.get("reach_ok"),))
+        if est.get("reach_shortfall_km") is not None or est.get("arrive_soc_pct") is not None:
+            bad.append("true_range_km=null（不给数）却给了差距/到达电量 ⇒ 凭空算数")
     else:
         want = float(to_km) <= float(true_km)
         got = est.get("reach_ok")
@@ -2199,7 +2214,11 @@ def check_range_reach_contract() -> list:
     else:
         if brief.get("目的地(km)") is None:
             bad.append("MCP 的续航工具没带 to_km ⇒ 「够不够到」的判定没透出来")
-        if brief.get("够不够到") is None:
+        elif true_km is None:
+            if brief.get("够不够到") is not None:
+                bad.append("true_range_km=null（不给数）但 MCP 给了「够不够到」=%r ⇒ 自己判了"
+                           % (brief.get("够不够到"),))
+        elif brief.get("够不够到") is None:
             bad.append("MCP 没读到服务端的 reach_ok ⇒ 说明它在别处自己判")
     return bad
 
@@ -2353,14 +2372,23 @@ def check_range_estimate_contract() -> list:
             tf = 1.0 + min(0.10, 0.006 * max(0.0, temp - 22.0)) if temp is not None else 1.0
             want = rated * 146.0 / (b["wh"] * tf) * 0.90
             got = est.get("true_range_km")
-            if got is None or abs(float(got) - want) > 1e-6:
-                bad.append("真实可达不一致：服务端 %r vs 复算 %r ⇒ 服务端与客户端不是同一个数"
-                           % (got, want))
-            if batt is not None and batt > 20:
-                want_f = rated * 146.0 / (b["wh"] * tf) * ((batt - 20) / batt)
-                got_f = est.get("floor_range_km")
-                if got_f is None or abs(float(got_f) - want_f) > 1e-6:
-                    bad.append("保底里程不一致：服务端 %r vs 复算 %r" % (got_f, want_f))
+            got_f = est.get("floor_range_km")
+            if got is None:
+                # ⚠️ 2027-01-02（修已知假红）：低温样本不足时服务端按口径**不给数**
+                # （true_range_km / floor_range_km 为 null，并带温度 caveat）⇒ 不许拿复算值
+                # 逼服务端给数；反过来断言「两格一起空 + 必须有口径说明」。
+                if got_f is not None:
+                    bad.append("true_range_km=null（服务端不给数）却给了 floor_range_km=%r ⇒ 只给一半" % (got_f,))
+                if not (est.get("temp_caveat") or "").strip():
+                    bad.append("true_range_km=null（服务端不给数）却没有任何口径说明（temp_caveat 为空）")
+            else:
+                if abs(float(got) - want) > 1e-6:
+                    bad.append("真实可达不一致：服务端 %r vs 复算 %r ⇒ 服务端与客户端不是同一个数"
+                               % (got, want))
+                if batt is not None and batt > 20:
+                    want_f = rated * 146.0 / (b["wh"] * tf) * ((batt - 20) / batt)
+                    if got_f is None or abs(float(got_f) - want_f) > 1e-6:
+                        bad.append("保底里程不一致：服务端 %r vs 复算 %r" % (got_f, want_f))
     return bad
 
 

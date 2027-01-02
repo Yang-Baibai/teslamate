@@ -22,7 +22,8 @@
 1. **阶段 3 首批车控（4 个动作，服务端目录唯一真相源）**：`api/tesla_command.go` 新增 `charge_port_open`（`charge_port_door_open`）、`charge_port_close`（`charge_port_door_close`）、`max_defrost_on` / `max_defrost_off`（`set_preconditioning_max`，body 硬编码 `{"on": true/false}`）；不暴露 `manual_override` / `manual_override_mode`（不绕过车端低 SOC / 狗模式 / 车门保护）。`charge_port_open` 后果说明含「充电中会停止当前充电」（2027-01-01 真车实测）；`max_defrost_off` Done 为「最大除霜已关闭（空调仍在运行）」（2026-12-30 实测只退除霜、不关空调）。App `VehicleControlCard.kt` 分组：climate 加 `max_defrost_on/off`，charging 加 `charge_port_open/close`。补测试：`car wash` 前缀归一化、未收录 reason 码回落 `rejected` + 原码、`max_defrost_off` Done 宽度、`manual_override` 不透传。
 2. **`/status` 状态回读服务端半（`port_defrost`）**：`api/port_defrost.go` 新增 `PortDefrost`（`port_door_open / port_door_text / defrost_mode / front_defrost_on / rear_defrost_on / defrost_text / stale / at`），键永远存在；读不到为 `null` /「状态未知」不压成 `false`；新鲜度复用 `cabinReadingCurrent`；**`defrost_mode` 只透原值不生成中文结论**（轮询整数编码 vs 遥测枚举未核实，待真车验证后再补映射）。`api/models.go`、`api/handlers.go`、`api/app_copy.go`、`api/port_defrost_test.go`（10 条）同步。
 3. **docs/42 标注豁免与事实**：#6c/#6d 标为「经车主 2027-01-02 批准豁免的已记录未验边缘项」并解除上线前置阻塞；保留实测事实（#6c 低电量 12% 停放 / 11% 直流充电中均 `executed` 未触发保护；#6d `vehicle_data` / `/status` 无 `wash` 字段、车控目录无法设置洗车模式，客观无法探测）与剩余真车待验说明；就地订正 §2/§6/§8/§9 过期状态（保留原文痕迹），并同步 `docs/adr.md`（ADR #158）、`docs/30`、`README.md`、`docs/INDEX.md`。
-4. **发版**：发版与线上验证结果见紧随其后的回填记录。
+4. **MCP 契约自检修两处数据依赖假红**：线上车外温 8.5°C 触发服务端低温样本不足口径（`true_range_km: null`「暂不给数」）⇒ `mcp/check_tool_fields.py` 的 `check_brief_range_contract` / `check_range_reach_contract` / `check_range_estimate_contract` 原假设必有数字而假红；改为：端点不给数时反过来断言「简报 / 够不够到 / 保底里程都不许给数，且必须有口径说明」，有数字时维持原有严格逐值比对；已用负向探针确认仍能报红。
+5. **发版**：发版与线上验证结果见紧随其后的回填记录。
 
 ### 二、为什么
 
