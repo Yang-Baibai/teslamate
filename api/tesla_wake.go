@@ -41,8 +41,6 @@ import (
 //
 //	（wake_up 返回 200 并不证明车已 online —— proxy 在 state≠online 时也会直接回成功。）
 //	（用户稍后再点一次时，车通常已经醒了 ⇒ 那次就会直接成功）。
-//
-//	（用户稍后再点一次时，车通常已经醒了 ⇒ 那次就会直接成功）。
 const teslaWakeWait = 10 * time.Second
 
 // teslaWakeDoneSuffix 唤醒后追加在「完成态文案」后面的说明。
@@ -168,6 +166,13 @@ func wokeDone(done string) string {
 	return done + teslaWakeDoneSuffix
 }
 
+// teslaWakeSendCommand 唤醒流程调用命令发送器的入口。
+//
+// ⚠️ 单测用它替换发送器：验证 `wake_up` 守卫**不动网络**（删掉内层守卫 ⇒ 测试报红）。
+var teslaWakeSendCommand = func(c *teslaClient, ctx context.Context, action string, params map[string]any) (*teslaCommandResult, error) {
+	return c.sendTeslaCommand(ctx, action, params)
+}
+
 // wakeAndRetry 车在休眠时：**唤醒 → 等 → 重试原命令一次**。
 //
 // @return 新的结果（已带上唤醒披露）；nil = 唤醒这条路走不通
@@ -181,7 +186,7 @@ func (c *teslaClient) wakeAndRetry(ctx context.Context, action string, params ma
 		return nil
 	}
 	// ① 唤醒
-	wakeRes, err := c.sendTeslaCommand(ctx, "wake_up", map[string]any{})
+	wakeRes, err := teslaWakeSendCommand(c, ctx, "wake_up", map[string]any{})
 	if err != nil || wakeRes == nil || !wakeRes.Sent {
 		log.Printf("ℹ️  车在休眠，唤醒未成功 ⇒ 交回调用方（可能离线）：%v", err)
 		return nil
@@ -195,7 +200,7 @@ func (c *teslaClient) wakeAndRetry(ctx context.Context, action string, params ma
 	}
 
 	// ③ 重试原命令一次。
-	res, err := c.sendTeslaCommand(ctx, action, params)
+	res, err := teslaWakeSendCommand(c, ctx, action, params)
 	if err != nil || res == nil {
 		return nil
 	}

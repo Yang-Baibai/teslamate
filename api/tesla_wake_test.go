@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -221,9 +222,28 @@ func TestTeslaWakeRetryResult(t *testing.T) {
 }
 
 func TestWakeAndRetrySkipsWakeUp(t *testing.T) {
+	var calls []string
+	orig := teslaWakeSendCommand
+	defer func() { teslaWakeSendCommand = orig }()
+	teslaWakeSendCommand = func(c *teslaClient, ctx context.Context, action string, params map[string]any) (*teslaCommandResult, error) {
+		calls = append(calls, action)
+		return nil, errors.New("发送器不该被调用")
+	}
 	c := &teslaClient{}
 	if got := c.wakeAndRetry(context.Background(), "wake_up", map[string]any{}); got != nil {
-		t.Errorf("手动 wake_up 不该触发自动唤醒，得到 %+v", got)
+		t.Fatalf("手动 wake_up 不该触发自动唤醒，得到 %+v", got)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("内层 wake_up 守卫失效：wakeAndRetry 不应调用发送器，实际调用 %v", calls)
+	}
+	// 正向对照：普通动作确实会先经发送器发 wake_up（证明钩子接在真实路径上）。
+	teslaWakeSendCommand = func(c *teslaClient, ctx context.Context, action string, params map[string]any) (*teslaCommandResult, error) {
+		calls = append(calls, action)
+		return &teslaCommandResult{Sent: false}, nil
+	}
+	_ = c.wakeAndRetry(context.Background(), "door_lock", map[string]any{})
+	if len(calls) == 0 || calls[0] != "wake_up" {
+		t.Fatalf("普通动作应经发送器先发 wake_up，实际 %v", calls)
 	}
 }
 
