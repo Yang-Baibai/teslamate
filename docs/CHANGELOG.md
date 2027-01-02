@@ -23,7 +23,9 @@
 2. **`/status` 状态回读服务端半（`port_defrost`）**：`api/port_defrost.go` 新增 `PortDefrost`（`port_door_open / port_door_text / defrost_mode / front_defrost_on / rear_defrost_on / defrost_text / stale / at`），键永远存在；读不到为 `null` /「状态未知」不压成 `false`；新鲜度复用 `cabinReadingCurrent`；**`defrost_mode` 只透原值不生成中文结论**（轮询整数编码 vs 遥测枚举未核实，待真车验证后再补映射）。`api/models.go`、`api/handlers.go`、`api/app_copy.go`、`api/port_defrost_test.go`（10 条）同步。
 3. **docs/42 标注豁免与事实**：#6c/#6d 标为「经车主 2027-01-02 批准豁免的已记录未验边缘项」并解除上线前置阻塞；保留实测事实（#6c 低电量 12% 停放 / 11% 直流充电中均 `executed` 未触发保护；#6d `vehicle_data` / `/status` 无 `wash` 字段、车控目录无法设置洗车模式，客观无法探测）与剩余真车待验说明；就地订正 §2/§6/§8/§9 过期状态（保留原文痕迹），并同步 `docs/adr.md`（ADR #158）、`docs/30`、`README.md`、`docs/INDEX.md`。
 4. **MCP 契约自检修两处数据依赖假红**：线上车外温 8.5°C 触发服务端低温样本不足口径（`true_range_km: null`「暂不给数」）⇒ `mcp/check_tool_fields.py` 的 `check_brief_range_contract` / `check_range_reach_contract` / `check_range_estimate_contract` 原假设必有数字而假红；改为：端点不给数时反过来断言「简报 / 够不够到 / 保底里程都不许给数，且必须有口径说明」，有数字时维持原有严格逐值比对；已用负向探针确认仍能报红。
-5. **发版**：发版与线上验证结果见紧随其后的回填记录。
+5. **发版**：`bash scripts/release.sh` 全流程通过（反馈闸门放行 / 构建 `v0.189.0 (code 197)` / APK 19,286,510 bytes、SHA-256 `4b9d1954254f4872b05203a5b332b1b13a4d296e2377399290b5ed090d490f70` / `aapt2` 核实 `versionCode='197' versionName='0.189.0'`）；发版前旧镜像打回滚标签 `teslamate-api:rollback-pre-v0.258.0`（`4b804b3f4767`），新镜像 `teslamate-api:latest` = `7ea983919907`；`.env` 已写 `APP_VERSION_CODE=197` / `APP_VERSION_NAME=0.189.0` / 更新说明。
+   - 闸门（全量）：`server-gates.sh` **10 过 / 0 败**；`client-gates.sh` **60 过 / 0 败**；`hermes-gates.sh` **30 过 / 0 败**；`mcp/check_tool_fields.py` **0 项不合规**；Go `gofmt -l .` 空 ＋ `go test ./...` → `ok teslamate-api`；`smoke.sh` **61 过 / 0 败**。完整输出：`artifacts/stage3-closure-release-20270102.log`（含首次冒烟因构建目录 89 个文件仅行尾差异/真实差异 0 的排查同步记录，以及低温样本不足导致 MCP 自检假红的修复重跑记录）。
+   - 线上回读：`/healthz` → `{"status":"ok"}`；本机 `/api/v1/app/latest` = `197 / 0.189.0`（`mandatory=false`）；`verify-release.sh` 通过（版本号 + 3 个关键端点）；`/api/v1/cars/1/commands` 25 个动作且含 `charge_port_open/charge_port_close/max_defrost_on/max_defrost_off`；`/api/v1/cars/1/status` 含 `port_defrost` 块；api 容器 Up；Sakura 公网 `/healthz` 200 ok。
 
 ### 二、为什么
 
