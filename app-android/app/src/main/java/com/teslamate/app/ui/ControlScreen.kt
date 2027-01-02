@@ -39,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.teslamate.app.AppSettings
 import com.teslamate.app.Haptics
+import com.teslamate.app.PortDefrost
 import com.teslamate.app.UserFacingException
 import com.teslamate.app.savePinnedCommands
 import kotlinx.coroutines.Dispatchers
@@ -198,6 +199,12 @@ fun ControlScreen(
                     )
                 }
 
+                // ⚠️ 阶段 3 状态回读：充电口盖与前后除霜（服务端 /status port_defrost，
+                // 文案全由服务端给；极简一排，陈旧时前缀「上次已知：」）。
+                status?.port_defrost?.let { pd ->
+                    PortDefrostCard(pd)
+                }
+
                 // ⚠️ 锁车状态**未知**时传 null（车休眠或没连实时状态源）——
                 // 磁贴上会写「锁车状态未知」，不会假装车没锁。
                 VehicleControlPanel(
@@ -226,3 +233,22 @@ fun ControlScreen(
         }
     }
 }
+
+/**
+ * 充电口盖与除霜状态卡：只排版服务端给的结论（ADR #41），不自己拼状态。
+ * ⚠️ 陈旧（stale）时前缀「上次已知：」——不当现状（与锁车/车窗同族）。
+ */
+@Composable
+private fun PortDefrostCard(pd: PortDefrost) {
+    SectionCard(title = "充电口盖与除霜") {
+        KV("充电口盖", portDefrostValue(pd.port_door_text, pd.stale))
+        KV("除霜", portDefrostValue(pd.defrost_text, pd.stale))
+        if (pd.defrost_mode_text.isNotBlank()) {
+            KV("除霜模式", portDefrostValue(pd.defrost_mode_text, pd.stale))
+        }
+    }
+}
+
+/** 陈旧读数显示成「上次已知：…」，空白不拼前缀（纯函数，可单测）。 */
+internal fun portDefrostValue(text: String, stale: Boolean): String =
+    if (stale && text.isNotBlank()) "上次已知：$text" else text

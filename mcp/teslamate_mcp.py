@@ -709,6 +709,13 @@ def teslamate_status() -> dict:
       · ⚠️ **不要自己按电量重算**（那会和服务端漂 —— 这正是本项目反复吃亏的地方）。
       · ⚠️ 这三个结论对应的是**最后一次上报**的时刻 ⇒ `数据滞后小时` 很大时，
         要说清「这是 X 小时前的结论」，别当成此刻。
+
+    ⚠️ **充电口盖与除霜**（`充电口盖` / `除霜` / `除霜模式` / `充电口盖除霜是旧的`）：
+
+    - 文案与「是不是旧的」全在服务端（轮询与遥测按采集时刻合并后的权威值）⇒ **只透传**；
+    - `充电口盖` / `除霜` 为 None ⇒ **没读到**（不是「关着」）；
+    - `充电口盖除霜是旧的` = true ⇒ 那是车断线前的最后已知值，**必须带上 `充电口盖除霜采集于`**；
+    - `除霜模式` = None ⇒ 服务端没给译名（旧服务端 / 模式未知）⇒ 只有 `除霜模式原始值`，**别自己翻译**。
     """
     s = _get(f"/api/v1/cars/{CAR_ID}/status")
     if not isinstance(s, dict) or "error" in s:
@@ -807,6 +814,18 @@ def teslamate_status() -> dict:
         "哨兵采集于": s.get("sentry_at"),
         # ⚠️ **v0.195.0**：同上（陈旧的哨兵状态要说得出是旧的）。
         "哨兵状态是旧的": bool(s.get("sentry_stale")),
+        # ⚠️ **阶段3（feat 分支，未上线）**：充电口盖与除霜（服务端双源合并后的权威值）——
+        #   文案与「是不是旧的」全在服务端 ⇒ 这里**只透传**（ADR #38 / #41）。
+        #   ⚠️ 块为 null ⇒ 两个来源都没读到 ⇒ 给 None（**没读到** ≠「关着」）。
+        #   ⚠️ 旧服务端没有 defrost_mode_text / defrost_mode_source ⇒ 给 None /「未知」，
+        #     **不许**拿轮询的数字当官方枚举自己翻译。
+        "充电口盖": (s.get("port_defrost") or {}).get("port_door_text"),
+        "除霜": (s.get("port_defrost") or {}).get("defrost_text"),
+        "除霜模式": (s.get("port_defrost") or {}).get("defrost_mode_text"),
+        "除霜模式原始值": (s.get("port_defrost") or {}).get("defrost_mode"),
+        "除霜模式来源": _source_cn((s.get("port_defrost") or {}).get("defrost_mode_source")),
+        "充电口盖除霜是旧的": (s.get("port_defrost") or {}).get("stale"),
+        "充电口盖除霜采集于": (s.get("port_defrost") or {}).get("at"),
         # ⚠️ **v0.168.0**：哨兵**警报**是否触发（服务端判定：官方枚举里的 panic）。
         #   true = 有人在动车 / 车被撬 ⇒ 哨兵唯一需要**立刻行动**的状态。
         "哨兵警报": bool(s.get("sentry_alarm")),

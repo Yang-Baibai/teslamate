@@ -2445,6 +2445,63 @@ def check_thresholds_contract() -> list:
     return bad
 
 
+def check_port_defrost_contract() -> list:
+    """充电口盖与除霜：服务端双源合并后的结论，MCP **同源透传**（ADR #38 / #41）。
+
+    ⚠️ 阶段3 分支新字段（defrost_mode_text / defrost_mode_source）：
+       旧服务端没有 ⇒ MCP 给 None /「未知」**不算错**（不许自己拿数字翻）；
+       服务端给了 ⇒ MCP 必须**逐字相同**（少透一个 = 飞书和 App 各说各话）。
+    ⚠️ 服务端 port_defrost 整个为 null（两个来源都没读到）⇒ MCP 必须给 None，
+       **不许**说成「已关闭」（那是假安全）。
+    ⚠️ 这些字段在车一直没被采集过时合法为 null ⇒ **不进 SPEC**，在这里按块分支断言。
+    """
+    bad = []
+    try:
+        st = T._get("/api/v1/cars/%s/status" % T.CAR_ID)
+        tool = T.teslamate_status()
+    except Exception as e:
+        return ["调用异常 %r" % (e,)]
+    if not isinstance(st, dict) or "error" in st:
+        return ["车况取不到：%r" % (st,)]
+    if not isinstance(tool, dict) or "错误" in tool:
+        return ["状态工具取不到：%r" % (tool,)]
+    for k in ("充电口盖", "除霜", "除霜模式", "除霜模式原始值", "除霜模式来源",
+              "充电口盖除霜是旧的", "充电口盖除霜采集于"):
+        if k not in tool:
+            bad.append("MCP 缺字段「%s」⇒ 飞书里问不到充电口盖 / 除霜" % k)
+    if bad:
+        return bad
+    pd = st.get("port_defrost")
+    if not isinstance(pd, dict):
+        if tool.get("充电口盖") is not None or tool.get("除霜") is not None:
+            bad.append("服务端没给 port_defrost，MCP 却给出了结论（不许编）")
+        return bad
+    if tool.get("充电口盖") != pd.get("port_door_text"):
+        bad.append("MCP 的「充电口盖」=%r 与服务端 %r 不一致"
+                   % (tool.get("充电口盖"), pd.get("port_door_text")))
+    if tool.get("除霜") != pd.get("defrost_text"):
+        bad.append("MCP 的「除霜」=%r 与服务端 %r 不一致"
+                   % (tool.get("除霜"), pd.get("defrost_text")))
+    if tool.get("充电口盖除霜是旧的") != pd.get("stale"):
+        bad.append("MCP 的「充电口盖除霜是旧的」=%r 与服务端 stale=%r 不一致"
+                   % (tool.get("充电口盖除霜是旧的"), pd.get("stale")))
+    if tool.get("除霜模式原始值") != pd.get("defrost_mode"):
+        bad.append("MCP 的「除霜模式原始值」=%r 与服务端 defrost_mode=%r 不一致"
+                   % (tool.get("除霜模式原始值"), pd.get("defrost_mode")))
+    if "defrost_mode_text" in pd:
+        if tool.get("除霜模式") != pd.get("defrost_mode_text"):
+            bad.append("MCP 的「除霜模式」=%r 与服务端 %r 不一致（两套文案？）"
+                       % (tool.get("除霜模式"), pd.get("defrost_mode_text")))
+        want_src = T._source_cn(pd.get("defrost_mode_source"))
+        if tool.get("除霜模式来源") != want_src:
+            bad.append("MCP 的「除霜模式来源」=%r 与服务端 %r 不一致"
+                       % (tool.get("除霜模式来源"), want_src))
+    elif tool.get("除霜模式") is not None:
+        bad.append("服务端没有 defrost_mode_text，MCP 却自己翻译成了 %r（不许编）"
+                   % (tool.get("除霜模式"),))
+    return bad
+
+
 def main() -> int:
     print("=== MCP 工具字段映射自检 ===")
     bad = []
@@ -2821,6 +2878,14 @@ def main() -> int:
         print("  ✓ %-26s %-24s 哨兵警报的结论与服务端是**同一份**"
               % ("teslamate_status", "哨兵警报契约"))
     bad.extend(sentry_bad)
+
+    pd_bad = check_port_defrost_contract()
+    for b in pd_bad:
+        print("  ✗ %s" % b)
+    if not pd_bad:
+        print("  ✓ %-26s %-24s 充电口盖 / 除霜与服务端是**同一份**（不编、旧服务端不瞎翻）"
+              % ("teslamate_status", "充电口盖与除霜契约"))
+    bad.extend(pd_bad)
 
     base_bad = check_baseline_merge_contract()
     for b in base_bad:

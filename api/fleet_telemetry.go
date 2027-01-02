@@ -207,6 +207,22 @@ var telemetryFields = map[string]any{
 	"BmsFullchargecomplete":     map[string]any{"interval_seconds": 300},
 	"LifetimeEnergyUsed":        map[string]any{"interval_seconds": 300},
 	"LifetimeEnergyGainedRegen": map[string]any{"interval_seconds": 300},
+
+	// ⚠️ **阶段 3 状态回读（2027-01-02 本轮）**：充电口盖 ＋ 除霜 3 个字段。
+	//
+	//	ChargePortDoorOpen = 183  boolean
+	//	DefrostMode        = 188  DefrostModeState enum
+	//	RearDefrostEnabled = 255  boolean
+	//
+	//	出处：官方 protos/vehicle_data.proto（编号见 telemetry_state_test.go 权威名单）。
+	//	固件门槛：183 / 188 落在「fields 180-183, 185-228 需 2024.44.25+」段；
+	//	255 落在「fields 239-257 需 2025.2.6+」段 ⇒ 本车 2026.26.200/300 都满足。
+	//	⚠️ 官方遥测没有前除霜布尔字段 ⇒ 前除霜仍只来自轮询。
+	//	interval_seconds：变化慢的量 ⇒ 300s（与其他慢变量一致）。
+	//	⚠️ 改这里 ⇒ 必须重新下发遥测配置（POST /fleet_telemetry）车端才会开始推。
+	"ChargePortDoorOpen": map[string]any{"interval_seconds": 300},
+	"DefrostMode":        map[string]any{"interval_seconds": 300},
+	"RearDefrostEnabled": map[string]any{"interval_seconds": 300},
 }
 
 // --------------------------------------------------------------------------

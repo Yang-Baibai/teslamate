@@ -107,6 +107,10 @@ var telemetryFieldNames = map[string]string{
 	"BmsFullchargecomplete":     "电池充满完成",
 	"LifetimeEnergyUsed":        "终身能耗",
 	"LifetimeEnergyGainedRegen": "终身回收能量",
+	// ⚠️ 阶段 3 状态回读（2027-01-02 本轮新增；字段名与官方 proto 逐字一致）。
+	"ChargePortDoorOpen": "充电口盖",
+	"DefrostMode":        "除霜模式",
+	"RearDefrostEnabled": "后除霜",
 }
 
 // --------------------------------------------------------------------------
