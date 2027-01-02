@@ -10,6 +10,36 @@
 >    ⚠️ **2026-11-17 实测踩到**：v0.167.0 / v0.168.0 两段被插到了旧段落**下面** ⇒ 顶部是
 >    v0.166.0（**三个版本之前**）⇒ 已由**服务端闸门 ⑦**钉住（顶部那一段必须是全文件最新的
 >    ＋ 顶部三段严格倒序）。
+## 2027-01-02（v0.258.0 · **App 发版**：阶段3首批车控（充电口盖开/关 + 最大除霜开/关）+ `/status` 充电口盖/除霜状态回读；#6c/#6d 经车主批准降级为已记录未验边缘项 · App **197 / 0.189.0**）
+
+> 车主 2027-01-02 08:28 明确同意：把阶段 3 剩余两项 #6c（车端保护拒绝）与 #6d（洗车模式）从上线前置降级为「已记录未验边缘项」，批准阶段 3 收口。
+> 合并：`feat/stage3-vehicle-controls-first`（`d83753e`）以 `--no-ff` 合入 master（`db4a9d5`），`feat/status-port-defrost-state`（`69c24cb`）以 `--no-ff` 合入 master（`8bdfd3a`）；唯一冲突在 `docs/42`（两分支都改头部与 §6 第 7 条、一侧加 §8 另一侧加 §9），按语义合并保留双方意图（§8 真车验收记录 + §9 状态回读实施）。保留合并历史；未动 `feat/auto-20270102-98aadbb5`（`453e50b`）。
+> 反馈分诊（第一件事）：`scripts/feedback-triage.sh` 共 8 条，待评估 0 条，全部已修好。
+> 版本：App **196 / 0.188.0 → 197 / 0.189.0**（`app-android/app/build.gradle.kts` 与 `.env` 同轮递增）；服务端 v0.257.0 → **v0.258.0**。
+
+### 一、做了什么
+
+1. **阶段 3 首批车控（4 个动作，服务端目录唯一真相源）**：`api/tesla_command.go` 新增 `charge_port_open`（`charge_port_door_open`）、`charge_port_close`（`charge_port_door_close`）、`max_defrost_on` / `max_defrost_off`（`set_preconditioning_max`，body 硬编码 `{"on": true/false}`）；不暴露 `manual_override` / `manual_override_mode`（不绕过车端低 SOC / 狗模式 / 车门保护）。`charge_port_open` 后果说明含「充电中会停止当前充电」（2027-01-01 真车实测）；`max_defrost_off` Done 为「最大除霜已关闭（空调仍在运行）」（2026-12-30 实测只退除霜、不关空调）。App `VehicleControlCard.kt` 分组：climate 加 `max_defrost_on/off`，charging 加 `charge_port_open/close`。补测试：`car wash` 前缀归一化、未收录 reason 码回落 `rejected` + 原码、`max_defrost_off` Done 宽度、`manual_override` 不透传。
+2. **`/status` 状态回读服务端半（`port_defrost`）**：`api/port_defrost.go` 新增 `PortDefrost`（`port_door_open / port_door_text / defrost_mode / front_defrost_on / rear_defrost_on / defrost_text / stale / at`），键永远存在；读不到为 `null` /「状态未知」不压成 `false`；新鲜度复用 `cabinReadingCurrent`；**`defrost_mode` 只透原值不生成中文结论**（轮询整数编码 vs 遥测枚举未核实，待真车验证后再补映射）。`api/models.go`、`api/handlers.go`、`api/app_copy.go`、`api/port_defrost_test.go`（10 条）同步。
+3. **docs/42 标注豁免与事实**：#6c/#6d 标为「经车主 2027-01-02 批准豁免的已记录未验边缘项」并解除上线前置阻塞；保留实测事实（#6c 低电量 12% 停放 / 11% 直流充电中均 `executed` 未触发保护；#6d `vehicle_data` / `/status` 无 `wash` 字段、车控目录无法设置洗车模式，客观无法探测）与剩余真车待验说明；就地订正 §2/§6/§8/§9 过期状态（保留原文痕迹），并同步 `docs/adr.md`（ADR #158）、`docs/30`、`README.md`、`docs/INDEX.md`。
+4. **发版**：发版与线上验证结果见紧随其后的回填记录。
+
+### 二、为什么
+
+- 阶段 3 的官方依据核对（官方 proxy / proto）与真车可测项（1/2/3/4/5/5b/6/6b/7/8/9）已完成；#6c/#6d 现场条件客观难具备且现行回落不谎报（未收录 reason 落 `rejected` + 原码），经车主 2027-01-02 批准豁免后收口，不再用边缘场景无限期阻塞上线。
+- `/status` 状态回读补上「能发指令、读不回状态」的服务端缺口；轮询 `defrost_mode` 整数编码是否等同遥测枚举未核实，按「宁可说不知道，不可编」只透原值与布尔结论。
+- 服务端目录是车控唯一真相源：App 按钮由 `/commands` 动态渲染，回滚只删服务端目录条目 + 重建 api 镜像。
+
+### 三、影响
+
+- App **197 / 0.189.0**（`build.gradle.kts` + `.env` 同轮递增）；服务端新增 4 个车控动作与 `/status` 的 `port_defrost` 块；无 SQL / schema / 遥测订阅配置变更；未动 `feat/auto-20270102-98aadbb5`。
+- 已知未验 / 遗留（不阻塞上线）：#6c 车端保护拒绝（低电量 11% / 12% 均 `executed` 未触发；待狗模式 / 车门未关等自然场景补表）；#6d 洗车模式（无 `wash` 字段无法探测；待实际洗车触发再核对）；#6b 仅验证 GB_DC 直流充电中（已停充锁枪 / AC 交流插枪未验）；`/status.port_defrost` 的 App 界面与 Hermes/MCP 映射未接；`defrost_mode` 中文映射待真车验。
+
+### 四、回滚
+
+- `.env` 改回 `APP_VERSION_CODE=196` / `APP_VERSION_NAME=0.188.0` 并 `docker compose build api && docker compose up -d --force-recreate api`；手机侧装回 196 的 APK。
+- 服务端镜像：`docker tag teslamate-api:rollback-pre-v0.258.0 teslamate-api:latest && docker compose up -d --force-recreate api`。
+- 数据库 / 遥测配置：无变更，无需回滚。
 ## 2026-12-30（v0.257.0 · 纯服务端部署：HTTP Gzip 中间件上线（JSON > 1 KB 按需 gzip） · App 号不动 196 / 0.188.0）
 
 > 把已合入 master（`b5447a0` / 文档 `a30087e`）的 `feat/gzip-middleware` 部署上线：`api/gzip.go` 只压 `application/json` 且响应体 > 1024 B，按 token 解析 `Accept-Encoding`（`gzip;q=0` 不压），JSON 响应统一 `Vary: Accept-Encoding`，延迟写头、panic 安全；非 JSON（APK / 图片）与 ≤ 1 KB 小响应不压。**App 零改动、版本号不动（196 / 0.188.0）、不发 App 包**（OkHttp 与 MCP `requests` 自动协商并透明解压）。

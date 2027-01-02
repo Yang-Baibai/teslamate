@@ -75,8 +75,8 @@
 |---|---|---|---|---|
 | **连接/远程访问** | 账号登录即用，无感公网 | 依赖 Tailscale 隧道；切换网络易卡死 | **最大短板**；去 Tailscale 方案见 docs/29 | **阶段⑥ 最高** |
 | 车控基础 | 锁/解锁、闪灯鸣笛、尾门/前备箱、车窗、远程启动、代客模式 | ✅ 21 动作已覆盖 | 基本持平（交互可继续打磨） | — |
-| 空调/座舱 | 空调/温度、座椅/方向盘加热、除霜、Keep Climate On / Dog Mode / Camp Mode、车厢过热保护 | ✅ 开关/温度/座椅/方向盘；❌ 模式/除霜/通风/过热保护 | ⚠️ **除霜命令侧**已在 `feat/stage3-vehicle-controls-first`（未上线）；**除霜状态回读**已在 `feat/status-port-defrost-state`（未上线，docs/42 §9）；仍缺场景化座舱控制 | ⑦-B |
-| 充电 | 启停、上限、电流、充电口盖开/关、定时充电、预约出发/预热、超充价格与空位 | ✅ 启停/上限/电流；❌ 充电口盖/定时/预约出发；❌ 超充价格空位 | ⚠️ **充电口盖命令侧**已在 `feat/stage3-vehicle-controls-first`（未上线）；**充电口盖状态回读**已在 `feat/status-port-defrost-state`（未上线，docs/42 §9）；超充商业数据不做 | ⑦-B（超充不做） |
+| 空调/座舱 | 空调/温度、座椅/方向盘加热、除霜、Keep Climate On / Dog Mode / Camp Mode、车厢过热保护 | ✅ 开关/温度/座椅/方向盘；❌ 模式/除霜/通风/过热保护 | ✅ **除霜命令侧**已随 v0.258.0 上线（App 197 / 0.189.0）；**除霜状态回读**（服务端 `port_defrost`）已上线（docs/42 §9）；仍缺场景化座舱控制 | ⑦-B |
+| 充电 | 启停、上限、电流、充电口盖开/关、定时充电、预约出发/预热、超充价格与空位 | ✅ 启停/上限/电流；❌ 充电口盖/定时/预约出发；❌ 超充价格空位 | ✅ **充电口盖命令侧**已随 v0.258.0 上线（App 197 / 0.189.0）；**充电口盖状态回读**（服务端 `port_defrost`）已上线（docs/42 §9）；超充商业数据不做 | ⑦-B（超充不做） |
 | 位置/导航 | 车辆位置地图（可交互）、导航到车、发送目的地到车 | ⚠️ 静态图（不可缩放）；❌ 外跳导航/发送目的地 | 外跳导航纯客户端可先做；发送目的地需核对 | ⑦-A / ⑦-B |
 | 软件更新 | 待装版本提示、安排安装/取消 | ⚠️ 有「待装更新」提示；❌ 安排安装 | 需核对 `schedule_software_update` 参数 | ⑦-B |
 | 通知提醒 | 官方推送（充电完成、安全、更新等） | ✅ 飞书主动推送（充电/胎压/告警/周报/电池体检）；App 无本地通知（ADR #20） | 渠道不同；维持飞书 | 维持（改需改 ADR） |
@@ -108,10 +108,10 @@
 
 | 顺序 | 候选能力 | 官方 proxy 白名单端点（仅列出，语义待核对） | 接入前必须核对的问题 |
 |---|---|---|---|
-| 1 | **充电口盖开/关** | `charge_port_door_open` / `charge_port_door_close` | 是否无参数；是否要求车醒着；失败码如何映射中文。✅ **官方依据已核对**（docs/42 §1：无参数；原因码已有中文表）；命令侧已在 `feat/stage3-vehicle-controls-first`（未上线）；**状态回读**（`charge_state.charge_port_door_open`）已在 `feat/status-port-defrost-state`（未上线，docs/42 §9） |
+| 1 | **充电口盖开/关** | `charge_port_door_open` / `charge_port_door_close` | 是否无参数；是否要求车醒着；失败码如何映射中文。✅ **官方依据已核对**（docs/42 §1：无参数；原因码已有中文表）；命令侧已随 v0.258.0 上线（App 197 / 0.189.0）；**状态回读**（`charge_state.charge_port_door_open`）已上线（docs/42 §9） |
 | 2 | **定时充电 / 预约出发预热** | `set_scheduled_charging` / `set_scheduled_departure` / `add_charge_schedule` / `add_precondition_schedule` / `remove_charge_schedule` / `remove_precondition_schedule` | 新旧端点差异（单条 vs 多条日程）、时区口径（车机本地 vs UTC）、重复规则/上限、是否互斥、地区可用性 |
 | 3 | **Keep Climate On / Dog Mode / Camp Mode** | `set_climate_keeper_mode` | mode 枚举值、温度/电量条件、是否依赖车内温度传感器、Dog Mode 文案与安全责任提示 |
-| 4 | **除霜 / 最大除霜** | `set_preconditioning_max`（与除霜功能的对应关系待核对） | 端点什么含义、参数布尔/等级、是否与空调状态互斥。✅ **官方依据已核对**（docs/42 §1：`on` 布尔必填、`manual_override` 不暴露）；命令侧已在 `feat/stage3-vehicle-controls-first`（未上线）；**状态回读**（`climate_state.is_front_defroster_on` / `is_rear_defroster_on`）已在 `feat/status-port-defrost-state`（未上线，docs/42 §9） |
+| 4 | **除霜 / 最大除霜** | `set_preconditioning_max`（与除霜功能的对应关系待核对） | 端点什么含义、参数布尔/等级、是否与空调状态互斥。✅ **官方依据已核对**（docs/42 §1：`on` 布尔必填、`manual_override` 不暴露）；命令侧已随 v0.258.0 上线（App 197 / 0.189.0）；**状态回读**（`climate_state.is_front_defroster_on` / `is_rear_defroster_on`）已上线（docs/42 §9） |
 | 5 | **座椅通风** | `remote_seat_cooler_request` | 座椅位置枚举、等级范围、与加热冲突规则、车型支持性 |
 | 6 | **车厢过热保护** | `set_cabin_overheat_protection` / `set_cop_temp` | 枚举值（Off/On/No A/C 等待核对）、温度阈值范围、车型/地区限制 |
 | 7 | **软件更新安排安装 / 取消** | `schedule_software_update` / `cancel_software_update` | 安装时间窗口格式/时区、车辆需满足条件（泊车/电量/Wi-Fi?）、取消语义 |

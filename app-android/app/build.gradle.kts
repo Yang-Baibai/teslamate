@@ -74,8 +74,8 @@ android {
         // ⚠️ **v0.256.0**：接着 195 之后是 **196**（用户反馈 #322：去掉底栏上方 28dp 空白条；
         //    首页补回「最近动态」与「最近 30 天」两张信息卡）
         //    ⇒ 仍然**没有跳号**。
-        versionCode = 196
-        versionName = "0.188.0"
+        versionCode = 197
+        versionName = "0.189.0"
     }
 
     buildTypes {
