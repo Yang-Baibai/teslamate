@@ -25,8 +25,12 @@ import (
 //  ② `label` 里**不许有括号** —— 括号里的内容都搬进 `note` 了。
 //  ③ `label` 要**短** —— 见 `teslaCommandLabelMaxChars` 的推导。
 //
-// ⚠️ **`description` 本身一个字都不许改** —— 它是给 LLM / Hermes 看的那一份，
-// 改了就是 Hermes 侧退化（这是本项目的红线）。
+// ⚠️ v0.107.0 拆分短标签时，既有动作的 `description` 一个字都不许改 ——
+// 它是给 LLM / Hermes 看的那一份（拆字段不该顺手改文案）。
+// ⚠️ **2027-01-01 就地订正**：这不是「永远不能改」—— 真车实测发现新后果时
+//（docs/42 §8.2 #6b：`charge_port_open` 充电中会停止当前充电）必须改在
+// **唯一手写处 `description`**（否则 App 确认弹窗与 Hermes 的 `说明` 都看不到），
+// 并由下面的 `LabelAndNoteConcrete` 表同步钉死新值。
 
 // 车控按钮里放得下的汉字数上限。
 //
@@ -133,6 +137,9 @@ func TestTeslaCommandCatalog_LabelAndNoteConcrete(t *testing.T) {
 		// （否则车窗通风会平白多一次确认弹窗 —— 可逆动作不该被打断）。
 		// ⚠️ `description` **一个字都不改** ⇒ LLM 侧照旧知道「只开一条缝」。
 		"window_vent": {"车窗通风（开一条缝）", "车窗通风", ""},
+		// ⚠️ **2027-01-01 真车实测（docs/42 §8.2 #6b）**：充电中执行会停止当前充电
+		// ⇒ 后果说明补上这一句（App 确认弹窗与 Hermes 的 `说明` 同步可见）。
+		"charge_port_open": {"打开充电口盖（充电口盖会向外弹开；充电中会停止当前充电）", "打开充电口盖", "充电口盖会向外弹开；充电中会停止当前充电"},
 		// 括号里**只是单位**的三个 —— 按钮上也不要它，但它不是后果。
 		"set_temperature":   {"设定座舱温度（℃）", "设定座舱温度", ""},
 		"set_charge_limit":  {"设置充电上限（%）", "设置充电上限", ""},
@@ -193,11 +200,16 @@ func TestSplitCommandLabel(t *testing.T) {
 // App 的规则是「**有 note ⇒ 必须弹窗**」（ADR #37）⇒
 // 这张表**多一个名字，用户就多挨一次打断**；少一个 ⇒ **代价提示就丢了**。
 //
-// ⚠️ **只有这三个**（「规格」不算后果 ⇒ 见 `teslaCommandSpecHints`）：
+// ⚠️ 原有三个（「规格」不算后果 ⇒ 见 `teslaCommandSpecHints`）：
 //
 //	· `open_frunk`「远程关不了」—— **限制**（开了远程关不掉）⇒ 必须先说清楚；
 //	· `remote_start_drive`「无钥匙驾驶 2 分钟」—— **说明**（它到底做什么）；
 //	· `wake_up`「会耗电、可能计费」—— **代价**（唤醒要花钱）。
+//
+// ⚠️ **2026-12-30（docs/42 阶段 3 首批，ADR #37 补记）新增两个带后果说明的动作**：
+//
+//	· `charge_port_open`「充电口盖会向外弹开；充电中会停止当前充电」—— **后果**（2027-01-01 真车实测：插枪充电中会停止当前充电 ⇒ 必须先说清楚）；
+//	· `max_defrost_on`「会开空调、耗电」—— **代价**（启动高压空调）。
 //
 // 而 `window_vent` 的「开一条缝」是**动作规格**（通风本来就是开条缝）
 // ⇒ 它不该让用户为一个**可逆**动作多点一次（v0.107.1 收窄）。
@@ -206,6 +218,8 @@ func TestTeslaCommandCatalog_NoteSetPinned(t *testing.T) {
 		"open_frunk":         true,
 		"remote_start_drive": true,
 		"wake_up":            true,
+		"charge_port_open":   true,
+		"max_defrost_on":     true,
 	}
 	got := map[string]bool{}
 	for _, s := range teslaCommandCatalog {

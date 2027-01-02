@@ -159,8 +159,9 @@ func TestTeslaCommandCatalog_RiskLevels(t *testing.T) {
 		}
 	}
 	// ⚠️ **v0.87.0**：16 → 22（新增座椅加热 / 方向盘加热 / 车窗通风 / 车窗关闭 / 前备箱）。
-	if len(teslaCommandCatalog) != 21 {
-		t.Errorf("动作数 = %d，期望 21", len(teslaCommandCatalog))
+	// 2026-12-30（docs/42 阶段 3 首批）：21 → 25（充电口盖开/关 + 最大除霜开/关）。
+	if len(teslaCommandCatalog) != 25 {
+		t.Errorf("动作数 = %d，期望 25", len(teslaCommandCatalog))
 	}
 }
 
@@ -346,6 +347,8 @@ func TestTeslaCommandReasonChinese_Prefixed(t *testing.T) {
 		{"car could not execute command: is_charging", "车已经在充电了"},
 		{"car could not execute command: not_charging", "车当前没有在充电"},
 		{"car could not execute command: already_set", "充电上限已经是这个值了"},
+		// ⚠️ docs/42 §4 6d（洗车模式）：车端原文是 `car wash`，带前缀回来也要归一化命中。
+		{"car could not execute command: car wash", "车在洗车模式"},
 	}
 	for _, c := range cases {
 		got := teslaCommandReasonChinese(c.code)
@@ -357,6 +360,49 @@ func TestTeslaCommandReasonChinese_Prefixed(t *testing.T) {
 	got := teslaCommandReasonChinese("car could not execute command: some_new_code")
 	if got != "车端拒绝（car could not execute command: some_new_code）" {
 		t.Errorf("未收录的原因应保留原文，实际 %q", got)
+	}
+}
+
+// ⚠️ #6c（docs/42 §4 6c）：`set_preconditioning_max` 被车端保护拒绝时，reason 码尚未收录
+// ⇒ 按现行回落逻辑必须是 rejected + 原码可见，绝不误判成 executed。
+// 这里用一个明确的「未收录」模拟码（不声称它是官方原因码）。
+func TestTeslaCommandApplyOutcome_UnlistedReasonCodeIsRejected(t *testing.T) {
+	const raw = "car could not execute command: preconditioning_max_denied"
+	body := map[string]any{
+		"response": map[string]any{"result": false, "reason": raw},
+	}
+	res := &teslaCommandResult{Action: "max_defrost_on", Sent: true}
+	teslaCommandApplyOutcome(res, body)
+	if res.State != teslaCmdStateRejected {
+		t.Errorf("未收录 reason 必须落 rejected，实际 state=%q", res.State)
+	}
+	if res.Executed {
+		t.Error("result=false 不得标成 executed（假成功）")
+	}
+	if res.Reason != raw {
+		t.Errorf("原始 reason = %q，期望原样保留 %q", res.Reason, raw)
+	}
+	if res.ReasonText != "车端拒绝（"+raw+"）" {
+		t.Errorf("未收录原因应回落「车端拒绝（原码）」，实际 %q", res.ReasonText)
+	}
+	if !strings.Contains(res.ReasonText, raw) {
+		t.Errorf("reason_text 里必须能看到原码：%q", res.ReasonText)
+	}
+}
+
+// ⚠️ 2026-12-30 真车实测：max_defrost_off 只退出最大除霜，空调仍在运行（docs/42 §8 #6）
+// ⇒ Done 必须说清「空调仍在运行」，且唤醒披露后宽度不超常驻上限。
+func TestTeslaCommandCatalog_MaxDefrostOffDone(t *testing.T) {
+	const want = "最大除霜已关闭（空调仍在运行）"
+	s, ok := teslaCommandByAction["max_defrost_off"]
+	if !ok {
+		t.Fatal("目录里没有 max_defrost_off")
+	}
+	if s.Done != want {
+		t.Errorf("max_defrost_off done = %q，期望 %q", s.Done, want)
+	}
+	if w := copyVisualWidth(wokeDone(s.Done)); w > appCopyWidthLimit {
+		t.Errorf("唤醒披露后宽度 %d > %d：%q", w, appCopyWidthLimit, wokeDone(s.Done))
 	}
 }
 

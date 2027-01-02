@@ -526,6 +526,42 @@ var teslaCommandCatalogRaw = []teslaCommandSpec{
 		Risk:        teslaCmdRiskMedium,
 	},
 	{
+		// ⚠️ 官方 proxy：charge_port_door_open 无参数（ChargePortDoorOpen 空消息）。
+		// 2027-01-01 真车实测（docs/42 §8.2 #6b）：插枪充电中不会解锁充电枪（latch 仍 Engaged），
+		// 但会中止当前充电（Charging→Stopped、功率归零）⇒ 后果说明必须写明「充电中会停止当前充电」。
+		Action:      "charge_port_open",
+		Endpoint:    "charge_port_door_open",
+		Description: "打开充电口盖（充电口盖会向外弹开；充电中会停止当前充电）",
+		Done:        "充电口盖已打开",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		Action:      "charge_port_close",
+		Endpoint:    "charge_port_door_close",
+		Description: "关闭充电口盖",
+		Done:        "充电口盖已关闭",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		// ⚠️ 官方 proxy set_preconditioning_max：on 必填；manual_override 默认 false，
+		// **不暴露**（开放它等于绕过车端低 SOC / 狗模式 / 车门保护）。
+		Action:      "max_defrost_on",
+		Endpoint:    "set_preconditioning_max",
+		Description: "最大除霜开启（会开空调、耗电）",
+		Done:        "最大除霜已开启",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
+		// ⚠️ 2026-12-30 真车实测（docs/42 §8 #6）：max_defrost_off 只退出最大除霜
+		// （defrost_mode 2→0、前后除霜 false），**空调仍在运行**（is_climate_on=true、fan_status=3）
+		// ⇒ Done 必须说清「空调仍在运行」，否则用户以为已关空调而持续耗电。
+		Action:      "max_defrost_off",
+		Endpoint:    "set_preconditioning_max",
+		Description: "最大除霜关闭",
+		Done:        "最大除霜已关闭（空调仍在运行）",
+		Risk:        teslaCmdRiskMedium,
+	},
+	{
 		Action:       "wake_up",
 		Endpoint:     "wake_up",
 		Description:  "唤醒车辆（会耗电、可能计费）",
@@ -741,6 +777,12 @@ func buildTeslaCommandBody(action string, p map[string]any) (map[string]any, err
 		return map[string]any{"on": false}, nil
 	case "charge_start", "charge_stop", "wake_up":
 		return map[string]any{}, nil
+	case "charge_port_open", "charge_port_close":
+		return map[string]any{}, nil
+	case "max_defrost_on":
+		return map[string]any{"on": true}, nil
+	case "max_defrost_off":
+		return map[string]any{"on": false}, nil
 	case "actuate_trunk":
 		// ⚠️ **v0.87.0**：官方 `actuate_trunk` 端点用 `which_trunk`
 		// 区分前后（"front" → 前备箱 / "rear" → 尾门），省略时官方默认后尾门。
@@ -1024,6 +1066,23 @@ func parseTeslaCommandOutcome(body map[string]any) (executed bool, hasResult boo
 	return executed, hasResult, reason
 }
 
+// teslaCommandApplyOutcome 按车端响应给结果填四态。
+// 抽出来是为了单测能直接钉住「未收录 reason 码 ⇒ rejected、原码透出、不误判 executed」。
+func teslaCommandApplyOutcome(res *teslaCommandResult, body map[string]any) {
+	executed, hasResult, reason := parseTeslaCommandOutcome(body)
+	switch {
+	case hasResult && executed:
+		res.State = teslaCmdStateExecuted
+		res.Executed = true
+	case hasResult && !executed:
+		res.State = teslaCmdStateRejected
+		res.Reason = reason
+		res.ReasonText = teslaCommandReasonChinese(reason)
+	default:
+		res.State = teslaCmdStateDispatched
+	}
+}
+
 // refreshStateAfterCommand 命令下发后**立刻**回读一次车况。
 //
 // ⚠️ **为什么必须做**（v0.76.0 实测发现）：
@@ -1167,18 +1226,7 @@ func (c *teslaClient) sendTeslaCommand(ctx context.Context, action string, param
 		// ⚠️ **v0.76.0**：2xx 只说明「命令送到 Tesla 了」，**不等于车照做了**。
 		// 车端会回 `{"response":{"result":false,"reason":"already_charging"}}`
 		// 这种「明确拒绝」—— 原来一律报成「已下发」＝ **假成功**。
-		executed, hasResult, reason := parseTeslaCommandOutcome(parsed)
-		switch {
-		case hasResult && executed:
-			res.State = teslaCmdStateExecuted
-			res.Executed = true
-		case hasResult && !executed:
-			res.State = teslaCmdStateRejected
-			res.Reason = reason
-			res.ReasonText = teslaCommandReasonChinese(reason)
-		default:
-			res.State = teslaCmdStateDispatched
-		}
+		teslaCommandApplyOutcome(res, parsed)
 		// ⚠️ **v0.76.0**：命令后**立刻回读**车况 ——
 		// 否则轮询间隔（2 分钟）会让屏幕上的状态「赖」两分钟，
 		// 用户看到的是「点了没反应」，然后再点一次。
