@@ -248,6 +248,24 @@ const appCopyChargeUnavailableOffline = "车离线，读不到充电状态"
 
 const appCopyChargeUnavailableNoData = "还没拿到实时数据"
 
+// ── 充电口盖开合态 ＋ 除霜态（/status `port_defrost` 块的结论词）─────────
+//
+// ⚠️ 措辞在**服务端**（ADR #41）⇒ App 与 Hermes 同一句，客户端不自己拼。
+//
+// ⚠️ **「没读到」不许说成「关着」**（ADR #25）：
+//
+//	充电口盖读不到 ⇒ 「状态未知」；前后除霜都读不到 ⇒ 「状态未知」。
+const (
+	appCopyPortDoorOpen     = "充电口盖已打开"
+	appCopyPortDoorClosed   = "充电口盖已关闭"
+	appCopyPortDoorUnknown  = "充电口盖状态未知"
+	appCopyDefrostFrontRear = "前后除霜都已开启"
+	appCopyDefrostFront     = "前除霜开启"
+	appCopyDefrostRear      = "后除霜开启"
+	appCopyDefrostOff       = "前后除霜都已关闭"
+	appCopyDefrostUnknown   = "除霜状态未知"
+)
+
 // ── ⚠️ **v0.213.0**：**充电结局**的结论词（App 结局卡**常驻印**的那一句）──────
 //
 // ⚠️ 为什么搬进来（ADR #115 的规矩）：

@@ -167,6 +167,12 @@ type CarStatus struct {
 	//   车睡着 ⇒ 轮询缓存停更 ⇒ Stale=true ⇒ 值是「断线前的最后已知值」
 	//   ⇒ App 显示「**上次已知**：…」（不当现状、不当告警）。
 	ChargeStatus *ChargeStatus `json:"charge_status"`
+	// ⚠️ **充电口盖开合态 ＋ 除霜态**（官方 charge_state / climate_state）——
+	//   阶段 3 车控首批能**发**充电口盖与最大除霜的指令，
+	//   但 /status **读不回** ⇒ 盲操作缺口（docs/42 §6 第 7 条）。
+	//   nil = 没读到（车离线 / 休眠 / 还没拿到过）⇒ **不知道**（不是「关着」）。
+	//   Stale = true ⇒ 值是「车断线前的最后已知值」（不当现状）。
+	PortDefrost *PortDefrost `json:"port_defrost"`
 
 	// ⚠️ **v0.164.0**：天气的判定（**服务端一份**：ADR #38 / #41 / #79）。
 	// nil = 没取到（没配 AMAP_KEY / API 失败 / 车没有位置）

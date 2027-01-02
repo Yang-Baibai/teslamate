@@ -97,6 +97,13 @@ var telemetryOfficialFieldNumbers = map[string]int{
 	"LifetimeEnergyGainedRegen": 134,
 	"EnergyRemaining":           158,
 	"BMSState":                  160,
+
+	// ⚠️ **充电口盖 ＋ 除霜**（官方 proto 编号，2026-12-31 重新拉取核对）。
+	//
+	//	DefrostMode / RearDefrostEnabled **本轮没有订阅**（telemetryFields 里没有它们）
+	//	⇒ 这两个状态来自**轮询缓存**的 vehicle_data；这里只把**官方编号**留档。
+	"DefrostMode":        188,
+	"RearDefrostEnabled": 255,
 }
 
 // TestTelemetryFieldNamesAreOfficial 我们用的每个字段名都必须在官方名单里。

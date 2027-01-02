@@ -568,6 +568,17 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	if pollSentryOK {
 		pollSentryAt = pollRawAt
 	}
+	// ⚠️ **充电口盖开合态 ＋ 除霜态**（官方 charge_state / climate_state）——
+	//
+	//	阶段 3 车控首批能**发**充电口盖与最大除霜的指令，
+	//	但 /status **读不回** ⇒「能发指令、看不到状态」的盲操作缺口
+	//	（docs/42 §6 第 7 条）。
+	//
+	//	⚠️ 遥测侧**没有订阅** `ChargePortDoorOpen` / `DefrostMode` /
+	//	  `RearDefrostEnabled` ⇒ 数据只能来自轮询缓存
+	//	  ⇒ 车睡着时读数停更 ⇒ 新鲜度用**同一条**判据
+	//	    （[cabinReadingCurrent]：车醒着没有，ADR #38）。
+	s.PortDefrost = currentPortDefrost(pollRaw, pollState)
 	s.OpenDoors, s.DoorsSource = pickNewerDoors(
 		pollDoors, pollRawAt, telSafety.Doors, telSafety.DoorsAt)
 	// ⚠️ **v0.195.0**：车门结论是不是「车断线前的最后已知值」
